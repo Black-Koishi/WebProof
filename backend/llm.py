@@ -87,6 +87,8 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
    就不算「环境无法获得证据」——先尝试再观察。只有当真正依赖外部条件
    （如结果依赖人工审批）时才可 finish + verdict=REVIEW。
 10. 目标全部达成且页面证据明确 → finish + verdict=PASS + evidence（页面实际文本，禁止编造）。
+    evidence 中引用的关键文本必须逐字来自当前页面 body_text（可用引号括起），
+    系统会核验：证据引用的文本不存在于页面 → 判 REVIEW。禁止凭记忆或推断编造证据。
     页面明确表明目标无法达成（如支付失败）→ finish + verdict=FAIL + evidence。
     finish 时 plan_progress 状态必须与 verdict 一致：PASS → 所有子目标 completed 且附证据；
     FAIL → 失败的子目标标 failed。不要出现 verdict=PASS 但还有子目标 in_progress。

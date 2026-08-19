@@ -20,6 +20,7 @@ final gate 判定表：
     硬断言任一失败 → FAIL（LLM 不可推翻）
     硬断言无失败   → 采用 Agent 语义结论：PASS / FAIL / REVIEW
 """
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
@@ -427,6 +428,22 @@ class QARuntime:
         # 采用 Agent 贯穿流程的语义结论
         verdict = state.agent_verdict
         if verdict == "PASS":
+            # 证据核验（代码负责事实）：evidence 中引号引用的文本必须真实存在于
+            # 页面文本，全部不命中 → 疑似 LLM 幻觉 → 降为 REVIEW（防假 PASS）。
+            # 无引号时：短证据文本（≤40 字符）直接作为候选核验；长描述句跳过。
+            body = (state.page_snapshot.body_text or "") if state.page_snapshot else ""
+            quoted: list[str] = []
+            for ev in state.agent_evidence:
+                quoted += re.findall(r"['\"“”]([^'\"“”]{3,})['\"“”]", ev)
+            if not quoted:
+                quoted = [e.strip() for e in state.agent_evidence if 3 <= len(e.strip()) <= 40]
+            if quoted and all(q not in body for q in quoted):
+                self._stop(
+                    state, "review",
+                    f"Agent 判定 PASS，但证据引用的文本未在页面中找到（疑似幻觉）："
+                    f"{quoted[:2]} → 需人工确认",
+                )
+                return
             # 归一化：PASS 语义 = 全部子目标达成（LLM 偶发漏标 in_progress 时兜底，
             # 避免 UI 出现「测试已 PASS 但子目标还在进行中」的矛盾展示）
             state.plan_progress = [
