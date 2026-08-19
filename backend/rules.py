@@ -111,6 +111,7 @@ def make_decide(use_llm: bool = True, fault_inject: bool = False, rule=None) -> 
                 snap, goal,
                 history=state.action_history,
                 prev_plan_progress=state.plan_progress,
+                stall_count=state.stall_count,
             )
             if act is not None:
                 return act

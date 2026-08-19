@@ -58,6 +58,7 @@ class RunStep:
     state_summary: str = ""                 # 该步 LLM 对页面状态的理解
     plan_progress: list[PlanStep] = field(default_factory=list)  # 该步子目标进展
     verdict: Optional[str] = None           # 仅 finish 步有（Agent 语义结论）
+    dialogs: list[dict] = field(default_factory=list)  # 该步观察到的弹窗（alert 等）
 
 
 @dataclass
@@ -74,6 +75,8 @@ class AgentState:
     observations: list[PageSnapshot] = field(default_factory=list)
     retry_count: int = 0
     consecutive_failures: int = 0  # 连续失败计数（成功后清零；护栏按单步语义检查）
+    last_fingerprint: str = ""     # 页面停滞检测：上轮归一化指纹
+    stall_count: int = 0           # 连续观察无变化次数
     llm_calls: int = 0
     screenshots: list[str] = field(default_factory=list)
     steps_taken: int = 0
@@ -164,10 +167,30 @@ class QARuntime:
                     "screenshots": list(state.screenshots)}
 
         snap = self.adapter.observe()
+        # 停滞检测：归一化指纹（URL + 交互元素摘要 + 正文摘要 + 弹窗），
+        # 排除动画/时间戳类动态噪声；连续不变 → 判定停滞（nudge 换策略）
+        fp = self._fingerprint(snap)
+        if fp == state.last_fingerprint:
+            stall = state.stall_count + 1
+        else:
+            stall = 0
         return {
             "page_snapshot": snap,
             "observations": [*state.observations, snap],
+            "last_fingerprint": fp,
+            "stall_count": stall,
         }
+
+    @staticmethod
+    def _fingerprint(snap: PageSnapshot) -> str:
+        import hashlib
+        parts = [snap.url]
+        for el in snap.elements[:200]:
+            parts.append(f"{el.tag}:{el.type}:{el.text[:20]}:{el.checked}")
+        parts.append(snap.body_text[:500])
+        parts.append("|".join(d.get("type", "") + d.get("message", "")[:40]
+                              for d in snap.dialogs))
+        return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
 
     def _guards(self, state: AgentState):
         """护栏检查：返回触顶的 (tag, 原因) 列表。"""
@@ -258,61 +281,61 @@ class QARuntime:
             reason=act.reason,
             state_summary=act.state_summary,
             plan_progress=list(state.plan_progress),
+            dialogs=list(state.page_snapshot.dialogs) if state.page_snapshot else [],
         )
 
-        # 单步重试循环（≤ max_retries_per_step 次）
-        step_retries = 0
-        while True:
-            try:
-                self._execute(act, state, step)
-                # 每步截图（Artifacts：每一步的执行证据）
-                if self.step_screenshots:
-                    try:
-                        path = f"{self.screenshot_dir}/{self.screenshot_prefix}_step{step.seq}.png"
-                        self.adapter.screenshot(path)
-                        step.screenshot_path = path
-                    except Exception:
-                        pass
-                self._emit_step(step, state)
-                return {
-                    "current_action": None,
-                    "action_history": [*state.action_history, step],
-                    "steps_taken": state.steps_taken + 1,
-                    "screenshots": list(state.screenshots),
-                    "consecutive_failures": 0,  # 成功后清零（单步语义）
-                }
-            except Exception as e:
-                state.retry_count += 1
-                step_retries += 1
-                err = f"{type(e).__name__}: {e}"
-                if "not found in current page" in str(e):
-                    # 第一层：快照里没有该元素（决策选了过期 index）
-                    # → 记录后路由回 observe，重新观察 + re-plan
-                    step.status = "retried"
-                    step.reason = f"{act.reason} | 元素不存在，重新观察规划 | {err}"
-                    self._emit_step(step, state)
-                    return {
-                        "current_action": None,
-                        "action_history": [*state.action_history, step],
-                        "retry_count": state.retry_count,
-                        "consecutive_failures": state.consecutive_failures + 1,
-                        "screenshots": list(state.screenshots),
-                    }
-                if step_retries >= MAX_RETRIES_PER_STEP:
-                    # 第二层：操作超时等，重试同一动作 ≤3 次后仍失败 → 保存现场
-                    step.status = "error"
-                    step.reason = f"{act.reason} | 重试 {step_retries} 次仍失败 | {err}"
-                    self._stop(state, "error", f"执行失败：{step.reason}")
-                    self._save_scene(state, "exec_error")
-                    self._emit_step(step, state)
-                    return {
-                        "current_action": None,
-                        "action_history": [*state.action_history, step],
-                        "test_status": state.test_status,
-                        "fail_reason": state.fail_reason,
-                        "screenshots": list(state.screenshots),
-                    }
-                # 否则重试同一动作（不重新观察、不重新决策）
+        # recovery iteration：无论成功失败，都回到「重新 Observe + 重新 Decide」。
+        # 绝不盲重试同一动作——QA 场景里重复点击/提交可能产生真实副作用
+        # （重复下单/重复删除），失败后必须带着失败信息重新观察、重新决策。
+        try:
+            self._execute(act, state, step)
+            # 每步截图（Artifacts：每一步的执行证据）
+            if self.step_screenshots:
+                try:
+                    path = f"{self.screenshot_dir}/{self.screenshot_prefix}_step{step.seq}.png"
+                    self.adapter.screenshot(path)
+                    step.screenshot_path = path
+                except Exception:
+                    pass
+            self._emit_step(step, state)
+            return {
+                "current_action": None,
+                "action_history": [*state.action_history, step],
+                "steps_taken": state.steps_taken + 1,
+                "screenshots": list(state.screenshots),
+                "consecutive_failures": 0,  # 成功后清零（单步语义）
+            }
+        except Exception as e:
+            state.retry_count += 1
+            err = f"{type(e).__name__}: {e}"
+            # 失败信息增强：异常类型 + 元素上下文 + 当前 URL，供 LLM 下一轮换策略
+            elem_ctx = self._describe_element(state, act)
+            step.status = "retried"
+            step.reason = (
+                f"{act.reason} | 失败：{err}"
+                + (f" | 元素：{elem_ctx}" if elem_ctx else "")
+                + f" | URL: {step.url}"
+            )
+            self._emit_step(step, state)
+            return {
+                "current_action": None,
+                "action_history": [*state.action_history, step],
+                "retry_count": state.retry_count,
+                "consecutive_failures": state.consecutive_failures + 1,
+                "screenshots": list(state.screenshots),
+            }
+
+    def _describe_element(self, state: AgentState, act: Action) -> str:
+        """失败时的元素上下文：从当前快照找回元素描述（tag + text/placeholder）。"""
+        if act.element_id is None or state.page_snapshot is None:
+            return ""
+        for el in state.page_snapshot.elements:
+            if el.index == act.element_id:
+                label = el.text or el.placeholder or el.parent_text
+                return f"{el.tag}" + (f" {el.type}" if el.type else "") + (
+                    f" '{label[:40]}'" if label else ""
+                )
+        return f"id={act.element_id}（当前快照中已不存在）"
 
     def _emit_step(self, step: RunStep, state: AgentState) -> None:
         """每步实时回调（落库 → 前端轮询可见执行过程）。"""
@@ -361,6 +384,8 @@ class QARuntime:
             a.hover(act.element_id)
         elif act.action == "dblclick":
             a.dblclick(act.element_id)
+        elif act.action == "select":
+            a.select_option(act.element_id, act.text or "")
         elif act.action == "scroll":
             a.scroll(act.text or "down")
         elif act.action == "wait":

@@ -27,7 +27,10 @@ _ENUM_JS = """
       visible: visible,
       enabled: !el.disabled,
       checked: (el.type === 'checkbox' || el.type === 'radio') ? !!el.checked : null,
-      parent_text: parent ? ((parent.innerText || '').trim()).slice(0, 60) : ''
+      parent_text: parent ? ((parent.innerText || '').trim()).slice(0, 60) : '',
+      options: el.tagName.toLowerCase() === 'select'
+        ? [...el.options].map(o => ({ value: o.value, text: o.text, selected: o.selected }))
+        : []
     });
   });
   return out;
@@ -42,23 +45,56 @@ class BrowserAdapter:
         self.base_url = base_url
         self._pw = sync_playwright().start()
         self._browser = self._pw.chromium.launch(headless=headless)
-        self.page = self._browser.new_page()
+        self._context = self._browser.new_context()
+        self.page = self._context.new_page()
+        # 弹窗捕获：alert/confirm 自动处理并记录（弹窗文本是被测试行为的一部分）
+        self.pending_dialogs: list[dict] = []
+        self.page.on("dialog", self._on_dialog)
+        # 新标签页自动跟随：target=_blank 点击后把焦点切到新 page
+        self._context.on("page", self._on_new_page)
+
+    def _on_dialog(self, dialog) -> None:
+        try:
+            msg = str(dialog.message)
+        except Exception:
+            msg = ""
+        self.pending_dialogs.append({"type": dialog.type, "message": msg})
+        try:
+            dialog.accept()
+        except Exception:
+            pass
+
+    def _on_new_page(self, page) -> None:
+        """新标签页创建 → 自动跟随（Agent 不再对着旧页空转）。"""
+        self.page = page
+        page.on("dialog", self._on_dialog)
 
     # ── 观察 ──────────────────────────────────────
     def observe(self) -> PageSnapshot:
         """枚举当前页面交互元素，返回 PageSnapshot（index 只对本次有效）。
 
         body_text：页面正文全文（含非交互文本），供语义评估器判断页面语义。
+        dialogs：自上次观察以来的弹窗（消耗性，读取后清空）。
+        tabs：标签页数量与当前索引。
         """
         elements = self.page.evaluate(_ENUM_JS)
         body_text = self.page.evaluate(
             "() => document.body ? (document.body.innerText || '').slice(0, 3000) : ''"
         )
+        dialogs = list(self.pending_dialogs)
+        self.pending_dialogs.clear()
+        pages = self._context.pages
+        try:
+            current_index = pages.index(self.page)
+        except ValueError:
+            current_index = 0
         return PageSnapshot(
             url=self.page.url,
             title=self.page.title(),
             elements=elements,
             body_text=body_text,
+            dialogs=dialogs,
+            tabs={"total": len(pages), "current_index": current_index},
         )
 
     # ── 动作 ──────────────────────────────────────
@@ -116,6 +152,26 @@ class BrowserAdapter:
             return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
         }""", element_id)
         self.page.mouse.dblclick(box["x"], box["y"])
+
+    def select_option(self, element_id: int, value: str) -> None:
+        """选中原生 <select> 的选项（value 或可见文本，原生控件确定性操作）。
+
+        自定义下拉（combobox/listbox）不走这里——那是普通 click 流程。
+        """
+        self.page.evaluate("""(args) => {
+            const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
+            const el = els[args.id];
+            if (!el) throw new Error('element ' + args.id + ' not found in current page');
+            if (el.tagName.toLowerCase() !== 'select') {
+                throw new Error('element ' + args.id + ' is not a <select>');
+            }
+            const matched = [...el.options].find(o => o.value === args.value || o.text === args.value);
+            if (!matched) {
+                throw new Error('option "' + args.value + '" not found in select options');
+            }
+            el.value = matched.value;
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+        }""", {"id": element_id, "value": value})
 
     def scroll(self, direction: str = "down") -> None:
         amount = 600 if direction == "down" else -600

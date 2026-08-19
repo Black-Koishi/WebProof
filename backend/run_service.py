@@ -195,6 +195,7 @@ def _make_step_persister(run_id: int):
                      "state_summary": step.state_summary,
                      "plan_progress": [p.model_dump() for p in step.plan_progress],
                      "verdict": step.verdict,
+                     "dialogs": step.dialogs,
                  }, ensure_ascii=False)),
             )
             conn.execute(

@@ -281,6 +281,13 @@ export default function RunDetailPage({ runId, onBack }: Props) {
                   💭 当前判断：{s.semantic.state_summary}
                 </div>
               )}
+              {(s.semantic as any)?.dialogs?.length > 0 && (
+                <div style={{ fontSize: 12, marginTop: 4, color: 'var(--amber)' }}>
+                  ⚠️ 页面弹窗：{(s.semantic as any).dialogs
+                    .map((d: { type: string; message: string }) => `${d.type}: ${d.message}`)
+                    .join('；')}
+                </div>
+              )}
               <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{s.reason}</div>
               {s.url && <div className="mono muted" style={{ fontSize: 11 }}>{s.url}</div>}
               {s.screenshot_path && (

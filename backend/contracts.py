@@ -18,6 +18,7 @@ class PageElement(BaseModel):
     enabled: bool = True
     checked: Optional[bool] = None  # checkbox/radio 的勾选状态
     parent_text: str = ""  # 所属条目（li/tr）文本：区分同类型多个控件归属
+    options: list[dict] = []  # select 的选项列表 [{value, text, selected}]
 
 
 class PageSnapshot(BaseModel):
@@ -25,6 +26,8 @@ class PageSnapshot(BaseModel):
     title: str
     elements: list[PageElement]
     body_text: str = ""  # 页面正文全文（语义评估器依据，截断 3000 字符）
+    dialogs: list[dict] = []  # 自上次观察以来的弹窗 [{type, message}]（alert/confirm…）
+    tabs: dict = {}  # 标签页信息 {total, current_index}
 
 
 class PlanStep(BaseModel):
@@ -51,9 +54,10 @@ class Action(BaseModel):
       - action != finish → verdict 必须为 None
       - action == finish → verdict 必须为 PASS/FAIL/REVIEW
     """
-    action: Literal["navigate", "click", "input", "press", "hover", "dblclick", "scroll", "wait", "finish"]
+    action: Literal["navigate", "click", "input", "press", "hover", "dblclick", "select",
+                    "scroll", "wait", "finish"]
     element_id: Optional[int] = None
-    text: Optional[str] = None  # press 时为按键名（Enter/Escape/Tab/ArrowDown…）
+    text: Optional[str] = None  # press=按键名；select=选项 value 或可见文本
     reason: str = ""
 
     # ── 贯穿流程的语义状态（每轮显式输出）──
