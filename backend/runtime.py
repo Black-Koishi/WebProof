@@ -80,6 +80,7 @@ class AgentState:
     last_fingerprint: str = ""     # 页面停滞检测：上轮归一化指纹
     stall_count: int = 0           # 连续观察无变化次数
     initial_summary: str = ""      # 初始状态锚点（第一次观察摘要，供变化判断对比）
+    initial_screenshot: str = ""   # 初始截图 base64（视觉裁决的前后对比用）
     llm_calls: int = 0
     screenshots: list[str] = field(default_factory=list)
     steps_taken: int = 0
@@ -197,6 +198,13 @@ class QARuntime:
                 f"URL: {snap.url}；标题: {snap.title}；正文前 200 字: {snap.body_text[:200]}；"
                 f"元素: {elems}"
             )
+        # 初始截图（视觉裁决前后对比的锚点）
+        initial_screenshot = state.initial_screenshot
+        if not initial_screenshot:
+            try:
+                initial_screenshot = self.adapter.screenshot_base64()
+            except Exception:
+                initial_screenshot = ""
         # 观察差分：相对上一轮观察的客观变化（元素数/正文长度增减）——
         # 判断「滚动是否触发新内容」等动态加载场景时，以该数值为准而非凭记忆。
         # 注意用全文长度（page_info.text_len），body_text 有 3000 字符截断，
@@ -227,6 +235,7 @@ class QARuntime:
             "last_fingerprint": fp,
             "stall_count": stall,
             "initial_summary": initial_summary,
+            "initial_screenshot": initial_screenshot,
         }
 
     @staticmethod
@@ -489,8 +498,19 @@ class QARuntime:
             visual = None
             if self.vision_evaluator is not None:
                 try:
-                    img = self.adapter.screenshot_base64()
-                    visual = self.vision_evaluator(img, state.goal, verdict)
+                    final_img = self.adapter.screenshot_base64()
+                    # 前后对比：初始 + 最终两张截图（交换/布局类判断需要对比）
+                    images = ([state.initial_screenshot] if state.initial_screenshot else [])
+                    if final_img != state.initial_screenshot:
+                        images.append(final_img)
+                    # 断言结果摘要（验证通道的期望态）
+                    assertion_context = "；".join(
+                        f"{a.kind}:{a.target}={'PASS' if ok else 'FAIL'}"
+                        for a, ok in state.assertion_results
+                    ) or "（无硬断言）"
+                    visual = self.vision_evaluator(
+                        images, state.goal, verdict, assertion_context=assertion_context
+                    )
                 except Exception:
                     visual = None
             if visual is not None:

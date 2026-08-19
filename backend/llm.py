@@ -284,9 +284,11 @@ def get_vision_llm():
     return _vision_cache[key]
 
 
-VISION_PROMPT = """你是 Web 测试的视觉验证器。根据「测试目标」和「当前页面截图」，独立判断目标是否达成。
+VISION_PROMPT = """你是 Web 测试的视觉验证器。根据「测试目标」和「页面截图」，独立判断目标是否达成。
 
-- 你看到的截图是测试结束时页面的真实状态，以图为准。
+- 你看到的截图是页面真实状态，以图为准。
+- 可能有多张截图：第一张=初始状态，最后一张=最终状态——判断「变化类」目标
+  （拖拽交换、位置变化、内容增减）时对比前后两张图。
 - 参考文本 Agent 的判断，但不可盲信——文本判断对空间/布局类状态（拖拽交换、
   位置变化、样式状态）可能不可靠，你直接看图判断。
 - PASS：图中明确显示目标达成（如拖拽后 A、B 位置已互换）。
@@ -297,22 +299,39 @@ VISION_PROMPT = """你是 Web 测试的视觉验证器。根据「测试目标�
 {"verdict": "PASS", "reason": "简短理由", "evidence": ["图中观察到的具体事实"]}"""
 
 
-def evaluate_visual(image_b64: str, goal: str, text_verdict: str) -> dict | None:
-    """视觉独立裁决：截图 + 目标 + 文本判断 → PASS/FAIL/REVIEW。
+def evaluate_visual(
+    images: list | str,
+    goal: str,
+    text_verdict: str,
+    assertion_context: str = "",
+) -> dict | None:
+    """视觉独立裁决：截图（一张或前后多张）+ 目标 + 文本判断 → PASS/FAIL/REVIEW。
 
+    assertion_context：硬断言结果摘要（确定性验证通道的期望态，图中必须满足）。
     返回 {"verdict", "reason", "evidence"}；失败返回 None（调用方回退文本判断）。
     """
-    import base64
+    if isinstance(images, str):
+        images = [images]
+    assertion_text = ""
+    if assertion_context:
+        assertion_text = (
+            f"\n\n确定性断言结果（代码执行）：{assertion_context}\n"
+            "若图中状态与断言结果矛盾，以图为准并如实说明。"
+        )
     try:
+        content: list = [{
+            "type": "text",
+            "text": f"测试目标：{goal}\n\n文本 Agent 的判断：{text_verdict}（仅供参考，"
+                    f"以你看到的图为准）{assertion_text}\n\n请根据截图独立裁决。",
+        }]
+        for i, img in enumerate(images):
+            label = "第一张（初始状态）：" if i == 0 and len(images) > 1 else "当前截图："
+            content.append({"type": "text", "text": label})
+            content.append({"type": "image_url",
+                            "image_url": {"url": f"data:image/png;base64,{img}"}})
         response = get_vision_llm().invoke([
             SystemMessage(content=VISION_PROMPT),
-            HumanMessage(content=[
-                {"type": "text",
-                 "text": f"测试目标：{goal}\n\n文本 Agent 的判断：{text_verdict}（仅供参考，"
-                         f"以你看到的图为准）\n\n请根据截图独立裁决。"},
-                {"type": "image_url",
-                 "image_url": {"url": f"data:image/png;base64,{image_b64}"}},
-            ]),
+            HumanMessage(content=content),
         ])
         data = _parse_json_response(response.content.strip())
         if data.get("verdict") not in ("PASS", "FAIL", "REVIEW"):
