@@ -7,10 +7,13 @@ from playwright.sync_api import sync_playwright
 
 from backend.contracts import PageSnapshot
 
+# 枚举/执行共用的交互元素选择器（img 可悬停/点击：头像、图片链接等）
+_SEL = 'button, a, input, select, textarea, label, img, [role]'
+
 # 枚举当前页面所有可交互元素（click/input/hover 使用同一份枚举逻辑，保证 index 语义一致）
 _ENUM_JS = """
 () => {
-  const sel = 'button, a, input, select, textarea, label, [role]';
+  const sel = '__SEL__';
   const out = [];
   document.querySelectorAll(sel).forEach((el, i) => {
     const r = el.getBoundingClientRect();
@@ -21,7 +24,8 @@ _ENUM_JS = """
       tag: el.tagName.toLowerCase(),
       type: el.getAttribute('type') || '',
       role: el.getAttribute('role') || el.tagName.toLowerCase(),
-      text: (el.getAttribute('aria-label') || el.value || el.getAttribute('placeholder') ||
+      text: (el.getAttribute('aria-label') || el.getAttribute('alt') || el.value ||
+             el.getAttribute('placeholder') ||
              (el.innerText || '').trim() || (el.textContent || '').trim()).slice(0, 80),
       placeholder: el.getAttribute('placeholder') || '',
       visible: visible,
@@ -109,7 +113,7 @@ class BrowserAdapter:
         body_parts: list[str] = []
         for fi, frame in enumerate(self.page.frames):
             try:
-                els = frame.evaluate(_ENUM_JS)
+                els = frame.evaluate(_ENUM_JS.replace("__SEL__", _SEL))
             except Exception:
                 continue  # 跨源 frame 偶发不可访问时跳过该 frame
             for local_i, el in enumerate(els):
@@ -136,7 +140,7 @@ class BrowserAdapter:
                 document.documentElement.scrollHeight,
                 document.body ? document.body.scrollHeight : 0
             );
-            const sel = 'button, a, input, select, textarea, label, [role]';
+            const sel = '__SEL__';
             return {
                 interactive_total: document.querySelectorAll(sel).length,
                 scroll_y: Math.round(sy),
@@ -144,7 +148,7 @@ class BrowserAdapter:
                 viewports_below: Math.max(0, +((total - sy - vh) / vh).toFixed(1)),
                 scrollable: total > vh + 50,
             };
-        }""")
+        }""".replace("__SEL__", _SEL))
         dialogs = list(self.pending_dialogs)
         self.pending_dialogs.clear()
         pages = self._context.pages
@@ -178,11 +182,11 @@ class BrowserAdapter:
     def click(self, element_id: int) -> None:
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(id) => {
-            const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
+            const els = [...document.querySelectorAll('__SEL__')];
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             el.click();
-        }""", local_id)
+        }""".replace("__SEL__", _SEL), local_id)
         self._settle()
 
     def input(self, element_id: int, text: str) -> None:
@@ -193,7 +197,7 @@ class BrowserAdapter:
         """
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(id) => {
-            const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
+            const els = [...document.querySelectorAll('__SEL__')];
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             el.focus();
@@ -201,7 +205,7 @@ class BrowserAdapter:
             if (document.activeElement !== el) {
                 throw new Error('element ' + id + ' is not focusable (input 需要 input/textarea)');
             }
-        }""", local_id)
+        }""".replace("__SEL__", _SEL), local_id)
         self.page.keyboard.press("Control+a")
         self.page.keyboard.insert_text(text)
 
@@ -216,26 +220,26 @@ class BrowserAdapter:
         """
         frame, local_id = self._frame_for(element_id)
         box = frame.evaluate("""(id) => {
-            const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
+            const els = [...document.querySelectorAll('__SEL__')];
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             const r = el.getBoundingClientRect();
             if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
             return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-        }""", local_id)
+        }""".replace("__SEL__", _SEL), local_id)
         self.page.mouse.move(box["x"], box["y"])
 
     def dblclick(self, element_id: int) -> None:
         """双击元素（真实鼠标双击，触发 dblclick 事件：进入编辑模式等）。"""
         frame, local_id = self._frame_for(element_id)
         box = frame.evaluate("""(id) => {
-            const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
+            const els = [...document.querySelectorAll('__SEL__')];
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             const r = el.getBoundingClientRect();
             if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
             return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-        }""", local_id)
+        }""".replace("__SEL__", _SEL), local_id)
         self.page.mouse.dblclick(box["x"], box["y"])
 
     def select_option(self, element_id: int, value: str) -> None:
@@ -245,7 +249,7 @@ class BrowserAdapter:
         """
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(args) => {
-            const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
+            const els = [...document.querySelectorAll('__SEL__')];
             const el = els[args.id];
             if (!el) throw new Error('element ' + args.id + ' not found in current page');
             if (el.tagName.toLowerCase() !== 'select') {
@@ -257,7 +261,7 @@ class BrowserAdapter:
             }
             el.value = matched.value;
             el.dispatchEvent(new Event('change', { bubbles: true }));
-        }""", {"id": local_id, "value": value})
+        }""".replace("__SEL__", _SEL), {"id": local_id, "value": value})
 
     def scroll(self, direction: str = "down") -> None:
         amount = 600 if direction == "down" else -600
