@@ -102,12 +102,14 @@ def decide(
     history: list | None = None,
     prev_plan_progress: list | None = None,
     stall_count: int = 0,
+    assertions: list | None = None,
 ) -> Action | None:
     """LLM 决策下一步 Action（含语义状态）；失败返回 None（调用方可回退规则 stub）。
 
     history：已执行步骤列表（RunStep）。prev_plan_progress：上轮子目标进展，
     供 LLM 在其基础上更新而非凭空重写（防止 plan 漂移）。
     stall_count：页面连续观察无变化的次数（停滞检测提示）。
+    assertions：硬断言（成功条件）——最终验收标准，LLM 操作方向与 finish 自查依据。
     """
     history_text = ""
     if history:
@@ -173,13 +175,32 @@ def decide(
         if info.get("scrollable"):
             parts.append("可滚动探索（scroll 动作）")
         page_hint = "\n\n页面概览：" + "；".join(parts) + "。"
+
+    # 硬断言（成功条件）进上下文：最终验收标准——操作方向与 finish 自查依据
+    assertions_text = ""
+    if assertions:
+        lines = []
+        for a in assertions:
+            if a.kind == "url_contains":
+                lines.append(f"URL 包含 '{a.target}'")
+            elif a.kind == "text_visible":
+                lines.append(f"页面可见文本 '{a.target}'")
+            elif a.kind == "element_visible":
+                lines.append(f"元素 role='{a.role}' name='{a.name}' 可见")
+        assertions_text = (
+            "\n\n成功条件（硬断言，由系统在 finish 后确定性执行，LLM 不可更改）：\n"
+            + "\n".join(f"- {x}" for x in lines)
+            + "\n你的操作应以满足这些条件为方向；finish 前自查：这些条件当前是否已满足？"
+              "若目标已达成但成功条件未满足，不要 finish——继续操作直到满足，"
+              "或 finish + verdict=FAIL 并说明哪条未满足。"
+        )
     try:
         response = get_llm().invoke([
             SystemMessage(content=SYSTEM_PROMPT),
             HumanMessage(
                 content=f"测试目标：{goal}\n\n当前页面快照：\n"
                         f"{snapshot_view.model_dump_json(ensure_ascii=False)}"
-                        f"{history_text}{plan_text}{page_hint}{hint_text}"
+                        f"{history_text}{plan_text}{page_hint}{assertions_text}{hint_text}"
             ),
         ])
         return Action(**_parse_json_response(response.content.strip()))

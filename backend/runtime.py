@@ -428,20 +428,23 @@ class QARuntime:
         # 采用 Agent 贯穿流程的语义结论
         verdict = state.agent_verdict
         if verdict == "PASS":
-            # 证据核验（代码负责事实）：evidence 中引号引用的文本必须真实存在于
-            # 页面文本，全部不命中 → 疑似 LLM 幻觉 → 降为 REVIEW（防假 PASS）。
-            # 无引号时：短证据文本（≤40 字符）直接作为候选核验；长描述句跳过。
+            # 证据核验（代码负责事实）：evidence 必须真实存在于页面文本，全部
+            # 不命中 → 疑似 LLM 幻觉 → 降为 REVIEW（防假 PASS）。
+            # 提取规则：引号片段优先；无引号时提取英文/数字/符号片段（LLM 常见
+            # 「描述句 + 真实内容」混排，英文词/URL/邮箱才是引用内容）。
             body = (state.page_snapshot.body_text or "") if state.page_snapshot else ""
-            quoted: list[str] = []
+            tokens: list[str] = []
             for ev in state.agent_evidence:
-                quoted += re.findall(r"['\"“”]([^'\"“”]{3,})['\"“”]", ev)
-            if not quoted:
-                quoted = [e.strip() for e in state.agent_evidence if 3 <= len(e.strip()) <= 40]
-            if quoted and all(q not in body for q in quoted):
+                quoted = re.findall(r"['\"“”]([^'\"“”]{3,})['\"“”]", ev)
+                if quoted:
+                    tokens += quoted
+                else:
+                    tokens += re.findall(r"[A-Za-z0-9@._\-/:]{3,}", ev)
+            if tokens and all(t not in body for t in tokens):
                 self._stop(
                     state, "review",
                     f"Agent 判定 PASS，但证据引用的文本未在页面中找到（疑似幻觉）："
-                    f"{quoted[:2]} → 需人工确认",
+                    f"{tokens[:2]} → 需人工确认",
                 )
                 return
             # 归一化：PASS 语义 = 全部子目标达成（LLM 偶发漏标 in_progress 时兜底，

@@ -118,6 +118,7 @@ def make_decide(use_llm: bool = True, fault_inject: bool = False, rule=None) -> 
                 history=state.action_history,
                 prev_plan_progress=state.plan_progress,
                 stall_count=state.stall_count,
+                assertions=state.assertions,
             )
             if act is not None:
                 return act
