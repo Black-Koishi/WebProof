@@ -128,13 +128,15 @@ def _execute_run(run_id: int, tc: dict) -> None:
             start_url=tc["start_url"],
         )
 
-        # 成功现场截图（失败/触顶时 runtime 已存 run_fail_*.png）
-        if state.test_status == "passed":
-            from pathlib import Path
-            Path("screenshots").mkdir(exist_ok=True)
-            shot = f"screenshots/run_{run_id}_final.png"
-            adapter.screenshot(shot)
-            state.screenshots.append(shot)
+        # 最终现场截图：无论 PASS/FAIL/REVIEW 都留证（语义 FAIL 也需要失败现场）
+        from pathlib import Path
+        Path("screenshots").mkdir(exist_ok=True)
+        final_shot = f"screenshots/run_{run_id}_final.png"
+        try:
+            adapter.screenshot(final_shot)
+            state.screenshots.append(final_shot)
+        except Exception:
+            pass
 
         def _persist(conn):
             # 只更新 runs 元数据（steps 已由 on_step 实时落库）
@@ -198,7 +200,10 @@ def _make_step_persister(run_id: int):
             conn.execute(
                 "UPDATE runs SET metrics_json = ? WHERE id = ?",
                 (json.dumps({
-                    "actions": state.steps_taken + (1 if step.status == "ok" else 0),
+                    # finish 是收尾步，不计入 actions
+                    "actions": state.steps_taken + (
+                        0 if step.action == "finish" else (1 if step.status == "ok" else 0)
+                    ),
                     "llm_calls": state.llm_calls,
                     "retries": state.retry_count,
                 }), run_id),

@@ -259,9 +259,19 @@ export default function RunDetailPage({ runId, onBack }: Props) {
             <li key={s.seq} className={s.status}>
               <div className="row">
                 <span className="mono muted">#{s.seq}</span>
-                <span className={`badge ${s.status === 'ok' ? 'passed' : s.status === 'retried' ? 'failed' : 'error'}`}>
-                  {s.status}
-                </span>
+                {s.action === 'finish' && s.semantic?.verdict ? (
+                  <span
+                    className={`badge ${
+                      s.semantic.verdict === 'PASS' ? 'passed' : s.semantic.verdict === 'FAIL' ? 'failed' : 'review'
+                    }`}
+                  >
+                    结论 {s.semantic.verdict}
+                  </span>
+                ) : (
+                  <span className={`badge ${s.status === 'ok' ? 'passed' : s.status === 'retried' ? 'failed' : 'error'}`}>
+                    {s.status}
+                  </span>
+                )}
                 <strong>{s.action}</strong>
                 {s.element_id != null && <span className="mono muted">id={s.element_id}</span>}
                 {s.text && <span className="mono">{s.text}</span>}

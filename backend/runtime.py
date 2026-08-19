@@ -214,11 +214,35 @@ class QARuntime:
             return {}
 
         if act.action == "finish":
-            # finish = 终止浏览器操作；verdict = Agent 语义结论（定稿）
+            # finish = 终止浏览器操作；verdict = Agent 语义结论（定稿）。
+            # finish 也作为轨迹中的一步记录（含语义状态 + 截图 + verdict），
+            # 保证执行流程有完整的收尾段，而不是悄悄结束。
+            step = RunStep(
+                seq=state.steps_taken + 1,
+                action="finish",
+                element_id=None,
+                text=None,
+                url=state.page_snapshot.url if state.page_snapshot else "",
+                status="ok",
+                reason=act.reason,
+                state_summary=act.state_summary,
+                plan_progress=list(state.plan_progress),
+                verdict=act.verdict,
+            )
+            if self.step_screenshots:
+                try:
+                    path = f"{self.screenshot_dir}/{self.screenshot_prefix}_step{step.seq}.png"
+                    self.adapter.screenshot(path)
+                    step.screenshot_path = path
+                except Exception:
+                    pass
+            self._emit_step(step, state)
             return {
                 "current_action": act,
+                "action_history": [*state.action_history, step],
                 "agent_verdict": act.verdict,
                 "agent_evidence": act.evidence,
+                "screenshots": list(state.screenshots),
             }
 
         step = RunStep(
