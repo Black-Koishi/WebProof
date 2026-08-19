@@ -13,6 +13,29 @@ const STATUS_LABEL: Record<string, string> = {
   error: '错误',
 }
 
+/** 截图缩略图：小尺寸展示，点击弹出全屏放大（lightbox） */
+function Shot({ src, alt, size = 140 }: { src: string; alt?: string; size?: number }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <img
+        src={screenshotUrl(src)}
+        alt={alt ?? src}
+        className="thumb"
+        style={{ width: size }}
+        title="点击放大"
+        onClick={() => setOpen(true)}
+      />
+      {open && (
+        <div className="lightbox" onClick={() => setOpen(false)}>
+          <img src={screenshotUrl(src)} alt={alt ?? src} />
+          <span className="lightbox-close">✕</span>
+        </div>
+      )}
+    </>
+  )
+}
+
 export default function RunDetailPage({ runId, onBack }: Props) {
   const [run, setRun] = useState<Run | null>(null)
   const [error, setError] = useState('')
@@ -84,7 +107,7 @@ export default function RunDetailPage({ runId, onBack }: Props) {
           {lastScreenshot && (
             <div style={{ marginTop: 10 }}>
               <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>Last Screenshot:</div>
-              <img src={screenshotUrl(lastScreenshot)} alt="last" style={{ maxWidth: 360, border: '1px solid var(--border)', borderRadius: 8 }} />
+              <Shot src={lastScreenshot} alt="last" size={180} />
             </div>
           )}
         </div>
@@ -144,11 +167,9 @@ export default function RunDetailPage({ runId, onBack }: Props) {
               <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{s.reason}</div>
               {s.url && <div className="mono muted" style={{ fontSize: 11 }}>{s.url}</div>}
               {s.screenshot_path && (
-                <img
-                  src={screenshotUrl(s.screenshot_path)}
-                  alt={`step ${s.seq}`}
-                  style={{ maxWidth: 300, marginTop: 8, border: '1px solid var(--border)', borderRadius: 6 }}
-                />
+                <div style={{ marginTop: 8 }}>
+                  <Shot src={s.screenshot_path} alt={`step ${s.seq}`} size={130} />
+                </div>
               )}
             </li>
           ))}
@@ -158,10 +179,10 @@ export default function RunDetailPage({ runId, onBack }: Props) {
       {/* 最终截图 */}
       {run.screenshots.length > 0 && (
         <div className="card">
-          <h3 style={{ margin: '0 0 8px' }}>截图（执行证据）</h3>
+          <h3 style={{ margin: '0 0 8px' }}>截图（执行证据，点击放大）</h3>
           <div className="shots">
             {run.screenshots.map((p) => (
-              <img key={p} src={screenshotUrl(p)} alt={p} />
+              <Shot key={p} src={p} size={160} />
             ))}
           </div>
         </div>
