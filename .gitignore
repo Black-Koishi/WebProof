@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.pyc
+.venv
+venv/
+
+# 环境变量
+.env
+.env.local
+.env.*.local
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+
+# 运行时数据
+*.db
+screenshots/
+runs/
+orders/
+
+# 前端构建产物
+node_modules/
+dist/
+*.tsbuildinfo
+
+# 临时文件
+/temp
+*.log
+
+# 内部工作文档（本地保留，不提交）
+docs/project2-final.md

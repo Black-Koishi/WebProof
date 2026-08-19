@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <title>Login</title>
+</head>
+<body>
+  <h1>Login</h1>
+  <div>
+    <label>Email</label>
+    <input type="text" id="email" placeholder="Enter your email">
+  </div>
+  <div>
+    <label>Password</label>
+    <input type="password" id="password" placeholder="Enter your password">
+  </div>
+  <button id="signin">Sign in</button>
+  <script>
+    document.getElementById('signin').addEventListener('click', () => {
+      const email = document.getElementById('email').value.trim();
+      if (!email) { alert('请输入邮箱'); return; }
+      localStorage.setItem('user', email);
+      location.href = 'dashboard.html';
+    });
+  </script>
+</body>
+</html>

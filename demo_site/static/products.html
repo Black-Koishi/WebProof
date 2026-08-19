@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <title>Products</title>
+</head>
+<body>
+  <h1>Products</h1>
+  <ul id="list"></ul>
+  <a href="/cart.html">View Cart</a>
+  <script>
+    const PRODUCTS = [
+      { id: 1, name: 'Wireless Mouse', price: 29 },
+      { id: 2, name: 'Mechanical Keyboard', price: 89 },
+      { id: 3, name: 'USB-C Hub', price: 49 }
+    ];
+    const list = document.getElementById('list');
+    PRODUCTS.forEach(p => {
+      const li = document.createElement('li');
+      li.textContent = p.name + ' - $' + p.price + ' ';
+      const btn = document.createElement('button');
+      btn.textContent = 'Add to cart';
+      btn.addEventListener('click', () => {
+        const cart = JSON.parse(localStorage.getItem('cart') || '[]');
+        cart.push(p.name);
+        localStorage.setItem('cart', JSON.stringify(cart));
+        location.href = 'cart.html';
+      });
+      li.appendChild(btn);
+      list.appendChild(li);
+    });
+  </script>
+</body>
+</html>

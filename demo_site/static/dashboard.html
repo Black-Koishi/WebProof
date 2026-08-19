@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <title>Dashboard</title>
+</head>
+<body>
+  <h1>Dashboard</h1>
+  <p>Welcome <span id="user">xiaoming</span></p>
+  <a href="/products.html">Go to Products</a>
+  <script>
+    document.getElementById('user').textContent = localStorage.getItem('user') || 'xiaoming';
+  </script>
+</body>
+</html>

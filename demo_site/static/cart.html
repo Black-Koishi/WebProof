@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <title>Cart</title>
+</head>
+<body>
+  <h1>Cart</h1>
+  <ul id="items"></ul>
+  <a href="/checkout.html"><button>Checkout</button></a>
+  <a href="/products.html">Back to Products</a>
+  <script>
+    const cart = JSON.parse(localStorage.getItem('cart') || '[]');
+    const items = document.getElementById('items');
+    if (cart.length === 0) {
+      items.innerHTML = '<li>Cart is empty</li>';
+    } else {
+      cart.forEach(name => {
+        const li = document.createElement('li');
+        li.textContent = name;
+        items.appendChild(li);
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+playwright
+langgraph
+langchain-openai
+langchain-core
+pydantic
+python-dotenv
+
+# v1.1 决定：不使用现成 Browser Agent（Browser Use），只自研 Agent Loop + Playwright 执行层。
+# 若将来要做「通用浏览器 agent」再评估 browser-use（保持 BrowserAdapter 接口不变）。
