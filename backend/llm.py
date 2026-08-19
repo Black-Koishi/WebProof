@@ -64,6 +64,8 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 4. select：只用于原生 <select> 下拉框，text 为要选中的 option 的 value 或可见文本
    （快照里该元素的 options 字段列出了全部选项）。自定义下拉（div 模拟的
    combobox/listbox）不是 select——用 click 流程：点击展开 → 重新观察 → 点击选项。
+   文件上传（<input type=file>）用 upload 动作：text 为要写入文件的内容
+   （如 "hello world"）；不要用 input 往文件输入框填路径（无效）。
 5. hover：把鼠标悬停到元素上。悬停后才显示的控件（删除按钮、下拉菜单等），
    先 hover 到该条目可见的元素（label 文本、条目行），重新观察拿新快照后再
    click 目标控件。不要 hover visible=false 的元素（0×0 无法悬停，会报错）。

@@ -271,6 +271,29 @@ class BrowserAdapter:
         }""".replace("__SEL__", _SEL), local_id)
         self.page.mouse.dblclick(box["x"], box["y"])
 
+    def upload(self, element_id: int, content: str = "") -> None:
+        """文件上传：以 buffer 方式 set_input_files 到 <input type=file>
+        （真实文件选择，触发 change 事件；无临时文件，无删除时序问题）。"""
+        frame, local_id = self._frame_for(element_id)
+        frame.evaluate("""(id) => {
+            const els = [...document.querySelectorAll('__SEL__')];
+            const el = els[id];
+            if (!el) throw new Error('element ' + id + ' not found in current page');
+            if ((el.type || '').toLowerCase() !== 'file') {
+                throw new Error('element ' + id + ' is not a file input (type=file)');
+            }
+            document.querySelectorAll('[data-agent-upload]').forEach(
+                (e) => e.removeAttribute('data-agent-upload'));
+            el.setAttribute('data-agent-upload', 'true');
+        }""".replace("__SEL__", _SEL), local_id)
+        frame.locator('input[data-agent-upload="true"]').set_input_files(
+            files=[{
+                "name": "agent_upload.txt",
+                "mimeType": "text/plain",
+                "buffer": (content or "test file content").encode("utf-8"),
+            }]
+        )
+
     def select_option(self, element_id: int, value: str) -> None:
         """选中原生 <select> 的选项（value 或可见文本，原生控件确定性操作）。
 

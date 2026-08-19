@@ -58,9 +58,9 @@ class Action(BaseModel):
       - action == finish → verdict 必须为 PASS/FAIL/REVIEW
     """
     action: Literal["navigate", "click", "input", "press", "hover", "dblclick", "select",
-                    "scroll", "wait", "finish"]
+                    "upload", "scroll", "wait", "finish"]
     element_id: Optional[int] = None
-    text: Optional[str] = None  # press=按键名；select=选项 value 或可见文本
+    text: Optional[str] = None  # press=按键名；select=选项；upload=文件内容
     reason: str = ""
 
     # ── 贯穿流程的语义状态（每轮显式输出）──

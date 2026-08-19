@@ -391,6 +391,8 @@ class QARuntime:
             a.dblclick(act.element_id)
         elif act.action == "select":
             a.select_option(act.element_id, act.text or "")
+        elif act.action == "upload":
+            a.upload(act.element_id, act.text or "")
         elif act.action == "scroll":
             a.scroll(act.text or "down")
         elif act.action == "wait":
