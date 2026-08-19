@@ -158,6 +158,13 @@ def _execute_run(run_id: int, tc: dict) -> None:
                         entry["resolved"] = snap.url
                     elif stype == "title":
                         entry["resolved"] = snap.title
+                    elif stype == "body":
+                        info = snap.page_info or {}
+                        entry["resolved"] = (
+                            f"正文 {info.get('text_len', 0)} 字符"
+                            + (f"，delta {info.get('delta', {}).get('text_delta', 0)}"
+                               if info.get("delta") else "")
+                        )
                 refs.append(entry)
             conn.execute(
                 "UPDATE runs SET status = ?, finished_at = ?, duration = ?, metrics_json = ?, "

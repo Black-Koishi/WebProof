@@ -39,11 +39,12 @@ class EvidenceRef(BaseModel):
 
     - observation_id：观察 ID（快照字段，永久可追溯；element index 瞬态，
       但配合 observation_id 后引用即锚定「哪一次观察的哪个元素」）
-    - source_type：element（source_id=元素 index）/ url / title
+    - source_type：element（source_id=元素 index）/ url / title / body
+      （body=该观察的正文与统计事实，如正文长度增长，无需 source_id）
     - claim：LLM 对该事实的语义解释（系统不核验 claim，只核验引用真实性）
     """
     observation_id: int
-    source_type: Literal["element", "url", "title"]
+    source_type: Literal["element", "url", "title", "body"]
     source_id: Optional[int] = None  # element 时 = 该观察内的元素 index
     claim: str = ""
 

@@ -490,8 +490,8 @@ class QARuntime:
                 return False, f"引用的 Observation #{oid} 不存在（共 {len(state.observations)} 次观察）"
             snap = state.observations[oid - 1]
             stype = ref.get("source_type")
-            if stype in ("url", "title"):
-                continue  # 该观察的 URL/标题为真实采集，引用即有效
+            if stype in ("url", "title", "body"):
+                continue  # 该观察的 URL/标题/正文统计为真实采集，引用即有效
             if stype == "element":
                 sid = ref.get("source_id")
                 if not any(e.index == sid for e in snap.elements):

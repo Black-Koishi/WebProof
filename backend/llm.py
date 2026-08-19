@@ -95,10 +95,11 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 10. 目标全部达成且页面证据明确 → finish + verdict=PASS + evidence_refs；页面明确表明
     目标无法达成 → finish + verdict=FAIL + evidence_refs。
     evidence_refs 是结构化证据引用（系统核验真实性，没有有效引用会被判 REVIEW）：
-    - 每条引用格式：{"observation_id": 快照中的 observation_id, "source_type": "element"|"url"|"title", "source_id": 元素 index（仅 element 时）, "claim": "该事实说明什么"}
+    - 每条引用格式：{"observation_id": 快照中的 observation_id, "source_type": "element"|"url"|"title"|"body", "source_id": 元素 index（仅 element 时必填）, "claim": "该事实说明什么"}
     - 引用必须来自真实观察（当前或历史快照），禁止编造 observation_id 或不存在的元素。
-    - element 引用示例：{"observation_id": 5, "source_type": "element", "source_id": 3, "claim": "页面显示订单创建成功"}
-    - url 引用示例：{"observation_id": 5, "source_type": "url", "claim": "URL 为订单成功页"}
+    - element 引用示例（source_id 必填）：{"observation_id": 5, "source_type": "element", "source_id": 3, "claim": "页面显示订单创建成功"}
+    - url/title/body 引用不需要 source_id；正文长度增长、统计变化类事实用 body：
+      {"observation_id": 5, "source_type": "body", "claim": "滚动后正文长度增加 2006 字符"}
     evidence 字段可保留自由文本解释（不核验，仅展示）。
     finish 时 plan_progress 状态必须与 verdict 一致：PASS → 所有子目标 completed 且附证据；
     FAIL → 失败的子目标标 failed。不要出现 verdict=PASS 但还有子目标 in_progress。
