@@ -21,7 +21,8 @@ EventTarget.prototype.addEventListener = function(type, ...rest) {
     if (typeof type === 'string' &&
         ['click','mousedown','mouseup','dblclick','input','change','submit',
          'keydown','keyup','focus','dragstart','drop','pointerdown',
-         'touchstart'].includes(type) && this instanceof Element) {
+         'touchstart','contextmenu','mouseover','mouseenter'].includes(type) &&
+        this instanceof Element) {
       window.__agentListeners.add(this);
     }
   } catch (e) {}
@@ -35,8 +36,12 @@ window.__agentCollect = function(sel) {
                         'template','title','head','html','body']);
   document.querySelectorAll('body *').forEach((el) => {
     if (seen.has(el) || skip.has(el.tagName.toLowerCase())) return;
-    if (el.hasAttribute('onclick') || el.hasAttribute('onmousedown') ||
-        el.hasAttribute('onmouseup') || el.hasAttribute('tabindex') ||
+    // 任意内联事件属性（onclick/oncontextmenu/onkeydown…）→ 可交互
+    let hasInlineHandler = false;
+    for (const a of el.attributes) {
+      if (a.name.startsWith('on')) { hasInlineHandler = true; break; }
+    }
+    if (hasInlineHandler || el.hasAttribute('tabindex') ||
         el.hasAttribute('contenteditable') ||
         el.getAttribute('draggable') === 'true' ||
         (window.__agentListeners && window.__agentListeners.has(el))) {
@@ -354,6 +359,20 @@ class BrowserAdapter:
             el.value = matched.value;
             el.dispatchEvent(new Event('change', { bubbles: true }));
         }""".replace("__SEL__", _SEL), {"id": local_id, "value": value})
+
+    def right_click(self, element_id: int) -> None:
+        """右键点击：真实右键（触发 contextmenu 事件，右键菜单/自定义右键热区）。"""
+        frame, local_id = self._frame_for(element_id)
+        box = frame.evaluate("""(id) => {
+            const els = window.__agentCollect('__SEL__');
+            const el = els[id];
+            if (!el) throw new Error('element ' + id + ' not found in current page');
+            const r = el.getBoundingClientRect();
+            if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
+            return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        }""".replace("__SEL__", _SEL), local_id)
+        self.page.mouse.click(box["x"], box["y"], button="right")
+        self._settle()
 
     def drag(self, source_id: int, target_id: int) -> None:
         """拖拽：真实鼠标序列（mousedown → 分步 move → mouseup），

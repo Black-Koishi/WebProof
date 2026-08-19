@@ -74,7 +74,7 @@ class Action(BaseModel):
       - action == finish → verdict 必须为 PASS/FAIL/REVIEW
     """
     action: Literal["navigate", "click", "input", "press", "hover", "dblclick", "select",
-                    "upload", "drag", "scroll", "wait", "finish"]
+                    "upload", "drag", "right_click", "scroll", "wait", "finish"]
     element_id: Optional[int] = None
     target_element_id: Optional[int] = None  # 仅 drag：拖拽目标元素
     text: Optional[str] = None  # press=按键名；select=选项；upload=文件内容

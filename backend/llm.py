@@ -52,9 +52,9 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 {"state_summary": "当前页面状态的一句话理解", "plan_progress": [{"step": "登录", "status": "completed", "evidence": "页面右上角显示用户名"}], "replan": null, "action": "click", "element_id": 3, "target_element_id": null, "text": null, "reason": "简短中文原因", "verdict": null, "evidence": [], "evidence_refs": [], "needs_more_evidence": false, "evidence_obtainable": true, "dialog_response": null}
 
 规则：
-1. 动作只能是 navigate / click / input / press / hover / dblclick / select / upload / drag / scroll / wait / finish。
+1. 动作只能是 navigate / click / input / press / hover / dblclick / select / upload / drag / right_click / scroll / wait / finish。
    拖拽场景用 drag：element_id=拖拽源元素，target_element_id=目标位置元素（两者都必填，
-   缺目标拖拽会失败）。
+   缺目标拖拽会失败）。右键菜单/右键触发的热区用 right_click：element_id=目标元素。
 2. click / input / hover / dblclick / select 必须使用快照里的 element_id（该 id 只对本次快照有效）；input 必须给出 text。
 3. press：发送真实键盘按键，text 为按键名或空格分隔的按键序列
    （如 "ArrowRight ArrowRight ArrowRight" 一次发送多次；和弦 "Control+a" 不加空格）。
