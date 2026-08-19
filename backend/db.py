@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS run_steps (
     status TEXT,                        -- ok / retried / error
     reason TEXT,
     screenshot_path TEXT,
+    state_json TEXT DEFAULT '',         -- 该步语义状态：{state_summary, plan_progress, verdict}
     FOREIGN KEY(run_id) REFERENCES runs(id)
 );
 """
@@ -81,6 +82,10 @@ def init_db() -> None:
                 conn.execute(
                     "ALTER TABLE projects ADD COLUMN base_url TEXT DEFAULT 'http://localhost:8000'"
                 )
+            # migration：老库 run_steps 补 state_json 列（每步语义状态）
+            step_cols = [r[1] for r in conn.execute("PRAGMA table_info(run_steps)")]
+            if "state_json" not in step_cols:
+                conn.execute("ALTER TABLE run_steps ADD COLUMN state_json TEXT DEFAULT ''")
             conn.commit()
 
 

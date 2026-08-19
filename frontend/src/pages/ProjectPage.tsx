@@ -117,7 +117,8 @@ export default function ProjectPage({ projectId, onBack, onOpenTest }: Props) {
 
           <div style={{ marginTop: 12 }}>
             <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-              成功条件（确定性断言，全部通过才算 PASS；可增删）
+              成功条件（可选，可以为空；硬断言由代码执行，在最终结果上拥有否决权。
+              语义判断由 AI 在测试过程中持续进行，不需要在这里配置）
             </div>
             {assertions.map((a, i) => (
               <div key={i} className="row" style={{ marginBottom: 6 }}>
@@ -132,7 +133,6 @@ export default function ProjectPage({ projectId, onBack, onOpenTest }: Props) {
                   <option value="url_contains">URL 包含</option>
                   <option value="text_visible">文本可见</option>
                   <option value="element_visible">元素可见</option>
-                  <option value="semantic">语义判断（AI 评估器裁决 PASS/FAIL/REVIEW）</option>
                 </select>
                 <input
                   className="grow"
@@ -143,20 +143,22 @@ export default function ProjectPage({ projectId, onBack, onOpenTest }: Props) {
                     setAssertions(next)
                   }}
                   placeholder={
-                    a.kind === 'url_contains' ? '如：dashboard.html'
-                    : a.kind === 'semantic' ? '如：页面必须明确表示订单已经成功创建'
-                    : '如：Welcome'
+                    a.kind === 'url_contains' ? '如：dashboard.html' : '如：Welcome'
                   }
                 />
                 <button
                   className="secondary"
                   onClick={() => setAssertions(assertions.filter((_, j) => j !== i))}
-                  disabled={assertions.length === 1}
                 >
                   删除
                 </button>
               </div>
             ))}
+            {assertions.length === 0 && (
+              <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
+                （未配置成功条件：结果完全由 AI 语义判断 + 护栏决定）
+              </div>
+            )}
             <button
               className="secondary"
               onClick={() => setAssertions([...assertions, { ...EMPTY_ASSERTION }])}

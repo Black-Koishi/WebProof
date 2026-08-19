@@ -4,7 +4,7 @@
 """
 from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 
 class PageElement(BaseModel):
@@ -25,28 +25,60 @@ class PageSnapshot(BaseModel):
     body_text: str = ""  # 页面正文全文（语义评估器依据，截断 3000 字符）
 
 
+class PlanStep(BaseModel):
+    """plan_progress 条目：子目标 + 状态 + 证据。"""
+    step: str
+    status: Literal["pending", "in_progress", "completed", "failed"]
+    evidence: Optional[str] = None
+
+
+class Replan(BaseModel):
+    """仅在明确新证据下出现的计划调整（防止每轮漂移）。"""
+    reason: str = ""
+    added_steps: list[str] = []
+
+
 class Action(BaseModel):
+    """每轮决策输出：动作 + 贯穿流程的语义状态。
+
+    语义理解不是事后评估：LLM 每轮显式输出 state_summary / plan_progress，
+    维护对测试状态的持续认识。finish = 终止浏览器操作，verdict = Agent 对
+    语义结果的判断（PASS/FAIL/REVIEW），两者不在一个枚举里。
+
+    Pydantic 约束：
+      - action != finish → verdict 必须为 None
+      - action == finish → verdict 必须为 PASS/FAIL/REVIEW
+    """
     action: Literal["navigate", "click", "input", "scroll", "wait", "finish"]
     element_id: Optional[int] = None
     text: Optional[str] = None
     reason: str = ""
 
+    # ── 贯穿流程的语义状态（每轮显式输出）──
+    state_summary: str = ""                          # 当前页面状态理解
+    plan_progress: list[PlanStep] = []               # 子目标进展（completed/in_progress/...）
+    replan: Optional[Replan] = None                  # 仅明确新证据时非空
+    verdict: Optional[Literal["PASS", "FAIL", "REVIEW"]] = None  # 仅 finish 时非空
+    evidence: list[str] = []                         # verdict 的页面证据
+    needs_more_evidence: bool = False                # 是否缺乏证据
+    evidence_obtainable: bool = True                 # 证据能否通过继续操作获得
+
+    @model_validator(mode="after")
+    def check_verdict(self):
+        if self.action == "finish":
+            if self.verdict not in ("PASS", "FAIL", "REVIEW"):
+                raise ValueError("finish 必须带 verdict（PASS/FAIL/REVIEW）")
+        elif self.verdict is not None:
+            raise ValueError("非 finish 动作 verdict 必须为 null")
+        return self
+
 
 class Assertion(BaseModel):
-    """确定性断言（最终判定权在断言，不在 Agent 自我感觉）。
-
-    kind=semantic 时：语义断言，由 LLM Evaluator 独立裁决（PASS/FAIL/REVIEW）。
-    判定优先级：硬断言失败 → FAIL（LLM 不可推翻）；硬断言全过才看语义。
+    """硬断言（成功条件）：可选、可为空；代码执行，在最终结果上拥有
+    不可推翻的否决权。语义判断不是配置项——它由 Agent 贯穿流程维护
+    （见 Action.verdict / plan_progress），不是用户填写的断言条目。
     """
-    kind: Literal["url_contains", "text_visible", "element_visible", "semantic"]
+    kind: Literal["url_contains", "text_visible", "element_visible"]
     target: str = ""
     role: Optional[str] = None
     name: Optional[str] = None
-
-
-class SemanticVerdict(BaseModel):
-    """LLM 语义评估器输出（固定结构化结果，不做自由文本猜判）。"""
-    verdict: Literal["PASS", "FAIL", "REVIEW"]
-    confidence: float = 0.0
-    reason: str = ""
-    evidence: list[str] = []

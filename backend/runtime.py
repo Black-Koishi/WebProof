@@ -1,20 +1,24 @@
-"""QA Runtime：基于 LangGraph 的 Agent 编排层（D2+ 产出，架构决策 v2.0）。
+"""QA Runtime：基于 LangGraph 的 Agent 编排层（架构定稿：语义理解贯穿 Loop）。
 
-决策变更：v1.1 曾因「计划用 Browser Use 做 Agent」而不用 LangGraph；
-自研 Agent 后（v1.1 确定不用 Browser Use），Agent Loop 是我们的核心，
-编排交给 LangGraph（StateGraph + 条件边），精力集中在 QA 领域层
-（Observation / Action Schema / 断言 / 恢复语义）。见 docs/project2-final.md。
+核心模型：LLM 的语义理解贯穿整个 Agent Loop——每轮显式输出
+state_summary / plan_progress，维护对测试状态的持续认识；finish 只是
+「停止浏览器操作」，verdict（PASS/FAIL/REVIEW）是贯穿流程的语义结论。
+硬断言只在最终结果上拥有不可推翻的否决权。
 
-循环图（对应设计文档附录：Observe→Decide→Act→Evaluate→Recover）：
+循环图：
 
     START → observe ──(护栏 OK)──> decide ──> act ──(继续)──> observe（循环）
               │                       │          │
-              └─(护栏触顶)──> END     └─(失败)──> observe（re-plan）
+              └─(护栏触顶→REVIEW)─END └─(失败)──> observe（re-plan）
                                          │
-                                         └─(finish)──> evaluate ──> END
+                                         └─(finish+verdict)──> evaluate ──> END
 
-护栏（任一触顶 → STOP + 保存现场）：
+护栏（任一触顶 → 自动 REVIEW + 保存现场）：
     max_steps=25 / max_retries_per_step=3 / max_llm_calls=30 / timeout_seconds=120
+
+final gate 判定表：
+    硬断言任一失败 → FAIL（LLM 不可推翻）
+    硬断言无失败   → 采用 Agent 语义结论：PASS / FAIL / REVIEW
 """
 import time
 from dataclasses import dataclass, field
@@ -23,7 +27,7 @@ from typing import Callable, Optional
 from langgraph.graph import END, START, StateGraph
 
 from backend.browser_adapter import BrowserAdapter
-from backend.contracts import Action, Assertion, PageSnapshot
+from backend.contracts import Action, Assertion, PageSnapshot, PlanStep
 
 # ── 护栏 ──────────────────────────────────────────────
 MAX_STEPS = 25
@@ -34,13 +38,16 @@ TIMEOUT_SECONDS = 120
 # 决策函数签名：PageSnapshot + goal + 运行状态 → 下一步 Action（None = 决策失败）
 DecideFn = Callable[[PageSnapshot, str, "AgentState"], Optional[Action]]
 
+# 每步回调：实时落库（前端轮询可见），签名 on_step(step, state)
+StepCallback = Callable[["RunStep", "AgentState"], None]
+
 # 单次 run 的节点调用上限（循环步数 × 每步节点数，留裕量）
 RECURSION_LIMIT = 300
 
 
 @dataclass
 class RunStep:
-    """逐步记录：一步 Action + 结果（对应 run_steps 表雏形）。"""
+    """逐步记录：一步 Action + 语义状态 + 结果（对应 run_steps 表雏形）。"""
     seq: int
     action: str
     element_id: Optional[int]
@@ -48,18 +55,19 @@ class RunStep:
     url: str
     status: str  # ok / retried / error
     reason: str = ""
+    state_summary: str = ""                 # 该步 LLM 对页面状态的理解
+    plan_progress: list[PlanStep] = field(default_factory=list)  # 该步子目标进展
+    verdict: Optional[str] = None           # 仅 finish 步有（Agent 语义结论）
 
 
 @dataclass
 class AgentState:
-    """运行状态（契约 §3.3 AgentState 的 LangGraph State 映射，MVP 用 dataclass）。
-
-    契约原定义是 TypedDict；dataclass 支持属性访问，d2/d3 验收脚本
-    以 state.xxx 方式读写，保持接口不变。
-    """
+    """运行状态（契约 §3.3 AgentState 的 LangGraph State 映射，MVP 用 dataclass）。"""
     goal: str
     assertions: list[Assertion] = field(default_factory=list)
-    plan: list[str] = field(default_factory=list)          # 粗粒度计划（MVP 空）
+    plan: list[str] = field(default_factory=list)          # 子目标（从 plan_progress 提炼）
+    plan_progress: list[PlanStep] = field(default_factory=list)  # 每轮最新进展
+    replans: list[dict] = field(default_factory=list)      # replan 历史（仅明确新证据）
     page_snapshot: Optional[PageSnapshot] = None           # 当前快照
     current_action: Optional[Action] = None                # decide 产物，act 消费
     action_history: list[RunStep] = field(default_factory=list)
@@ -71,8 +79,9 @@ class AgentState:
     started_at: float = field(default_factory=time.monotonic)
     test_status: str = "running"  # running / passed / failed / error / review
     fail_reason: str = ""
-    assertion_results: list[tuple] = field(default_factory=list)  # (Assertion, bool) 确定性断言
-    semantic_results: list[dict] = field(default_factory=list)    # 语义断言裁决（PASS/FAIL/REVIEW）
+    agent_verdict: Optional[str] = None     # Agent 贯穿流程的语义结论（finish 时定稿）
+    agent_evidence: list[str] = field(default_factory=list)
+    assertion_results: list[tuple] = field(default_factory=list)  # (Assertion, bool) 硬断言
 
     @property
     def elapsed(self) -> float:
@@ -80,7 +89,7 @@ class AgentState:
 
 
 class QARuntime:
-    """LangGraph 循环图：观察 → 决策 → 执行 → 评估（finish gate）。"""
+    """LangGraph 循环图：观察 → 决策（语义理解贯穿）→ 执行 → 评估（final gate）。"""
 
     def __init__(
         self,
@@ -91,21 +100,18 @@ class QARuntime:
         step_screenshots: bool = False,
         screenshot_dir: str = "screenshots",
         screenshot_prefix: str = "run",
-        semantic_evaluator=None,
+        on_step: Optional[StepCallback] = None,
     ):
         self.adapter = adapter
         self.decide_fn = decide_fn
         self.max_steps = max_steps
         self.timeout_seconds = timeout_seconds
-        # 每步截图（PRD §12：Artifacts 展示每一步证据）
+        # 每步截图（Artifacts：每一步的执行证据）
         self.step_screenshots = step_screenshots
         self.screenshot_dir = screenshot_dir
         self.screenshot_prefix = screenshot_prefix
-        # 语义评估器（默认 LLM Evaluator，可注入以便测试）
-        if semantic_evaluator is None:
-            from backend.llm import evaluate_semantics
-            semantic_evaluator = evaluate_semantics
-        self.semantic_evaluator = semantic_evaluator
+        # 每步回调：实时落库（前端实时展示执行过程）
+        self.on_step = on_step
         self.graph = self._build_graph()
 
     # ── 图构建（Observe→Decide→Act→Evaluate 循环图）──
@@ -143,31 +149,16 @@ class QARuntime:
             self._stop(state, "error", f"初始导航失败：{type(e).__name__}: {e}")
             return state
         result = self.graph.invoke(state, config={"recursion_limit": RECURSION_LIMIT})
-        # LangGraph 1.x invoke 返回 dict 表示，转回 AgentState（d2/d3 脚本按属性访问）
+        # LangGraph 1.x invoke 返回 dict 表示，转回 AgentState（脚本按属性访问）
         return result if isinstance(result, AgentState) else AgentState(**result)
 
-    # ── 节点：观察 ────────────────────────────────────
+    # ── 节点：观察（含护栏 → 自动 REVIEW）─────────────
     def _observe(self, state: AgentState) -> dict:
-        # 护栏检查（任一触顶 → STOP + 保存现场，路由到 END）
+        # 护栏检查：任一触顶 → 无法得出结论 → 自动 REVIEW + 保存现场
         # 注意：LangGraph 1.x 节点内 mutate 不写回，必须显式返回 updates
-        if state.steps_taken >= self.max_steps:
-            self._stop(state, "failed", f"max_steps 触顶（{self.max_steps}）")
-            self._save_scene(state, "max_steps")
-            return {"test_status": state.test_status, "fail_reason": state.fail_reason,
-                    "screenshots": list(state.screenshots)}
-        if state.llm_calls >= MAX_LLM_CALLS:
-            self._stop(state, "failed", f"max_llm_calls 触顶（{MAX_LLM_CALLS}）")
-            self._save_scene(state, "max_llm_calls")
-            return {"test_status": state.test_status, "fail_reason": state.fail_reason,
-                    "screenshots": list(state.screenshots)}
-        if state.elapsed > self.timeout_seconds:
-            self._stop(state, "failed", f"timeout（{self.timeout_seconds}s）")
-            self._save_scene(state, "timeout")
-            return {"test_status": state.test_status, "fail_reason": state.fail_reason,
-                    "screenshots": list(state.screenshots)}
-        if state.retry_count > MAX_RETRIES_PER_STEP:
-            self._stop(state, "failed", f"重试次数触顶（{MAX_RETRIES_PER_STEP}）")
-            self._save_scene(state, "retry_limit")
+        for guard_hit, reason in self._guards(state):
+            self._stop(state, "review", reason)
+            self._save_scene(state, guard_hit)
             return {"test_status": state.test_status, "fail_reason": state.fail_reason,
                     "screenshots": list(state.screenshots)}
 
@@ -177,10 +168,23 @@ class QARuntime:
             "observations": [*state.observations, snap],
         }
 
-    # ── 节点：决策 ────────────────────────────────────
+    def _guards(self, state: AgentState):
+        """护栏检查：返回触顶的 (tag, 原因) 列表。"""
+        hits = []
+        if state.steps_taken >= self.max_steps:
+            hits.append(("max_steps", f"max_steps 触顶（{self.max_steps}），Agent 未得出明确结论"))
+        if state.llm_calls >= MAX_LLM_CALLS:
+            hits.append(("max_llm_calls", f"max_llm_calls 触顶（{MAX_LLM_CALLS}），Agent 未得出明确结论"))
+        if state.elapsed > self.timeout_seconds:
+            hits.append(("timeout", f"timeout（{self.timeout_seconds}s），Agent 未得出明确结论"))
+        if state.retry_count > MAX_RETRIES_PER_STEP:
+            hits.append(("retry_limit", f"重试次数触顶（{MAX_RETRIES_PER_STEP}），无法继续操作"))
+        return hits
+
+    # ── 节点：决策（语义理解贯穿：更新状态理解与进展）────
     def _decide(self, state: AgentState) -> dict:
         act = self.decide_fn(state.page_snapshot, state.goal, state)
-        # decide_fn 可能直接 mutate state（如 d2/d3 的 llm_calls += 1），
+        # decide_fn 可能直接 mutate state（如 llm_calls += 1），
         # LangGraph 不写回 mutate，这里显式回写计数
         if act is None:
             # 决策失败（LLM 与规则回退均不可用）→ 计数后重试（护栏兜底）
@@ -189,11 +193,18 @@ class QARuntime:
                 "llm_calls": state.llm_calls,
                 "retry_count": state.retry_count + 1,
             }
-        return {
+        # 每轮语义状态流转：plan_progress 更新、replan 记录
+        updates: dict = {
             "current_action": act,
             "llm_calls": state.llm_calls,
             "retry_count": state.retry_count,
         }
+        if act.plan_progress:
+            updates["plan_progress"] = act.plan_progress
+            updates["plan"] = [p.step for p in act.plan_progress]
+        if act.replan is not None:
+            updates["replans"] = [*state.replans, act.replan.model_dump()]
+        return updates
 
     # ── 节点：执行（含两层失败恢复，见设计文档 §5）──────
     def _act(self, state: AgentState) -> dict:
@@ -203,8 +214,12 @@ class QARuntime:
             return {}
 
         if act.action == "finish":
-            # finish gate：路由到 evaluate，最终判定权在确定性断言
-            return {"current_action": act}
+            # finish = 终止浏览器操作；verdict = Agent 语义结论（定稿）
+            return {
+                "current_action": act,
+                "agent_verdict": act.verdict,
+                "agent_evidence": act.evidence,
+            }
 
         step = RunStep(
             seq=state.steps_taken + 1,
@@ -214,6 +229,8 @@ class QARuntime:
             url=state.page_snapshot.url if state.page_snapshot else "",
             status="ok",
             reason=act.reason,
+            state_summary=act.state_summary,
+            plan_progress=list(state.plan_progress),
         )
 
         # 单步重试循环（≤ max_retries_per_step 次）
@@ -229,6 +246,7 @@ class QARuntime:
                         step.screenshot_path = path
                     except Exception:
                         pass
+                self._emit_step(step, state)
                 return {
                     "current_action": None,
                     "action_history": [*state.action_history, step],
@@ -244,6 +262,7 @@ class QARuntime:
                     # → 记录后路由回 observe，重新观察 + re-plan
                     step.status = "retried"
                     step.reason = f"{act.reason} | 元素不存在，重新观察规划 | {err}"
+                    self._emit_step(step, state)
                     return {
                         "current_action": None,
                         "action_history": [*state.action_history, step],
@@ -256,6 +275,7 @@ class QARuntime:
                     step.reason = f"{act.reason} | 重试 {step_retries} 次仍失败 | {err}"
                     self._stop(state, "error", f"执行失败：{step.reason}")
                     self._save_scene(state, "exec_error")
+                    self._emit_step(step, state)
                     return {
                         "current_action": None,
                         "action_history": [*state.action_history, step],
@@ -265,14 +285,25 @@ class QARuntime:
                     }
                 # 否则重试同一动作（不重新观察、不重新决策）
 
-    # ── 节点：评估（finish gate）──────────────────────
+    def _emit_step(self, step: RunStep, state: AgentState) -> None:
+        """每步实时回调（落库 → 前端轮询可见执行过程）。"""
+        if self.on_step is not None:
+            try:
+                self.on_step(step, state)
+            except Exception:
+                pass
+
+    # ── 节点：评估（final gate：硬断言否决 + Agent 语义结论）──
     def _evaluate(self, state: AgentState) -> dict:
-        self._run_assertions(state)
+        self._final_gate(state)
         return {
             "test_status": state.test_status,
             "fail_reason": state.fail_reason,
             "assertion_results": state.assertion_results,
-            "semantic_results": state.semantic_results,
+            "agent_verdict": state.agent_verdict,
+            "agent_evidence": state.agent_evidence,
+            "plan_progress": state.plan_progress,
+            "replans": state.replans,
         }
 
     # ── 条件路由 ──────────────────────────────────────
@@ -299,27 +330,15 @@ class QARuntime:
             a.scroll(act.text or "down")
         elif act.action == "wait":
             a.wait(int(act.text or 500))
-        elif act.action == "screenshot":
-            path = f"screenshots/run_step{step.seq}.png"
-            a.screenshot(path)
-            state.screenshots.append(path)
 
-    # ── finish gate：两层判定（硬约束优先，语义评估器可独立判 FAIL）──
+    # ── final gate：硬断言否决权 + Agent 语义结论 ───────
     # 判定表：
-    #   硬断言 FAIL           → FAIL（LLM 无权改成 PASS）
-    #   硬断言全过 + 无语义   → PASS
-    #   硬断言全过 + 语义 PASS → PASS
-    #   硬断言全过 + 语义 FAIL → FAIL
-    #   硬断言全过 + 语义 REVIEW → REVIEW（需人工确认）
-    # Agent 的 finish 永远不代表 PASS，只表示「操作阶段结束，进入验收」。
-    def _run_assertions(self, state: AgentState) -> None:
+    #   硬断言任一失败 → FAIL（LLM 不可推翻）
+    #   硬断言无失败   → Agent verdict: PASS→passed / FAIL→failed / REVIEW→review
+    def _final_gate(self, state: AgentState) -> None:
         a = self.adapter
-        det = [x for x in state.assertions if x.kind != "semantic"]
-        sem = [x for x in state.assertions if x.kind == "semantic"]
-
-        # 第一层：确定性断言（代码执行，不经过 LLM）
         results: list[tuple] = []
-        for asrt in det:
+        for asrt in state.assertions:
             if asrt.kind == "url_contains":
                 ok = a.assert_url_contains(asrt.target)
             elif asrt.kind == "text_visible":
@@ -331,49 +350,31 @@ class QARuntime:
             results.append((asrt, ok))
         state.assertion_results = results
 
-        det_failed = [asrt for asrt, ok in results if not ok]
-        if det_failed:
-            # 硬断言失败 → FAIL，不进入语义评估（LLM 不可推翻）
+        failed = [x for x, ok in results if not ok]
+        if failed:
+            # 硬断言失败 → FAIL，Agent 语义结论无权改判
             self._stop(
-                state,
-                "failed",
-                f"确定性断言失败：{len(det_failed)}/{len(results)} 未通过 "
-                f"({[x.kind + ':' + x.target for x in det_failed]})",
+                state, "failed",
+                f"确定性断言失败：{len(failed)}/{len(results)} 未通过 "
+                f"({[x.kind + ':' + x.target for x in failed]})",
             )
             return
 
-        # 第二层：语义断言（LLM Evaluator 独立裁决）
-        if sem:
-            verdicts = None
-            if self.semantic_evaluator is not None:
-                verdicts = self.semantic_evaluator(state.page_snapshot, state.goal, sem)
-            if verdicts is None:
-                # 评估器不可用（LLM 失败/解析失败）→ 保守 REVIEW
-                state.semantic_results = [
-                    {"target": x.target, "verdict": "REVIEW", "confidence": 0.0,
-                     "reason": "语义评估器不可用，需人工确认", "evidence": []}
-                    for x in sem
-                ]
-                self._stop(state, "review", "语义评估器不可用，需人工确认")
-                return
-            state.semantic_results = verdicts
-            if any(v["verdict"] == "FAIL" for v in verdicts):
-                fails = [v for v in verdicts if v["verdict"] == "FAIL"]
-                self._stop(
-                    state, "failed",
-                    f"语义断言判定 FAIL（{len(fails)}/{len(verdicts)} 条）："
-                    f"{'; '.join(v['reason'] or v['target'] for v in fails)}",
-                )
-            elif any(v["verdict"] == "REVIEW" for v in verdicts):
-                self._stop(state, "review", "语义断言证据不足，需人工确认")
-            else:
-                self._stop(state, "passed", "硬断言通过 + 语义断言判定 PASS")
-            return
+        # 采用 Agent 贯穿流程的语义结论
+        verdict = state.agent_verdict
+        if verdict == "PASS":
+            self._stop(
+                state, "passed",
+                "Agent 语义判定 PASS" + ("，硬断言全过" if results else "（无硬断言）"),
+            )
+        elif verdict == "FAIL":
+            ev = "；".join(state.agent_evidence[:3]) if state.agent_evidence else "无页面证据"
+            self._stop(state, "failed", f"Agent 语义判定 FAIL：{ev}")
+        else:
+            # REVIEW 或防御性兜底（finish 未带 verdict，理论上 Pydantic 已约束）
+            self._stop(state, "review", "Agent 语义判定 REVIEW（证据不足，需人工确认）")
 
-        # 无语义断言
-        self._stop(state, "passed", "所有断言通过" if results else "无断言，信任 Agent 完成")
-
-    # ── 现场保存（失败时留证：截图 + 失败原因）────────
+    # ── 现场保存（触顶/异常时留证：截图 + 失败原因）────
     def _save_scene(self, state: AgentState, tag: str) -> None:
         try:
             path = f"screenshots/run_fail_{tag}.png"

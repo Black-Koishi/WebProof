@@ -45,7 +45,7 @@ def make_login_rule():
             phase["n"] = 3
             return Action(action="click", element_id=idx, reason="[规则]点击登录")
         if "dashboard" in snap.url:
-            return Action(action="finish", reason="[规则]已进入 dashboard")
+            return Action(action="finish", verdict="PASS", reason="[规则]已进入 dashboard")
         return None
 
     return decide
@@ -83,7 +83,7 @@ def make_cart_rule():
             phase["n"] = 3
             return Action(action="click", element_id=idx, reason="[规则]提交订单")
         if "success" in snap.url:
-            return Action(action="finish", reason="[规则]下单成功")
+            return Action(action="finish", verdict="PASS", reason="[规则]下单成功")
         return None
 
     return decide
@@ -107,7 +107,11 @@ def make_decide(use_llm: bool = True, fault_inject: bool = False, rule=None) -> 
         if use_llm:
             from backend.llm import decide as llm_decide
             state.llm_calls += 1
-            act = llm_decide(snap, goal, history=state.action_history)
+            act = llm_decide(
+                snap, goal,
+                history=state.action_history,
+                prev_plan_progress=state.plan_progress,
+            )
             if act is not None:
                 return act
         return rule(snap, goal, state)

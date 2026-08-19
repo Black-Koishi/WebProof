@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, Run, screenshotUrl } from '../api'
+import { api, PlanStep, Run, screenshotUrl } from '../api'
 
 interface Props {
   runId: number
@@ -12,6 +12,13 @@ const STATUS_LABEL: Record<string, string> = {
   failed: '失败',
   error: '错误',
   review: '待复核',
+}
+
+const PLAN_STATUS_LABEL: Record<string, string> = {
+  pending: '待开始',
+  in_progress: '进行中',
+  completed: '已完成',
+  failed: '失败',
 }
 
 /** 截图缩略图：小尺寸展示，点击弹出全屏放大（lightbox） */
@@ -37,11 +44,43 @@ function Shot({ src, alt, size = 140 }: { src: string; alt?: string; size?: numb
   )
 }
 
+function PlanProgress({ plan }: { plan: PlanStep[] }) {
+  if (plan.length === 0) return null
+  return (
+    <div className="card">
+      <h3 style={{ margin: '0 0 8px' }}>子目标进展（Agent 持续维护）</h3>
+      <ul style={{ margin: 0, paddingLeft: 20 }}>
+        {plan.map((p, i) => (
+          <li key={i} style={{ marginBottom: 6, fontSize: 13 }}>
+            <span
+              className={`badge ${
+                p.status === 'completed' ? 'passed'
+                : p.status === 'failed' ? 'failed'
+                : p.status === 'in_progress' ? 'running'
+                : 'review'
+              }`}
+              style={{ marginRight: 6 }}
+            >
+              {PLAN_STATUS_LABEL[p.status]}
+            </span>
+            {p.step}
+            {p.evidence && (
+              <span className="muted" style={{ fontSize: 12 }}>
+                {' '}— {p.evidence}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export default function RunDetailPage({ runId, onBack }: Props) {
   const [run, setRun] = useState<Run | null>(null)
   const [error, setError] = useState('')
 
-  // 截图轮询：2s 拉一次 run 详情，状态非 running 后停止
+  // 轮询：2s 拉一次 run 详情（执行过程实时可见），状态非 running 后停止
   useEffect(() => {
     let stopped = false
     let timer: number | undefined
@@ -71,6 +110,11 @@ export default function RunDetailPage({ runId, onBack }: Props) {
   const isRunning = run.status === 'running'
   const lastStep = run.steps.length > 0 ? run.steps[run.steps.length - 1] : null
   const lastScreenshot = run.screenshots.length > 0 ? run.screenshots[run.screenshots.length - 1] : null
+  const agent = run.assertions.agent ?? { verdict: null, evidence: [], plan_progress: [], replans: [] }
+  // 实时子目标进展：进行中优先用最后一步的（实时落库），结束用 run 级
+  const livePlan = isRunning && lastStep?.semantic?.plan_progress?.length
+    ? lastStep.semantic.plan_progress
+    : agent.plan_progress
 
   return (
     <div>
@@ -81,7 +125,7 @@ export default function RunDetailPage({ runId, onBack }: Props) {
           {isRunning && <span className="spinner" style={{ marginRight: 4 }} />}
           {STATUS_LABEL[run.status] ?? run.status}
         </span>
-        {isRunning && <span className="muted" style={{ fontSize: 12 }}>每 2s 轮询中…</span>}
+        {isRunning && <span className="muted" style={{ fontSize: 12 }}>每 2s 轮询中…（过程实时展示）</span>}
       </div>
 
       <div className="card">
@@ -90,12 +134,17 @@ export default function RunDetailPage({ runId, onBack }: Props) {
           耗时 {run.duration != null ? `${run.duration}s` : '…'} · LLM 调用 {run.metrics.llm_calls ?? 0} ·{' '}
           重试 {run.metrics.retries ?? 0}
         </div>
+        {run.fail_reason && (
+          <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
+            结果说明：{run.fail_reason}
+          </div>
+        )}
       </div>
 
-      {/* 失败现场（PRD §6） */}
+      {/* 失败现场 */}
       {(run.status === 'failed' || run.status === 'error') && (
         <div className="card" style={{ borderColor: 'var(--red)' }}>
-          <h3 style={{ margin: '0 0 8px', color: 'var(--red)' }}>Result: FAIL</h3>
+          <h3 style={{ margin: '0 0 8px', color: 'var(--red)' }}>Result: {run.status.toUpperCase()}</h3>
           <div style={{ marginBottom: 4 }}>Reason: {run.fail_reason || '—'}</div>
           {lastStep?.url && (
             <div className="mono muted" style={{ fontSize: 12 }}>Last URL: {lastStep.url}</div>
@@ -114,72 +163,66 @@ export default function RunDetailPage({ runId, onBack }: Props) {
         </div>
       )}
 
-      {/* 断言结果（两层：硬约束 + 语义裁决） */}
-      {(run.assertions.deterministic.length > 0 || run.assertions.semantic.length > 0) && (
+      {/* 成功条件（硬断言，否决权） */}
+      <div className="card">
+        <h3 style={{ margin: '0 0 8px' }}>成功条件（硬断言，代码执行，最高优先级）</h3>
+        {run.assertions.deterministic.length === 0 && (
+          <div className="muted" style={{ fontSize: 13 }}>未配置（结果由 AI 语义判断决定）</div>
+        )}
+        <table>
+          <tbody>
+            {run.assertions.deterministic.map((a, i) => (
+              <tr key={i}>
+                <td className="mono">{a.kind}</td>
+                <td className="mono">{a.target}</td>
+                <td style={{ color: a.ok ? 'var(--green)' : 'var(--red)', fontWeight: 600 }}>
+                  {a.ok ? '✓ PASS' : '✗ FAIL'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Agent 语义结论（贯穿流程，finish 时定稿） */}
+      {!isRunning && agent.verdict && (
         <div className="card">
-          <h3 style={{ margin: '0 0 8px' }}>断言结果（final gate）</h3>
-          <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-            硬约束（代码执行，最高优先级，LLM 不可推翻）
+          <h3 style={{ margin: '0 0 8px' }}>Agent 语义结论（贯穿流程的持续判断）</h3>
+          <div className="row" style={{ marginBottom: 6 }}>
+            <span
+              className={`badge ${
+                agent.verdict === 'PASS' ? 'passed' : agent.verdict === 'FAIL' ? 'failed' : 'review'
+              }`}
+            >
+              {agent.verdict}
+            </span>
+            <span className="muted" style={{ fontSize: 12 }}>
+              硬断言未否决 → 采用此结论
+            </span>
           </div>
-          <table>
-            <tbody>
-              {run.assertions.deterministic.map((a, i) => (
-                <tr key={i}>
-                  <td className="mono">{a.kind}</td>
-                  <td className="mono">{a.target}</td>
-                  <td style={{ color: a.ok ? 'var(--green)' : 'var(--red)', fontWeight: 600 }}>
-                    {a.ok ? '✓ PASS' : '✗ FAIL'}
-                  </td>
-                </tr>
+          {agent.evidence.length > 0 && (
+            <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+              {agent.evidence.map((e, i) => (
+                <li key={i} className="mono" style={{ fontSize: 12, marginBottom: 2 }}>{e}</li>
               ))}
-            </tbody>
-          </table>
-          {run.assertions.semantic.length > 0 && (
-            <>
-              <div className="muted" style={{ fontSize: 12, margin: '12px 0 6px' }}>
-                语义断言（AI 评估器独立裁决，可判 FAIL；证据不足输出 REVIEW）
-              </div>
-              <table>
-                <tbody>
-                  {run.assertions.semantic.map((s, i) => (
-                    <tr key={i}>
-                      <td className="mono">{s.target}</td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            s.verdict === 'PASS' ? 'passed' : s.verdict === 'FAIL' ? 'failed' : 'review'
-                          }`}
-                        >
-                          {s.verdict}
-                        </span>
-                        <span className="muted" style={{ fontSize: 12, marginLeft: 6 }}>
-                          confidence {(s.confidence * 100).toFixed(0)}%
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {run.assertions.semantic.map((s, i) => (
-                <div key={i} style={{ marginTop: 8, fontSize: 13 }}>
-                  {s.reason && <div className="muted">理由：{s.reason}</div>}
-                  {s.evidence.length > 0 && (
-                    <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
-                      {s.evidence.map((e, j) => (
-                        <li key={j} className="mono" style={{ fontSize: 12 }}>
-                          页面证据：{e}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+            </ul>
+          )}
+          {agent.replans.length > 0 && (
+            <div style={{ marginTop: 10 }}>
+              <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>计划调整（仅明确新证据时）：</div>
+              {agent.replans.map((r, i) => (
+                <div key={i} className="muted" style={{ fontSize: 13, marginBottom: 4 }}>
+                  ↻ {r.reason}{r.added_steps.length > 0 && `（新增：${r.added_steps.join('、')}）`}
                 </div>
               ))}
-            </>
+            </div>
           )}
         </div>
       )}
 
-      {/* Recovery 段落（PRD §6：哪步失败 → 怎么恢复） */}
+      <PlanProgress plan={livePlan} />
+
+      {/* Recovery 段落 */}
       {run.recovery.length > 0 && (
         <div className="card">
           <h3 style={{ margin: '0 0 8px' }}>Recovery</h3>
@@ -196,9 +239,10 @@ export default function RunDetailPage({ runId, onBack }: Props) {
         </div>
       )}
 
+      {/* 执行轨迹（含每步语义状态：它看到了什么 → 为什么这么动） */}
       <div className="card">
         <h3 style={{ margin: '0 0 8px' }}>Agent 执行轨迹</h3>
-        {run.steps.length === 0 && <div className="muted">尚未产生步骤…</div>}
+        {run.steps.length === 0 && <div className="muted">{isRunning ? 'Agent 准备中…' : '尚未产生步骤'}</div>}
         <ul className="timeline">
           {run.steps.map((s) => (
             <li key={s.seq} className={s.status}>
@@ -211,6 +255,11 @@ export default function RunDetailPage({ runId, onBack }: Props) {
                 {s.element_id != null && <span className="mono muted">id={s.element_id}</span>}
                 {s.text && <span className="mono">{s.text}</span>}
               </div>
+              {s.semantic?.state_summary && (
+                <div style={{ fontSize: 12, marginTop: 4, color: 'var(--blue)' }}>
+                  💭 当前判断：{s.semantic.state_summary}
+                </div>
+              )}
               <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{s.reason}</div>
               {s.url && <div className="mono muted" style={{ fontSize: 11 }}>{s.url}</div>}
               {s.screenshot_path && (

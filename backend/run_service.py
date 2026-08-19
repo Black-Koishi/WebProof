@@ -106,7 +106,7 @@ def start_run(test_case_id: int) -> dict:
 
 
 def _execute_run(run_id: int, tc: dict) -> None:
-    """后台执行：QARuntime 跑测试目标，逐步落库 run_steps（含每步截图）。"""
+    """后台执行：QARuntime 跑测试目标；每步经 on_step 实时落库（前端实时可见）。"""
     assertions = [Assertion(**a) for a in tc["assertions"]]
     # 被测网站地址来自 Project（PRD：用户给出网站地址），任意网站可测
     base_url = tc.get("base_url") or "http://localhost:8000"
@@ -120,6 +120,7 @@ def _execute_run(run_id: int, tc: dict) -> None:
             step_screenshots=True,          # 每步截图（Artifacts）
             screenshot_dir="screenshots",
             screenshot_prefix=f"run_{run_id}",
+            on_step=_make_step_persister(run_id),  # 实时落库：轨迹/语义状态逐步可见
         )
         state = runtime.run(
             goal=tc["goal"],
@@ -136,14 +137,7 @@ def _execute_run(run_id: int, tc: dict) -> None:
             state.screenshots.append(shot)
 
         def _persist(conn):
-            # run_steps 逐步写入（ok/retried/error 全部落库，含每步截图）
-            for s in state.action_history:
-                conn.execute(
-                    "INSERT INTO run_steps (run_id, seq, action, element_id, text, url, status, "
-                    "reason, screenshot_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (run_id, s.seq, s.action, s.element_id, s.text, s.url, s.status, s.reason,
-                     s.screenshot_path or ""),
-                )
+            # 只更新 runs 元数据（steps 已由 on_step 实时落库）
             metrics = {"actions": state.steps_taken, "llm_calls": state.llm_calls,
                        "retries": state.retry_count}
             conn.execute(
@@ -160,7 +154,12 @@ def _execute_run(run_id: int, tc: dict) -> None:
                          {"kind": a.kind, "target": a.target, "ok": ok}
                          for a, ok in state.assertion_results
                      ],
-                     "semantic": state.semantic_results,
+                     "agent": {
+                         "verdict": state.agent_verdict,
+                         "evidence": state.agent_evidence,
+                         "plan_progress": [p.model_dump() for p in state.plan_progress],
+                         "replans": state.replans,
+                     },
                  }, ensure_ascii=False),
                  run_id),
             )
@@ -178,6 +177,36 @@ def _execute_run(run_id: int, tc: dict) -> None:
         _running_runs.pop(run_id, None)
 
 
+def _make_step_persister(run_id: int):
+    """on_step 回调：每步实时 INSERT run_steps（含语义状态）+ 刷新 runs 指标。
+
+    这样前端 2s 轮询时能逐步看到：执行轨迹、每步的「当前判断」与子目标进展。
+    """
+    def persist(step, state) -> None:
+        def _write(conn):
+            conn.execute(
+                "INSERT INTO run_steps (run_id, seq, action, element_id, text, url, status, "
+                "reason, screenshot_path, state_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (run_id, step.seq, step.action, step.element_id, step.text, step.url,
+                 step.status, step.reason, step.screenshot_path or "",
+                 json.dumps({
+                     "state_summary": step.state_summary,
+                     "plan_progress": [p.model_dump() for p in step.plan_progress],
+                     "verdict": step.verdict,
+                 }, ensure_ascii=False)),
+            )
+            conn.execute(
+                "UPDATE runs SET metrics_json = ? WHERE id = ?",
+                (json.dumps({
+                    "actions": state.steps_taken + (1 if step.status == "ok" else 0),
+                    "llm_calls": state.llm_calls,
+                    "retries": state.retry_count,
+                }), run_id),
+            )
+        db.write(_write)
+    return persist
+
+
 def get_run(run_id: int) -> Optional[dict]:
     """Run 详情：run 元数据 + 全部 steps（Run Detail 页即报告页）。"""
     def _query(conn):
@@ -189,9 +218,17 @@ def get_run(run_id: int) -> Optional[dict]:
         d["fail_reason"] = d.get("fail_reason") or ""
         d["screenshots"] = json.loads(d.pop("screenshots_json") or "[]")
         d["assertions"] = json.loads(d.pop("assertions_json") or "[]")
-        d["steps"] = [dict(r) for r in conn.execute(
-            "SELECT seq, action, element_id, text, url, status, reason, screenshot_path "
-            "FROM run_steps WHERE run_id = ? ORDER BY seq", (run_id,))]
+        steps = []
+        for r in conn.execute(
+            "SELECT seq, action, element_id, text, url, status, reason, screenshot_path, state_json "
+            "FROM run_steps WHERE run_id = ? ORDER BY seq", (run_id,)):
+            s = dict(r)
+            try:
+                s["semantic"] = json.loads(s.pop("state_json") or "{}")
+            except Exception:
+                s["semantic"] = {}
+            steps.append(s)
+        d["steps"] = steps
         # recovery 段落（PRD §6）：从 retried 步骤推导「哪步失败 → 怎么恢复」
         recovery = []
         steps = d["steps"]

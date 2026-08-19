@@ -30,21 +30,26 @@ export interface ProjectOverview extends Project {
 }
 
 export interface AssertionInput {
-  kind: 'url_contains' | 'text_visible' | 'element_visible' | 'semantic'
+  kind: 'url_contains' | 'text_visible' | 'element_visible'
   target: string
 }
 
-export interface SemanticResult {
-  target: string
-  verdict: 'PASS' | 'FAIL' | 'REVIEW'
-  confidence: number
-  reason: string
+export interface PlanStep {
+  step: string
+  status: 'pending' | 'in_progress' | 'completed' | 'failed'
+  evidence: string | null
+}
+
+export interface AgentResult {
+  verdict: 'PASS' | 'FAIL' | 'REVIEW' | null
   evidence: string[]
+  plan_progress: PlanStep[]
+  replans: { reason: string; added_steps: string[] }[]
 }
 
 export interface AssertionResults {
   deterministic: { kind: string; target: string; ok: boolean }[]
-  semantic: SemanticResult[]
+  agent: AgentResult
 }
 
 export interface RunStep {
@@ -56,6 +61,11 @@ export interface RunStep {
   status: string
   reason: string
   screenshot_path: string
+  semantic: {
+    state_summary: string
+    plan_progress: PlanStep[]
+    verdict: string | null
+  }
 }
 
 export interface Run {
