@@ -7,15 +7,52 @@ from playwright.sync_api import sync_playwright
 
 from backend.contracts import PageSnapshot
 
-# 枚举/执行共用的交互元素选择器（img 可悬停/点击：头像、图片链接等）
+# 枚举/执行共用的交互元素选择器（白名单基础；完整判定见 _INIT_JS 的 __agentCollect）
 _SEL = 'button, a, input, select, textarea, label, img, [role]'
+
+# 页面加载前注入：①监听器追踪（任何被 JS 绑定事件的元素都可操作，
+# 不限 tag）②通用可交互元素收集（白名单 + 事件属性/tabindex/contenteditable/
+# draggable/监听器标记）——执行与枚举共用同一收集逻辑，保证 index 一致
+_INIT_JS = """
+window.__agentListeners = new WeakSet();
+const __origAdd = EventTarget.prototype.addEventListener;
+EventTarget.prototype.addEventListener = function(type, ...rest) {
+  try {
+    if (typeof type === 'string' &&
+        ['click','mousedown','mouseup','dblclick','input','change','submit',
+         'keydown','keyup','focus','dragstart','drop','pointerdown',
+         'touchstart'].includes(type) && this instanceof Element) {
+      window.__agentListeners.add(this);
+    }
+  } catch (e) {}
+  return __origAdd.call(this, type, ...rest);
+};
+window.__agentCollect = function(sel) {
+  const els = [];
+  const seen = new Set();
+  document.querySelectorAll(sel).forEach((el) => { seen.add(el); els.push(el); });
+  const skip = new Set(['script','style','meta','link','br','hr','noscript',
+                        'template','title','head','html','body']);
+  document.querySelectorAll('body *').forEach((el) => {
+    if (seen.has(el) || skip.has(el.tagName.toLowerCase())) return;
+    if (el.hasAttribute('onclick') || el.hasAttribute('onmousedown') ||
+        el.hasAttribute('onmouseup') || el.hasAttribute('tabindex') ||
+        el.hasAttribute('contenteditable') ||
+        el.getAttribute('draggable') === 'true' ||
+        (window.__agentListeners && window.__agentListeners.has(el))) {
+      els.push(el);
+    }
+  });
+  return els;
+};
+"""
 
 # 枚举当前页面所有可交互元素（click/input/hover 使用同一份枚举逻辑，保证 index 语义一致）
 _ENUM_JS = """
 () => {
   const sel = '__SEL__';
   const out = [];
-  document.querySelectorAll(sel).forEach((el, i) => {
+  window.__agentCollect(sel).forEach((el, i) => {
     const r = el.getBoundingClientRect();
     const visible = !!(r.width || r.height || el.getClientRects().length);
     const parent = el.closest('li, tr') || el.parentElement;
@@ -57,6 +94,8 @@ class BrowserAdapter:
         self._pw = sync_playwright().start()
         self._browser = self._pw.chromium.launch(headless=headless)
         self._context = self._browser.new_context()
+        # 页面加载前注入监听器追踪 + 通用元素收集（覆盖所有新页面/标签/iframe）
+        self._context.add_init_script(_INIT_JS)
         self.page = self._context.new_page()
         self._element_frames: dict[int, object] = {}  # index → frame（每次 observe 刷新）
         # 弹窗捕获：alert/confirm 自动处理并记录（弹窗文本是被测试行为的一部分）
@@ -195,7 +234,7 @@ class BrowserAdapter:
     def click(self, element_id: int) -> None:
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(id) => {
-            const els = [...document.querySelectorAll('__SEL__')];
+            const els = window.__agentCollect('__SEL__');
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             el.click();
@@ -210,7 +249,7 @@ class BrowserAdapter:
         """
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(id) => {
-            const els = [...document.querySelectorAll('__SEL__')];
+            const els = window.__agentCollect('__SEL__');
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             el.focus();
@@ -231,7 +270,7 @@ class BrowserAdapter:
         if element_id is not None:
             frame, local_id = self._frame_for(element_id)
             frame.evaluate("""(id) => {
-                const els = [...document.querySelectorAll('__SEL__')];
+                const els = window.__agentCollect('__SEL__');
                 const el = els[id];
                 if (!el) throw new Error('element ' + id + ' not found in current page');
                 el.focus();
@@ -250,7 +289,7 @@ class BrowserAdapter:
         """
         frame, local_id = self._frame_for(element_id)
         box = frame.evaluate("""(id) => {
-            const els = [...document.querySelectorAll('__SEL__')];
+            const els = window.__agentCollect('__SEL__');
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             const r = el.getBoundingClientRect();
@@ -263,7 +302,7 @@ class BrowserAdapter:
         """双击元素（真实鼠标双击，触发 dblclick 事件：进入编辑模式等）。"""
         frame, local_id = self._frame_for(element_id)
         box = frame.evaluate("""(id) => {
-            const els = [...document.querySelectorAll('__SEL__')];
+            const els = window.__agentCollect('__SEL__');
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             const r = el.getBoundingClientRect();
@@ -277,7 +316,7 @@ class BrowserAdapter:
         （真实文件选择，触发 change 事件；无临时文件，无删除时序问题）。"""
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(id) => {
-            const els = [...document.querySelectorAll('__SEL__')];
+            const els = window.__agentCollect('__SEL__');
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             if ((el.type || '').toLowerCase() !== 'file') {
@@ -302,7 +341,7 @@ class BrowserAdapter:
         """
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(args) => {
-            const els = [...document.querySelectorAll('__SEL__')];
+            const els = window.__agentCollect('__SEL__');
             const el = els[args.id];
             if (!el) throw new Error('element ' + args.id + ' not found in current page');
             if (el.tagName.toLowerCase() !== 'select') {
@@ -315,6 +354,32 @@ class BrowserAdapter:
             el.value = matched.value;
             el.dispatchEvent(new Event('change', { bubbles: true }));
         }""".replace("__SEL__", _SEL), {"id": local_id, "value": value})
+
+    def drag(self, source_id: int, target_id: int) -> None:
+        """拖拽：真实鼠标序列（mousedown → 分步 move → mouseup），
+        触发浏览器原生 drag 事件与 jQuery UI 类鼠标拖拽。"""
+        def center(element_id):
+            frame, local_id = self._frame_for(element_id)
+            return frame.evaluate("""(id) => {
+                const els = window.__agentCollect('__SEL__');
+                const el = els[id];
+                if (!el) throw new Error('element ' + id + ' not found in current page');
+                const r = el.getBoundingClientRect();
+                if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
+                return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+            }""".replace("__SEL__", _SEL), local_id)
+        src = center(source_id)
+        tgt = center(target_id)
+        self.page.mouse.move(src["x"], src["y"])
+        self.page.mouse.down()
+        steps = 12
+        for i in range(1, steps + 1):
+            self.page.mouse.move(
+                src["x"] + (tgt["x"] - src["x"]) * i / steps,
+                src["y"] + (tgt["y"] - src["y"]) * i / steps,
+            )
+        self.page.mouse.up()
+        self._settle()
 
     def scroll(self, direction: str = "down") -> None:
         amount = 600 if direction == "down" else -600
