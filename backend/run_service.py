@@ -155,8 +155,13 @@ def _execute_run(run_id: int, tc: dict) -> None:
                  json.dumps(metrics),
                  state.fail_reason or "",
                  json.dumps(state.screenshots),
-                 json.dumps([(a.kind, a.target, ok) for a, ok in state.assertion_results],
-                            ensure_ascii=False),
+                 json.dumps({
+                     "deterministic": [
+                         {"kind": a.kind, "target": a.target, "ok": ok}
+                         for a, ok in state.assertion_results
+                     ],
+                     "semantic": state.semantic_results,
+                 }, ensure_ascii=False),
                  run_id),
             )
         db.write(_persist)

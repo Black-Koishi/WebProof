@@ -3,13 +3,19 @@
 用法：
   python scripts/fe_check.py [url]     # 默认 http://localhost:5173
 
-检查项：
+自包含流程：先通过 API 发起一个 run（确保有每步截图数据），再走 UI
+进入详情页检查：
   1. 页面加载（标题 AI Web QA）
-  2. 缩略图 .thumb 存在且计算宽度 ≤ 200px（不是原始大图）
-  3. 点击缩略图 → .lightbox 出现，图 ≤ 92vw
+  2. 详情页图片均为缩略图（class=thumb、宽度 ≤ 220px）
+  3. 点击缩略图 → lightbox 出现，图 ≤ 92vw
   4. 点击背景 → lightbox 关闭
+
+前置：demo 站(8000) + API(8010) + 前端 dev(5173) 已启动。
 """
+import json
 import sys
+import time
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,9 +24,35 @@ sys.path.insert(0, str(ROOT))
 from backend.browser_adapter import BrowserAdapter
 
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:5173"
+API = "http://localhost:8010"
+
+
+def call(method: str, path: str, body: dict | None = None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.loads(resp.read().decode())
+
+
+def ensure_fresh_run() -> int:
+    """API 发起一个 run 并等它结束，返回 run_id（保证有最终截图数据）。"""
+    tcs = call("GET", "/test-cases")
+    if not tcs:
+        raise RuntimeError("无 test case，无法自检")
+    tc = tcs[0]
+    run = call("POST", "/runs", {"test_case_id": tc["id"]})
+    for _ in range(90):
+        time.sleep(1)
+        d = call("GET", f"/runs/{run['id']}")
+        if d["status"] != "running":
+            break
+    print(f"0. 已发起自检 run #{run['id']}（status={d['status']}）")
+    return run["id"]
 
 
 def main() -> int:
+    run_id = ensure_fresh_run()
     adapter = BrowserAdapter(headless=True)
     failures: list[str] = []
     try:
@@ -38,20 +70,20 @@ def main() -> int:
         if cards == 0:
             failures.append("首页无卡片")
 
-        # 3. 进入一个已完成的 run 详情（先点项目 → 测试 → 最近的 run）
-        #    简化：直接访问历史 run 详情路由不可用（无 URL 路由），走 UI 点击
-        #    点第一个项目卡片
-        project_card = adapter.page.locator(".card", has_text="Test Cases").first
-        project_card.click()
+        # 2. 进入刚创建的 run 详情（项目 → test → History 第一个）
+        adapter.page.locator(".card", has_text="Test Cases").first.click()
         adapter.page.wait_for_timeout(1200)
-        # 点第一个 Test Case 行
-        tc_row = adapter.page.locator("table tbody tr").first
-        tc_row.click()
+        adapter.page.locator("table tbody tr").first.click()
         adapter.page.wait_for_timeout(1200)
-        # 点 History 里第一个 run
-        run_row = adapter.page.locator("table tbody tr a.link").first
-        run_row.click()
-        adapter.page.wait_for_timeout(2500)  # 等轮询拉到详情
+        run_rows = adapter.page.locator("table tbody tr a.link")
+        if run_rows.count() == 0:
+            failures.append("History 无 run 记录")
+        else:
+            run_rows.first.click()
+            adapter.page.wait_for_timeout(2500)  # 等轮询拉到详情
+            detail_text = adapter.page.locator("main").inner_text()
+            if f"Test Run #{run_id}" not in detail_text:
+                failures.append(f"进入的详情页不是自检 run #{run_id}（History 第一个不是最新 run？）")
 
         # 4. 截图检查：页面所有 img 必须是缩略图尺寸（防原始大图撑爆页面）
         all_imgs = adapter.page.locator("img")

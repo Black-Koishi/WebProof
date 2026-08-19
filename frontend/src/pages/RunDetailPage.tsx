@@ -11,6 +11,7 @@ const STATUS_LABEL: Record<string, string> = {
   passed: '通过',
   failed: '失败',
   error: '错误',
+  review: '待复核',
 }
 
 /** 截图缩略图：小尺寸展示，点击弹出全屏放大（lightbox） */
@@ -113,22 +114,68 @@ export default function RunDetailPage({ runId, onBack }: Props) {
         </div>
       )}
 
-      {run.assertions.length > 0 && (
+      {/* 断言结果（两层：硬约束 + 语义裁决） */}
+      {(run.assertions.deterministic.length > 0 || run.assertions.semantic.length > 0) && (
         <div className="card">
-          <h3 style={{ margin: '0 0 8px' }}>确定性断言（final gate）</h3>
+          <h3 style={{ margin: '0 0 8px' }}>断言结果（final gate）</h3>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
+            硬约束（代码执行，最高优先级，LLM 不可推翻）
+          </div>
           <table>
             <tbody>
-              {run.assertions.map(([kind, target, ok], i) => (
+              {run.assertions.deterministic.map((a, i) => (
                 <tr key={i}>
-                  <td className="mono">{kind}</td>
-                  <td className="mono">{target}</td>
-                  <td style={{ color: ok ? 'var(--green)' : 'var(--red)', fontWeight: 600 }}>
-                    {ok ? '✓ PASS' : '✗ FAIL'}
+                  <td className="mono">{a.kind}</td>
+                  <td className="mono">{a.target}</td>
+                  <td style={{ color: a.ok ? 'var(--green)' : 'var(--red)', fontWeight: 600 }}>
+                    {a.ok ? '✓ PASS' : '✗ FAIL'}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {run.assertions.semantic.length > 0 && (
+            <>
+              <div className="muted" style={{ fontSize: 12, margin: '12px 0 6px' }}>
+                语义断言（AI 评估器独立裁决，可判 FAIL；证据不足输出 REVIEW）
+              </div>
+              <table>
+                <tbody>
+                  {run.assertions.semantic.map((s, i) => (
+                    <tr key={i}>
+                      <td className="mono">{s.target}</td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            s.verdict === 'PASS' ? 'passed' : s.verdict === 'FAIL' ? 'failed' : 'review'
+                          }`}
+                        >
+                          {s.verdict}
+                        </span>
+                        <span className="muted" style={{ fontSize: 12, marginLeft: 6 }}>
+                          confidence {(s.confidence * 100).toFixed(0)}%
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {run.assertions.semantic.map((s, i) => (
+                <div key={i} style={{ marginTop: 8, fontSize: 13 }}>
+                  {s.reason && <div className="muted">理由：{s.reason}</div>}
+                  {s.evidence.length > 0 && (
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                      {s.evidence.map((e, j) => (
+                        <li key={j} className="mono" style={{ fontSize: 12 }}>
+                          页面证据：{e}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </>
+          )}
         </div>
       )}
 

@@ -132,6 +132,7 @@ export default function ProjectPage({ projectId, onBack, onOpenTest }: Props) {
                   <option value="url_contains">URL 包含</option>
                   <option value="text_visible">文本可见</option>
                   <option value="element_visible">元素可见</option>
+                  <option value="semantic">语义判断（AI 评估器裁决 PASS/FAIL/REVIEW）</option>
                 </select>
                 <input
                   className="grow"
@@ -141,7 +142,11 @@ export default function ProjectPage({ projectId, onBack, onOpenTest }: Props) {
                     next[i] = { ...next[i], target: e.target.value }
                     setAssertions(next)
                   }}
-                  placeholder={a.kind === 'url_contains' ? '如：dashboard.html' : '如：Welcome'}
+                  placeholder={
+                    a.kind === 'url_contains' ? '如：dashboard.html'
+                    : a.kind === 'semantic' ? '如：页面必须明确表示订单已经成功创建'
+                    : '如：Welcome'
+                  }
                 />
                 <button
                   className="secondary"

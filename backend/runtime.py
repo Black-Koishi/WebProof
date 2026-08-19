@@ -69,9 +69,10 @@ class AgentState:
     screenshots: list[str] = field(default_factory=list)
     steps_taken: int = 0
     started_at: float = field(default_factory=time.monotonic)
-    test_status: str = "running"  # running / passed / failed / error
+    test_status: str = "running"  # running / passed / failed / error / review
     fail_reason: str = ""
-    assertion_results: list[tuple] = field(default_factory=list)  # (Assertion, bool)
+    assertion_results: list[tuple] = field(default_factory=list)  # (Assertion, bool) 确定性断言
+    semantic_results: list[dict] = field(default_factory=list)    # 语义断言裁决（PASS/FAIL/REVIEW）
 
     @property
     def elapsed(self) -> float:
@@ -90,6 +91,7 @@ class QARuntime:
         step_screenshots: bool = False,
         screenshot_dir: str = "screenshots",
         screenshot_prefix: str = "run",
+        semantic_evaluator=None,
     ):
         self.adapter = adapter
         self.decide_fn = decide_fn
@@ -99,6 +101,11 @@ class QARuntime:
         self.step_screenshots = step_screenshots
         self.screenshot_dir = screenshot_dir
         self.screenshot_prefix = screenshot_prefix
+        # 语义评估器（默认 LLM Evaluator，可注入以便测试）
+        if semantic_evaluator is None:
+            from backend.llm import evaluate_semantics
+            semantic_evaluator = evaluate_semantics
+        self.semantic_evaluator = semantic_evaluator
         self.graph = self._build_graph()
 
     # ── 图构建（Observe→Decide→Act→Evaluate 循环图）──
@@ -265,6 +272,7 @@ class QARuntime:
             "test_status": state.test_status,
             "fail_reason": state.fail_reason,
             "assertion_results": state.assertion_results,
+            "semantic_results": state.semantic_results,
         }
 
     # ── 条件路由 ──────────────────────────────────────
@@ -296,11 +304,22 @@ class QARuntime:
             a.screenshot(path)
             state.screenshots.append(path)
 
-    # ── finish gate：确定性断言判定 PASS/FAIL ────────
+    # ── finish gate：两层判定（硬约束优先，语义评估器可独立判 FAIL）──
+    # 判定表：
+    #   硬断言 FAIL           → FAIL（LLM 无权改成 PASS）
+    #   硬断言全过 + 无语义   → PASS
+    #   硬断言全过 + 语义 PASS → PASS
+    #   硬断言全过 + 语义 FAIL → FAIL
+    #   硬断言全过 + 语义 REVIEW → REVIEW（需人工确认）
+    # Agent 的 finish 永远不代表 PASS，只表示「操作阶段结束，进入验收」。
     def _run_assertions(self, state: AgentState) -> None:
         a = self.adapter
+        det = [x for x in state.assertions if x.kind != "semantic"]
+        sem = [x for x in state.assertions if x.kind == "semantic"]
+
+        # 第一层：确定性断言（代码执行，不经过 LLM）
         results: list[tuple] = []
-        for asrt in state.assertions:
+        for asrt in det:
             if asrt.kind == "url_contains":
                 ok = a.assert_url_contains(asrt.target)
             elif asrt.kind == "text_visible":
@@ -310,18 +329,49 @@ class QARuntime:
             else:
                 ok = False
             results.append((asrt, ok))
-
         state.assertion_results = results
-        if not results or all(ok for _, ok in results):
-            self._stop(state, "passed", "所有断言通过" if results else "无断言，信任 Agent 完成")
-        else:
-            failed = [asrt for asrt, ok in results if not ok]
+
+        det_failed = [asrt for asrt, ok in results if not ok]
+        if det_failed:
+            # 硬断言失败 → FAIL，不进入语义评估（LLM 不可推翻）
             self._stop(
                 state,
                 "failed",
-                f"断言失败：{len(failed)}/{len(results)} 未通过 "
-                f"({[a.kind + ':' + a.target for a in failed]})",
+                f"确定性断言失败：{len(det_failed)}/{len(results)} 未通过 "
+                f"({[x.kind + ':' + x.target for x in det_failed]})",
             )
+            return
+
+        # 第二层：语义断言（LLM Evaluator 独立裁决）
+        if sem:
+            verdicts = None
+            if self.semantic_evaluator is not None:
+                verdicts = self.semantic_evaluator(state.page_snapshot, state.goal, sem)
+            if verdicts is None:
+                # 评估器不可用（LLM 失败/解析失败）→ 保守 REVIEW
+                state.semantic_results = [
+                    {"target": x.target, "verdict": "REVIEW", "confidence": 0.0,
+                     "reason": "语义评估器不可用，需人工确认", "evidence": []}
+                    for x in sem
+                ]
+                self._stop(state, "review", "语义评估器不可用，需人工确认")
+                return
+            state.semantic_results = verdicts
+            if any(v["verdict"] == "FAIL" for v in verdicts):
+                fails = [v for v in verdicts if v["verdict"] == "FAIL"]
+                self._stop(
+                    state, "failed",
+                    f"语义断言判定 FAIL（{len(fails)}/{len(verdicts)} 条）："
+                    f"{'; '.join(v['reason'] or v['target'] for v in fails)}",
+                )
+            elif any(v["verdict"] == "REVIEW" for v in verdicts):
+                self._stop(state, "review", "语义断言证据不足，需人工确认")
+            else:
+                self._stop(state, "passed", "硬断言通过 + 语义断言判定 PASS")
+            return
+
+        # 无语义断言
+        self._stop(state, "passed", "所有断言通过" if results else "无断言，信任 Agent 完成")
 
     # ── 现场保存（失败时留证：截图 + 失败原因）────────
     def _save_scene(self, state: AgentState, tag: str) -> None:

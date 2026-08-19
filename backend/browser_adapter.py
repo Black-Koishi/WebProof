@@ -43,9 +43,20 @@ class BrowserAdapter:
 
     # ── 观察 ──────────────────────────────────────
     def observe(self) -> PageSnapshot:
-        """枚举当前页面交互元素，返回 PageSnapshot（index 只对本次有效）。"""
+        """枚举当前页面交互元素，返回 PageSnapshot（index 只对本次有效）。
+
+        body_text：页面正文全文（含非交互文本），供语义评估器判断页面语义。
+        """
         elements = self.page.evaluate(_ENUM_JS)
-        return PageSnapshot(url=self.page.url, title=self.page.title(), elements=elements)
+        body_text = self.page.evaluate(
+            "() => document.body ? (document.body.innerText || '').slice(0, 3000) : ''"
+        )
+        return PageSnapshot(
+            url=self.page.url,
+            title=self.page.title(),
+            elements=elements,
+            body_text=body_text,
+        )
 
     # ── 动作 ──────────────────────────────────────
     def navigate(self, url: str) -> None:

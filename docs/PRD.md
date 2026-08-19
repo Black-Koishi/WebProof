@@ -49,14 +49,46 @@
 
 **最重要的一点**：AI 自己认为完成，不代表测试 PASS。
 
-最后系统运行确定性成功条件：
+最终裁决分两层，最终至少三种状态：**PASS / FAIL / REVIEW**：
 
 ```
-URL 是否包含 /order-success？  → 是/否
-页面是否真的存在 "Order created"？ → 是/否
+Agent action=finish（只表示「操作阶段结束，进入验收」，永远不代表 PASS）
+        ↓
+执行 Deterministic Assertions（硬约束，代码执行）
+        ↓
+是否存在硬断言失败？
+     ├─ 是 → FAIL（LLM 无权改成 PASS）
+     └─ 否
+          ↓
+     是否配置 Semantic Assertions？
+          ├─ 否 → PASS
+          └─ 是 → LLM Semantic Evaluator
+                   ├─ PASS   → PASS
+                   ├─ FAIL   → FAIL
+                   └─ REVIEW → REVIEW（需人工确认）
 ```
 
-全过 → **PASS**；任一失败 → **FAIL**。所以它不是让大模型「凭感觉」判断结果。
+判定表（写死）：
+
+| 硬断言 | 语义断言 | 最终结果 |
+|---|---|---|
+| FAIL | 任意 | **FAIL** |
+| PASS | 无 | **PASS** |
+| PASS | PASS | **PASS** |
+| PASS | FAIL | **FAIL** |
+| PASS | REVIEW | **REVIEW** |
+
+原则：**代码负责事实，LLM 负责语义**。两者都是正式判据，
+但确定性规则优先级更高（LLM 不能推翻硬约束的明确失败，硬约束也不能
+独占判负权）。语义评估器输出固定结构化结果，不做自由文本猜判：
+
+```json
+{"verdict": "PASS|FAIL|REVIEW", "confidence": 0.92,
+ "reason": "简短理由", "evidence": ["来自页面实际文本/DOM 的证据"]}
+```
+
+例：硬断言只有 `URL contains /order-result`，页面显示「订单提交失败，库存不足」——
+硬断言 ✓ 但语义断言「页面必须明确表示订单已成功创建」判定 FAIL → 最终 **FAIL**。
 
 ---
 
@@ -116,12 +148,13 @@ Agent Timeline
 不是一句 `Test failed`，而是一份完整运行记录：
 
 ```
-Result: PASS
-Duration: 42.3s   Steps: 16   Retries: 1
+Result: PASS / FAIL / REVIEW
 
 Assertions
-  ✓ URL contains "/order-success"
+  ✓ URL contains "/order-success"          ← 硬约束（代码执行）
   ✓ Text "Order created" visible
+  PASS "页面明确表示订单已成功创建" (0.97)   ← 语义断言（LLM 裁决）
+     evidence: "Order created successfully"
 
 Execution Timeline
   1. Navigate /

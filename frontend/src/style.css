@@ -79,6 +79,7 @@ th { color: var(--muted); font-weight: 500; }
 .badge.running { background: #1d4ed8; color: #dbeafe; }
 .badge.passed { background: #14532d; color: #bbf7d0; }
 .badge.failed, .badge.error { background: #7f1d1d; color: #fecaca; }
+.badge.review { background: #713f12; color: #fde68a; }
 
 .muted { color: var(--muted); }
 .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }

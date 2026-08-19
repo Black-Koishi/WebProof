@@ -8,11 +8,21 @@ from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
-from backend.contracts import Action, PageSnapshot
+from backend.contracts import Action, PageSnapshot, SemanticVerdict
 
 load_dotenv()
 
 _llm_cache: dict = {}
+
+
+def _parse_json_response(content: str) -> dict | list:
+    """去掉 markdown 代码块包裹后解析 JSON。"""
+    content = content.strip()
+    if content.startswith("```"):
+        content = content.strip("`")
+        if content.startswith("json"):
+            content = content[4:]
+    return json.loads(content)
 
 
 def get_llm():
@@ -73,4 +83,49 @@ def decide(snapshot: PageSnapshot, goal: str, history: list | None = None) -> Ac
         return Action(**json.loads(content))
     except Exception as e:
         print(f"[llm] 决策失败，回退规则 stub：{e}")
+        return None
+
+
+SEMANTIC_PROMPT = """你是 Web 测试的语义断言评估器。根据「测试目标」和「当前页面快照」，逐条判断语义断言是否成立。
+
+规则：
+- PASS：页面证据明确支持该断言成立。
+- FAIL：页面证据明确表明该断言不成立。
+- REVIEW：证据不足，无法确定——不要猜 PASS/FAIL，输出 REVIEW。
+- evidence 必须引用页面中实际出现的文本/DOM 事实，禁止编造。
+- 结果与语义断言列表一一对应、顺序一致。
+
+只输出一个 JSON 数组，不要输出任何其他文字：
+[{"verdict": "PASS", "confidence": 0.95, "reason": "简短理由", "evidence": ["页面实际文本"]}]"""
+
+
+def evaluate_semantics(
+    snapshot: PageSnapshot,
+    goal: str,
+    semantic_assertions: list,
+) -> list[dict] | None:
+    """LLM 语义评估器：逐条裁决语义断言（PASS/FAIL/REVIEW）。
+
+    semantic_assertions: list[Assertion]（kind=semantic）。
+    返回 list[SemanticVerdict.dict()]；LLM 不可用/解析失败返回 None（调用方保守 REVIEW）。
+    """
+    targets = [a.target for a in semantic_assertions]
+    try:
+        response = get_llm().invoke([
+            SystemMessage(content=SEMANTIC_PROMPT),
+            HumanMessage(
+                content=f"测试目标：{goal}\n\n语义断言列表：\n"
+                        f"{json.dumps(targets, ensure_ascii=False)}\n\n当前页面：\n"
+                        f"URL: {snapshot.url}\n标题: {snapshot.title}\n"
+                        f"页面正文文本：\n{snapshot.body_text or '(无正文文本)'}\n"
+                        f"可交互元素：\n{snapshot.model_dump_json(ensure_ascii=False, exclude={'body_text'})}"
+            ),
+        ])
+        data = _parse_json_response(response.content.strip())
+        verdicts = [SemanticVerdict(**v) for v in data]
+        if len(verdicts) != len(semantic_assertions):
+            raise ValueError(f"裁决数量 {len(verdicts)} != 断言数量 {len(semantic_assertions)}")
+        return [v.model_dump() for v in verdicts]
+    except Exception as e:
+        print(f"[llm] 语义评估失败，保守 REVIEW：{e}")
         return None

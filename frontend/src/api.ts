@@ -30,8 +30,21 @@ export interface ProjectOverview extends Project {
 }
 
 export interface AssertionInput {
-  kind: 'url_contains' | 'text_visible' | 'element_visible'
+  kind: 'url_contains' | 'text_visible' | 'element_visible' | 'semantic'
   target: string
+}
+
+export interface SemanticResult {
+  target: string
+  verdict: 'PASS' | 'FAIL' | 'REVIEW'
+  confidence: number
+  reason: string
+  evidence: string[]
+}
+
+export interface AssertionResults {
+  deterministic: { kind: string; target: string; ok: boolean }[]
+  semantic: SemanticResult[]
 }
 
 export interface RunStep {
@@ -48,14 +61,14 @@ export interface RunStep {
 export interface Run {
   id: number
   test_case_id: number
-  status: 'running' | 'passed' | 'failed' | 'error'
+  status: 'running' | 'passed' | 'failed' | 'error' | 'review'
   started_at: string
   finished_at: string | null
   duration: number | null
   metrics: { actions?: number; llm_calls?: number; retries?: number }
   fail_reason: string
   screenshots: string[]
-  assertions: [string, string, boolean][]
+  assertions: AssertionResults
   steps: RunStep[]
   recovery: { seq: number; reason: string; recovered_action: string | null }[]
   test_case_name?: string
