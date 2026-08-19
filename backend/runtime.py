@@ -52,9 +52,10 @@ class RunStep:
     seq: int
     action: str
     element_id: Optional[int]
-    text: Optional[str]
-    url: str
-    status: str  # ok / retried / error
+    target_element_id: Optional[int] = None  # drag 的目标元素
+    text: Optional[str] = None
+    url: str = ""
+    status: str = "ok"  # ok / retried / error
     reason: str = ""
     state_summary: str = ""                 # 该步 LLM 对页面状态的理解
     plan_progress: list[PlanStep] = field(default_factory=list)  # 该步子目标进展
@@ -78,6 +79,7 @@ class AgentState:
     consecutive_failures: int = 0  # 连续失败计数（成功后清零；护栏按单步语义检查）
     last_fingerprint: str = ""     # 页面停滞检测：上轮归一化指纹
     stall_count: int = 0           # 连续观察无变化次数
+    initial_summary: str = ""      # 初始状态锚点（第一次观察摘要，供变化判断对比）
     llm_calls: int = 0
     screenshots: list[str] = field(default_factory=list)
     steps_taken: int = 0
@@ -174,16 +176,30 @@ class QARuntime:
         snap = snap.model_copy(
             update={"observation_id": len(state.observations) + 1}
         )
+        # 初始状态锚点：第一次观察时生成摘要，后续每轮随 prompt 提供——
+        # 判断「相对初始状态的变化」（拖拽交换/排序/内容增减）不能凭 LLM 记忆
+        initial_summary = state.initial_summary
+        if not initial_summary:
+            elems = "; ".join(
+                f"[{e.index}]{e.tag}={e.text[:30]}" for e in snap.elements[:30] if e.text
+            )
+            initial_summary = (
+                f"URL: {snap.url}；标题: {snap.title}；正文前 200 字: {snap.body_text[:200]}；"
+                f"元素: {elems}"
+            )
         # 观察差分：相对上一轮观察的客观变化（元素数/正文长度增减）——
         # 判断「滚动是否触发新内容」等动态加载场景时，以该数值为准而非凭记忆。
         # 注意用全文长度（page_info.text_len），body_text 有 3000 字符截断，
         # 截断后长度不变会导致 text_delta 恒 0 的假象。
         if state.page_snapshot is not None:
             prev_info = state.page_snapshot.page_info or {}
+            prev_body = state.page_snapshot.body_text or ""
             delta = {
                 "elements_delta": len(snap.elements) - len(state.page_snapshot.elements),
                 "text_delta": (snap.page_info or {}).get("text_len", 0)
                 - prev_info.get("text_len", 0),
+                # 正文内容变化（长度可能相同，如拖拽交换 A/B 顺序）
+                "text_changed": (snap.body_text or "") != prev_body,
             }
             snap = snap.model_copy(
                 update={"page_info": {**(snap.page_info or {}), "delta": delta}}
@@ -200,6 +216,7 @@ class QARuntime:
             "observations": [*state.observations, snap],
             "last_fingerprint": fp,
             "stall_count": stall,
+            "initial_summary": initial_summary,
         }
 
     @staticmethod
@@ -297,6 +314,7 @@ class QARuntime:
             seq=state.steps_taken + 1,
             action=act.action,
             element_id=act.element_id,
+            target_element_id=act.target_element_id,
             text=act.text,
             url=state.page_snapshot.url if state.page_snapshot else "",
             status="ok",

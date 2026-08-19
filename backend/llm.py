@@ -46,11 +46,12 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 语义理解贯穿整个流程：每轮都必须显式输出你的语义状态，而不是只在最后判断成功与否。
 
 只输出一个 JSON 对象，不要输出任何其他文字：
-{"state_summary": "当前页面状态的一句话理解", "plan_progress": [{"step": "登录", "status": "completed", "evidence": "页面右上角显示用户名"}], "replan": null, "action": "click", "element_id": 3, "text": null, "reason": "简短中文原因", "verdict": null, "evidence": [], "evidence_refs": [], "needs_more_evidence": false, "evidence_obtainable": true, "dialog_response": null}
+{"state_summary": "当前页面状态的一句话理解", "plan_progress": [{"step": "登录", "status": "completed", "evidence": "页面右上角显示用户名"}], "replan": null, "action": "click", "element_id": 3, "target_element_id": null, "text": null, "reason": "简短中文原因", "verdict": null, "evidence": [], "evidence_refs": [], "needs_more_evidence": false, "evidence_obtainable": true, "dialog_response": null}
 
 规则：
 1. 动作只能是 navigate / click / input / press / hover / dblclick / select / upload / drag / scroll / wait / finish。
-   拖拽场景用 drag：element_id=拖拽源元素，target_element_id=目标位置元素。
+   拖拽场景用 drag：element_id=拖拽源元素，target_element_id=目标位置元素（两者都必填，
+   缺目标拖拽会失败）。
 2. click / input / hover / dblclick / select 必须使用快照里的 element_id（该 id 只对本次快照有效）；input 必须给出 text。
 3. press：发送真实键盘按键，text 为按键名或空格分隔的按键序列
    （如 "ArrowRight ArrowRight ArrowRight" 一次发送多次；和弦 "Control+a" 不加空格）。
@@ -107,10 +108,17 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 11. 非 finish 动作 verdict 必须为 null。
 12. 参考已执行历史，不要重复已完成的步骤。
 13. 快照 page_info 中的 delta 字段 = 本次观察相对上次的客观变化
-    （elements_delta=元素数量增减，text_delta=正文长度增减）。
+    （elements_delta=元素数量增减，text_delta=正文长度增减，
+    text_changed=正文内容是否变化——即使长度相同）。
     判断「动态加载/滚动产生新内容/内容新增」时以该数值为准：
     数值 > 0 即内容确实新增（哪怕页面上没有显眼的加载动画）；
     不要凭记忆或感觉判断内容是否变化。
+    判断「拖拽/交换/排序是否生效」：正文内容变化（text_changed=true，即使长度相同）
+    或元素文本顺序变化 = 状态已改变。以「第一次观察到的初始状态」为锚点对比，
+    不要凭记忆把当前状态误当初始状态。
+    具体判定：初始正文 'A B'，拖拽后变为 'B A' → 交换已发生（达成目标）；
+    元素 index 是每次观察重新枚举的位置序号，交换后内容会对应新的 index，
+    不要用「index 是否变化」否定交换，要以文本/顺序的变化为准。
     达成语义：整个过程中的**任意一次**观察 delta>0（或正文/元素明显增加）
     即证明「产生了新内容」——不需要每次滚动都必须新增。
     滚动到底后 delta=0 是内容耗尽/加载完毕，这本身不是失败：
@@ -137,6 +145,7 @@ def decide(
     stall_count: int = 0,
     assertions: list | None = None,
     nav_hint: str = "",
+    initial_summary: str = "",
 ) -> Action | None:
     """LLM 决策下一步 Action（含语义状态）；失败返回 None（调用方可回退规则 stub）。
 
@@ -145,6 +154,7 @@ def decide(
     stall_count：页面连续观察无变化的次数（停滞检测提示）。
     assertions：硬断言（成功条件）——最终验收标准，LLM 操作方向与 finish 自查依据。
     nav_hint：上次动作后页面 URL 变化的提示（导航已发生的显式信号）。
+    initial_summary：初始状态锚点（第一次观察摘要，判断变化以此为准而非记忆）。
     """
     history_text = ""
     if history:
@@ -230,13 +240,17 @@ def decide(
               "或 finish + verdict=FAIL 并说明哪条未满足。"
         )
     try:
+        initial_text = (
+            f"\n\n初始状态（第一次观察，判断变化以此锚点为准，勿凭记忆）：\n{initial_summary}"
+            if initial_summary else ""
+        )
         response = get_llm().invoke([
             SystemMessage(content=SYSTEM_PROMPT),
             HumanMessage(
                 content=f"测试目标：{goal}\n\n当前页面快照：\n"
                         f"{snapshot_view.model_dump_json(ensure_ascii=False)}"
                         f"{history_text}{plan_text}{page_hint}{assertions_text}"
-                        f"{nav_hint}{hint_text}"
+                        f"{nav_hint}{initial_text}{hint_text}"
             ),
         ])
         return Action(**_parse_json_response(response.content.strip()))

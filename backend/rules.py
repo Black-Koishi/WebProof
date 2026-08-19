@@ -142,6 +142,7 @@ def make_decide(use_llm: bool = True, fault_inject: bool = False, rule=None) -> 
                 stall_count=state.stall_count,
                 assertions=state.assertions,
                 nav_hint=nav_hint,
+                initial_summary=state.initial_summary,
             )
             if act is not None:
                 return act

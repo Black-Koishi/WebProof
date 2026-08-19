@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS run_steps (
     seq INTEGER NOT NULL,               -- 步骤序号
     action TEXT,
     element_id INTEGER,
+    target_element_id INTEGER,          -- drag 的目标元素
     text TEXT,
     url TEXT,
     status TEXT,                        -- ok / retried / error
@@ -86,6 +87,8 @@ def init_db() -> None:
             step_cols = [r[1] for r in conn.execute("PRAGMA table_info(run_steps)")]
             if "state_json" not in step_cols:
                 conn.execute("ALTER TABLE run_steps ADD COLUMN state_json TEXT DEFAULT ''")
+            if "target_element_id" not in step_cols:
+                conn.execute("ALTER TABLE run_steps ADD COLUMN target_element_id INTEGER")
             conn.commit()
 
 

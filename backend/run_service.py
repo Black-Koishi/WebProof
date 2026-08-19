@@ -212,10 +212,11 @@ def _make_step_persister(run_id: int):
     def persist(step, state) -> None:
         def _write(conn):
             conn.execute(
-                "INSERT INTO run_steps (run_id, seq, action, element_id, text, url, status, "
-                "reason, screenshot_path, state_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (run_id, step.seq, step.action, step.element_id, step.text, step.url,
-                 step.status, step.reason, step.screenshot_path or "",
+                "INSERT INTO run_steps (run_id, seq, action, element_id, target_element_id, "
+                "text, url, status, reason, screenshot_path, state_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (run_id, step.seq, step.action, step.element_id, step.target_element_id,
+                 step.text, step.url, step.status, step.reason, step.screenshot_path or "",
                  json.dumps({
                      "state_summary": step.state_summary,
                      "plan_progress": [p.model_dump() for p in step.plan_progress],
@@ -261,7 +262,8 @@ def get_run(run_id: int) -> Optional[dict]:
             d["assertions"] = {"deterministic": det, "agent": {}}
         steps = []
         for r in conn.execute(
-            "SELECT seq, action, element_id, text, url, status, reason, screenshot_path, state_json "
+            "SELECT seq, action, element_id, target_element_id, text, url, status, reason, "
+            "screenshot_path, state_json "
             "FROM run_steps WHERE run_id = ? ORDER BY seq", (run_id,)):
             s = dict(r)
             try:
