@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from backend.browser_adapter import BrowserAdapter
-from backend.contracts import Action, Assertion
+from backend.contracts import Assertion
+from backend.rules import make_decide
 from backend.runtime import QARuntime
 
 
@@ -30,66 +31,6 @@ def load_test_case(name: str) -> dict:
     path = ROOT / "test_cases" / f"{name}.json"
     with open(path, encoding="utf-8") as f:
         return json.load(f)
-
-
-def make_login_rule():
-    """规则 stub（登录专用）：email → password → signin → finish 阶段状态机。"""
-    phase = {"n": 0}
-
-    def find(snap, text_part):
-        for el in snap.elements:
-            haystack = f"{el.text} {el.placeholder}".lower()
-            if text_part.lower() in haystack:
-                return el.index
-        return None
-
-    def decide(snap, goal, state):
-        n = phase["n"]
-        if n == 0:
-            idx = find(snap, "email") or find(snap, "Enter your email")
-            if idx is None:
-                return None
-            phase["n"] = 1
-            return Action(action="input", element_id=idx, text="test@test.com", reason="[规则]输入邮箱")
-        if n == 1:
-            idx = find(snap, "password") or find(snap, "Enter your password")
-            if idx is None:
-                return None
-            phase["n"] = 2
-            return Action(action="input", element_id=idx, text="secret123", reason="[规则]输入密码")
-        if n == 2:
-            idx = find(snap, "Sign in")
-            if idx is None:
-                return None
-            phase["n"] = 3
-            return Action(action="click", element_id=idx, reason="[规则]点击登录")
-        if "dashboard" in snap.url:
-            return Action(action="finish", reason="[规则]已进入 dashboard")
-        return None
-
-    return decide
-
-
-def make_decide(use_llm: bool, fault_inject: bool):
-    """决策包装：LLM 优先（失败回退规则 stub）；--fault 时首次决策注入不存在的元素。"""
-    rule = make_login_rule()
-    faulted = {"done": False}
-
-    def decide(snap, goal, state):
-        # 故障注入：把第一次决策替换为「点击不存在的元素 999」，
-        # 验证执行失败后 runtime 重新观察 + re-plan 能恢复（对 LLM/规则路径均生效）
-        if fault_inject and not faulted["done"]:
-            faulted["done"] = True
-            return Action(action="click", element_id=999, reason="[故障注入]故意选不存在的元素")
-        if use_llm:
-            from backend.llm import decide as llm_decide
-            state.llm_calls += 1
-            act = llm_decide(snap, goal, history=state.action_history)
-            if act is not None:
-                return act
-        return rule(snap, goal, state)
-
-    return decide
 
 
 def main() -> int:

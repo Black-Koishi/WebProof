@@ -1,0 +1,76 @@
+"""决策函数工厂：LLM 优先 + 规则 stub 回退（规则/LLM 两路径共用）。
+
+- make_decide(use_llm, fault_inject)：返回符合 runtime.DecideFn 签名的
+  (snapshot, goal, state) -> Action | None 决策函数
+- LLM 决策失败（网络/解析/校验）时回退规则 stub，保证闭环不依赖 LLM
+- fault_inject：把第一次决策替换为「点击不存在的元素」，用于验证失败恢复
+"""
+from backend.contracts import Action
+from backend.runtime import DecideFn
+
+
+def make_login_rule():
+    """规则 stub（登录专用）：email → password → signin → finish 阶段状态机。
+
+    基于快照找元素（text/placeholder 匹配）；若页面已跳走（LLM 已代为完成某步），
+    按 URL 判断直接 finish，保证回退路径也能跑通闭环。
+    """
+    phase = {"n": 0}
+
+    def find(snap, text_part):
+        for el in snap.elements:
+            haystack = f"{el.text} {el.placeholder}".lower()
+            if text_part.lower() in haystack:
+                return el.index
+        return None
+
+    def decide(snap, goal, state):
+        n = phase["n"]
+        if n == 0:
+            idx = find(snap, "email") or find(snap, "Enter your email")
+            if idx is None:
+                return None
+            phase["n"] = 1
+            return Action(action="input", element_id=idx, text="test@test.com", reason="[规则]输入邮箱")
+        if n == 1:
+            idx = find(snap, "password") or find(snap, "Enter your password")
+            if idx is None:
+                return None
+            phase["n"] = 2
+            return Action(action="input", element_id=idx, text="secret123", reason="[规则]输入密码")
+        if n == 2:
+            idx = find(snap, "Sign in")
+            if idx is None:
+                return None
+            phase["n"] = 3
+            return Action(action="click", element_id=idx, reason="[规则]点击登录")
+        if "dashboard" in snap.url:
+            return Action(action="finish", reason="[规则]已进入 dashboard")
+        return None
+
+    return decide
+
+
+def make_decide(use_llm: bool = True, fault_inject: bool = False) -> DecideFn:
+    """决策包装：LLM 优先（失败回退规则 stub）。
+
+    use_llm=False：纯规则（不依赖网络）。fault_inject=True：首次决策注入
+    「点击不存在的元素 999」，验证 runtime 的「重新观察 + re-plan」恢复。
+    """
+    rule = make_login_rule()
+    faulted = {"done": False}
+
+    def decide(snap, goal, state):
+        # 故障注入：对 LLM/规则路径均生效
+        if fault_inject and not faulted["done"]:
+            faulted["done"] = True
+            return Action(action="click", element_id=999, reason="[故障注入]故意选不存在的元素")
+        if use_llm:
+            from backend.llm import decide as llm_decide
+            state.llm_calls += 1
+            act = llm_decide(snap, goal, history=state.action_history)
+            if act is not None:
+                return act
+        return rule(snap, goal, state)
+
+    return decide

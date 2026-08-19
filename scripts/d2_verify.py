@@ -16,67 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from backend.browser_adapter import BrowserAdapter
-from backend.contracts import Action, Assertion
+from backend.contracts import Assertion
+from backend.rules import make_decide
 from backend.runtime import QARuntime
-
-
-def make_login_rule():
-    """规则 stub（登录专用）：email → password → signin → finish 阶段状态机。
-
-    基于快照找元素（复用 d1 的匹配逻辑）；若页面已跳走（LLM 已代为完成某步），
-    按 URL 判断直接 finish，保证回退路径也能跑通闭环。
-    """
-    phase = {"n": 0}
-
-    def find(snap, text_part):
-        for el in snap.elements:
-            haystack = f"{el.text} {el.placeholder}".lower()
-            if text_part.lower() in haystack:
-                return el.index
-        return None
-
-    def decide(snap, goal, state):
-        n = phase["n"]
-        if n == 0:
-            idx = find(snap, "email") or find(snap, "Enter your email")
-            if idx is None:
-                return None
-            phase["n"] = 1
-            return Action(action="input", element_id=idx, text="test@test.com", reason="[规则]输入邮箱")
-        if n == 1:
-            idx = find(snap, "password") or find(snap, "Enter your password")
-            if idx is None:
-                return None
-            phase["n"] = 2
-            return Action(action="input", element_id=idx, text="secret123", reason="[规则]输入密码")
-        if n == 2:
-            idx = find(snap, "Sign in")
-            if idx is None:
-                return None
-            phase["n"] = 3
-            return Action(action="click", element_id=idx, reason="[规则]点击登录")
-        # n >= 3：登录步骤已完成 → 确认进入 dashboard 后 finish
-        if "dashboard" in snap.url:
-            return Action(action="finish", reason="[规则]已进入 dashboard")
-        return None
-
-    return decide
-
-
-def make_decide(use_llm: bool):
-    """决策包装：LLM 优先（失败回退规则 stub），--no-llm 时纯规则。"""
-    rule = make_login_rule()
-
-    def decide(snap, goal, state):
-        if use_llm:
-            from backend.llm import decide as llm_decide
-            state.llm_calls += 1
-            act = llm_decide(snap, goal, history=state.action_history)
-            if act is not None:
-                return act
-        return rule(snap, goal, state)
-
-    return decide
 
 
 def main() -> int:

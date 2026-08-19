@@ -1,0 +1,91 @@
+"""SQLite 数据库层：连接 + 四对象 schema（见 docs/project2-final.md §3.4）。
+
+复用项目一模式：get_db_connection() + row_factory=Row；单写者串行，
+写操作全局互斥；timeout=30。DB 路径可用环境变量 DSH_TEST_DB 覆盖（测试用）。
+"""
+import os
+import sqlite3
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DB_PATH = Path(os.getenv("WEB_TEST_AGENT_DB", str(ROOT / "web_test_agent.db")))
+
+# 写操作全局互斥（SQLite 单写者）
+_write_lock = threading.Lock()
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS test_cases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    start_url TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    assertions_json TEXT,               -- 可选的确定性断言列表
+    max_steps INTEGER DEFAULT 25,
+    timeout INTEGER DEFAULT 120,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(project_id) REFERENCES projects(id)
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    test_case_id INTEGER NOT NULL,
+    status TEXT DEFAULT 'running',      -- running / passed / failed / error
+    started_at TEXT,
+    finished_at TEXT,
+    duration REAL,
+    metrics_json TEXT,                  -- {actions, llm_calls, retries}
+    fail_reason TEXT,                   -- 失败/触顶原因（runtime state.fail_reason）
+    screenshots_json TEXT,              -- 截图路径列表
+    assertions_json TEXT,               -- 断言结果 [(kind, target, ok)]
+    FOREIGN KEY(test_case_id) REFERENCES test_cases(id)
+);
+
+CREATE TABLE IF NOT EXISTS run_steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,               -- 步骤序号
+    action TEXT,
+    element_id INTEGER,
+    text TEXT,
+    url TEXT,
+    status TEXT,                        -- ok / retried / error
+    reason TEXT,
+    screenshot_path TEXT,
+    FOREIGN KEY(run_id) REFERENCES runs(id)
+);
+"""
+
+
+def get_db_connection() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_PATH), timeout=30)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db() -> None:
+    with _write_lock:
+        with get_db_connection() as conn:
+            conn.executescript(SCHEMA_SQL)
+
+
+def write(fn, *args, **kwargs):
+    """写操作包装：全局互斥 + 自动提交。"""
+    with _write_lock:
+        with get_db_connection() as conn:
+            result = fn(conn, *args, **kwargs)
+            conn.commit()
+            return result
+
+
+def query(fn, *args, **kwargs):
+    """读操作：只读连接。"""
+    with get_db_connection() as conn:
+        return fn(conn, *args, **kwargs)

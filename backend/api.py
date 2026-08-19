@@ -1,0 +1,95 @@
+"""Web Test Agent 后端 API（D4 产出，复用项目一 FastAPI 分层）。
+
+路由只做参数校验与 HTTP，业务在 run_service；QARuntime 在后台线程执行
+（MVP runtime，不引任务队列）。
+"""
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from backend import run_service
+from backend.db import init_db
+
+app = FastAPI(title="Web Test Agent API", description="Project / Test Case / Run / Result 四对象")
+
+# D5 前端（React dev server）跨域访问
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+init_db()
+
+
+# ── 请求模型 ─────────────────────────────────────────
+class ProjectIn(BaseModel):
+    name: str = Field(min_length=1)
+
+
+class TestCaseIn(BaseModel):
+    project_id: int
+    name: str = Field(min_length=1)
+    start_url: str = Field(min_length=1)
+    goal: str = Field(min_length=1)
+    assertions: list[dict] = []
+    max_steps: int = Field(default=25, ge=1, le=100)
+    timeout: int = Field(default=120, ge=1, le=600)
+
+
+class RunIn(BaseModel):
+    test_case_id: int
+
+
+# ── Project ──────────────────────────────────────────
+@app.get("/health")
+def health() -> dict:
+    return {"status": "ok"}
+
+
+@app.post("/projects", status_code=201)
+def create_project(body: ProjectIn) -> dict:
+    return run_service.create_project(body.name)
+
+
+@app.get("/projects")
+def list_projects() -> list[dict]:
+    return run_service.list_projects()
+
+
+# ── Test Case ────────────────────────────────────────
+@app.post("/test-cases", status_code=201)
+def create_test_case(body: TestCaseIn) -> dict:
+    # 校验 project 存在
+    projects = run_service.list_projects()
+    if not any(p["id"] == body.project_id for p in projects):
+        raise HTTPException(404, f"project {body.project_id} not found")
+    return run_service.create_test_case(**body.model_dump())
+
+
+@app.get("/test-cases/{test_case_id}")
+def get_test_case(test_case_id: int) -> dict:
+    tc = run_service.get_test_case(test_case_id)
+    if tc is None:
+        raise HTTPException(404, f"test_case {test_case_id} not found")
+    return tc
+
+
+# ── Run ──────────────────────────────────────────────
+@app.post("/runs", status_code=201)
+def start_run(body: RunIn) -> dict:
+    try:
+        return run_service.start_run(body.test_case_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/runs/{run_id}")
+def get_run(run_id: int) -> dict:
+    run = run_service.get_run(run_id)
+    if run is None:
+        raise HTTPException(404, f"run {run_id} not found")
+    return run
