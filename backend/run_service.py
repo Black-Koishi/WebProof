@@ -19,6 +19,21 @@ from backend.runtime import QARuntime
 _running_runs: dict[int, threading.Thread] = {}
 
 
+def recover_interrupted_runs() -> int:
+    """启动时回收僵尸 run：本进程启动时仍处于 running 的 run 必然是上个进程
+    被杀时留下的执行中断（后台线程随进程死亡，无人更新状态）——标记为 error，
+    避免「执行中」状态永久悬挂。返回回收数量。"""
+    def _update(conn):
+        cur = conn.execute(
+            "UPDATE runs SET status = 'error', finished_at = ?, "
+            "fail_reason = '执行中断：服务重启，后台执行线程已终止' "
+            "WHERE status = 'running'",
+            (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),),
+        )
+        return cur.rowcount
+    return db.write(_update)
+
+
 # ── Project ──────────────────────────────────────────
 def create_project(name: str, base_url: str = "http://localhost:8000") -> dict:
     def _insert(conn):

@@ -24,6 +24,10 @@ app.add_middleware(
 )
 
 init_db()
+# 启动时回收僵尸 run：上个进程被杀留下的 running 状态标记为中断（健壮性）
+_interrupted = run_service.recover_interrupted_runs()
+if _interrupted:
+    print(f"[startup] 回收 {_interrupted} 个中断的 run（服务重启前遗留的 running 状态）")
 
 # 截图静态目录（Run Detail 页 <img> 加载执行证据）
 from pathlib import Path
