@@ -26,8 +26,11 @@ def _parse_json_response(content: str) -> dict | list:
 
 
 def get_llm():
-    """按环境变量创建（并缓存）LLM 实例：LLM_MODEL / LLM_BASE_URL / LLM_API_KEY。"""
-    model = os.getenv("LLM_MODEL", "deepseek-chat")
+    """按环境变量创建（并缓存）LLM 实例：LLM_MODEL / LLM_BASE_URL / LLM_API_KEY。
+
+    默认 deepseek-v4-pro：官方 API 已停用 deepseek-chat 旧别名（2026-07）。
+    """
+    model = os.getenv("LLM_MODEL", "deepseek-v4-pro")
     base_url = os.getenv("LLM_BASE_URL", "https://api.deepseek.com") or None
     api_key = os.getenv("LLM_API_KEY", "")
     key = (model, base_url, api_key)
