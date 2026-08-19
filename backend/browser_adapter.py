@@ -168,10 +168,15 @@ class BrowserAdapter:
                 all_elements.append(el)
             cap = 3000 if fi == 0 else 500
             try:
-                text = frame.evaluate(
-                    f"() => document.body ? (document.body.innerText || '').slice(0, {cap}) : ''"
+                full_text = frame.evaluate(
+                    "() => document.body ? (document.body.innerText || '') : ''"
                 )
-                if text:
+                if full_text:
+                    # 头部 + 尾部取样（大页面全文超长时，滚动后前段不变、
+                    # 尾部变化——保证 LLM 能看到深处内容与滚动效果）
+                    text = full_text if len(full_text) <= cap else (
+                        full_text[:cap // 2] + "\n…（中部省略）…\n" + full_text[-cap // 2:]
+                    )
                     body_parts.append(f"[frame {fi}] {text}")
             except Exception:
                 pass
@@ -401,12 +406,20 @@ class BrowserAdapter:
         self._settle()
 
     def scroll(self, direction: str = "down") -> None:
-        amount = 600 if direction == "down" else -600
-        prev_height = self.page.evaluate("() => document.documentElement.scrollHeight")
-        self.page.evaluate("(d) => window.scrollBy(0, d)", amount)
+        """滚动：down/up（垂直 600px）或 left/right（水平 600px，宽表格/横排内容）。"""
+        amount = 600
+        if direction == "up":
+            self.page.evaluate("() => window.scrollBy(0, -600)")
+        elif direction == "left":
+            self.page.evaluate("() => window.scrollBy(-600, 0)")
+        elif direction == "right":
+            self.page.evaluate("() => window.scrollBy(600, 0)")
+        else:
+            self.page.evaluate("() => window.scrollBy(0, 600)")
         # 滚动触发的动态加载有延迟（实测 300ms~1s 波动）：轮询等待
         # scrollHeight 变化（加载发生即返回），超时快速跳过——
         # 否则 observe 会拿到加载前的快照（delta=0 假象）
+        prev_height = self.page.evaluate("() => document.documentElement.scrollHeight")
         try:
             self.page.wait_for_function(
                 "(prev) => document.documentElement.scrollHeight > prev",

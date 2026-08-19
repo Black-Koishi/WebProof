@@ -55,6 +55,7 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 1. 动作只能是 navigate / click / input / press / hover / dblclick / select / upload / drag / right_click / scroll / wait / finish。
    拖拽场景用 drag：element_id=拖拽源元素，target_element_id=目标位置元素（两者都必填，
    缺目标拖拽会失败）。右键菜单/右键触发的热区用 right_click：element_id=目标元素。
+   scroll 支持方向 text：down/up（垂直）或 left/right（水平，宽表格/横排内容需左右滚动）。
 2. click / input / hover / dblclick / select 必须使用快照里的 element_id（该 id 只对本次快照有效）；input 必须给出 text。
 3. press：发送真实键盘按键，text 为按键名或空格分隔的按键序列
    （如 "ArrowRight ArrowRight ArrowRight" 一次发送多次；和弦 "Control+a" 不加空格）。
