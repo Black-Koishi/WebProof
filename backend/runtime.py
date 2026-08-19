@@ -20,6 +20,7 @@ final gate 判定表：
     硬断言任一失败 → FAIL（LLM 不可推翻）
     硬断言无失败   → 采用 Agent 语义结论：PASS / FAIL / REVIEW
 """
+import json
 import re
 import time
 from dataclasses import dataclass, field
@@ -192,6 +193,18 @@ class QARuntime:
         parts.append("|".join(d.get("type", "") + d.get("message", "")[:40]
                               for d in snap.dialogs))
         return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+    @staticmethod
+    def _evidence_pool(snap: Optional[PageSnapshot]) -> str:
+        """证据核验域：整个快照的可核验文本（body/URL/标题/page_info/元素文本）。"""
+        if snap is None:
+            return ""
+        parts = [snap.body_text or "", snap.url, snap.title]
+        if snap.page_info:
+            parts.append(json.dumps(snap.page_info, ensure_ascii=False))
+        for el in snap.elements[:200]:
+            parts.append(f"{el.text} {el.placeholder} {el.parent_text}")
+        return "\n".join(parts)
 
     def _guards(self, state: AgentState):
         """护栏检查：返回触顶的 (tag, 原因) 列表。"""
@@ -430,11 +443,11 @@ class QARuntime:
         # 采用 Agent 贯穿流程的语义结论
         verdict = state.agent_verdict
         if verdict == "PASS":
-            # 证据核验（代码负责事实）：evidence 必须真实存在于页面文本，全部
-            # 不命中 → 疑似 LLM 幻觉 → 降为 REVIEW（防假 PASS）。
-            # 提取规则：引号片段优先；无引号时提取英文/数字/符号片段（LLM 常见
-            # 「描述句 + 真实内容」混排，英文词/URL/邮箱才是引用内容）。
-            body = (state.page_snapshot.body_text or "") if state.page_snapshot else ""
+            # 证据核验（代码负责事实）：evidence 必须真实存在于快照——核验域
+            # 是整个快照（页面文本/URL/标题/page_info 状态值/元素文本），不只
+            # body_text：滚动状态类证据（scroll_y=1873）在 page_info 中真实存在。
+            # 全部不命中 → 疑似 LLM 幻觉 → 降为 REVIEW（防假 PASS）。
+            pool = self._evidence_pool(state.page_snapshot)
             tokens: list[str] = []
             for ev in state.agent_evidence:
                 quoted = re.findall(r"['\"“”]([^'\"“”]{3,})['\"“”]", ev)
@@ -442,7 +455,7 @@ class QARuntime:
                     tokens += quoted
                 else:
                     tokens += re.findall(r"[A-Za-z0-9@._\-/:]{3,}", ev)
-            if tokens and all(t not in body for t in tokens):
+            if tokens and all(t not in pool for t in tokens):
                 self._stop(
                     state, "review",
                     f"Agent 判定 PASS，但证据引用的文本未在页面中找到（疑似幻觉）："
