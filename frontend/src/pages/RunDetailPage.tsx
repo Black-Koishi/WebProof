@@ -119,6 +119,7 @@ export default function RunDetailPage({ runId, onBack }: Props) {
   const agent: AgentResult = {
     verdict: assertions.agent?.verdict ?? null,
     evidence: assertions.agent?.evidence ?? [],
+    evidence_refs: assertions.agent?.evidence_refs ?? [],
     plan_progress: assertions.agent?.plan_progress ?? [],
     replans: assertions.agent?.replans ?? [],
   }
@@ -217,6 +218,29 @@ export default function RunDetailPage({ runId, onBack }: Props) {
                 <li key={i} className="mono" style={{ fontSize: 12, marginBottom: 2 }}>{e}</li>
               ))}
             </ul>
+          )}
+          {(agent.evidence_refs ?? []).length > 0 && (
+            <div style={{ marginTop: 10 }}>
+              <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>
+                证据引用（Observation 原始事实，系统已核验真实性）：
+              </div>
+              {(agent.evidence_refs ?? []).map((ref, i) => (
+                <div key={i} style={{ fontSize: 13, marginBottom: 6 }}>
+                  <span className="mono muted" style={{ fontSize: 11 }}>
+                    Obs #{ref.observation_id} · {ref.source_type}
+                    {ref.source_id != null ? ` #${ref.source_id}` : ''}
+                  </span>
+                  <span className="mono" style={{ marginLeft: 6 }}>
+                    {ref.resolved ?? '（引用内容）'}
+                  </span>
+                  {ref.claim && (
+                    <span className="muted" style={{ marginLeft: 6, fontSize: 12 }}>
+                      — {ref.claim}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
           {agent.replans.length > 0 && (
             <div style={{ marginTop: 10 }}>

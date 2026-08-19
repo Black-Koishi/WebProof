@@ -40,9 +40,18 @@ export interface PlanStep {
   evidence: string | null
 }
 
+export interface EvidenceRef {
+  observation_id: number
+  source_type: 'element' | 'url' | 'title'
+  source_id: number | null
+  claim: string
+  resolved?: string | null
+}
+
 export interface AgentResult {
   verdict: 'PASS' | 'FAIL' | 'REVIEW' | null
   evidence: string[]
+  evidence_refs: EvidenceRef[]
   plan_progress: PlanStep[]
   replans: { reason: string; added_steps: string[] }[]
 }

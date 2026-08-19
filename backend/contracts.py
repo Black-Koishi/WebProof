@@ -31,6 +31,21 @@ class PageSnapshot(BaseModel):
     dialogs: list[dict] = []  # 自上次观察以来的弹窗 [{type, message}]（alert/confirm…）
     tabs: dict = {}  # 标签页信息 {total, current_index}
     page_info: dict = {}  # 页面概览 {interactive_total, scroll_y, viewports_above/below, scrollable}
+    observation_id: int = 0  # 本次观察的 ID（1 起递增；证据引用用它定位事实来源）
+
+
+class EvidenceRef(BaseModel):
+    """结构化证据引用：引用系统真实 Observation 中的原始事实。
+
+    - observation_id：观察 ID（快照字段，永久可追溯；element index 瞬态，
+      但配合 observation_id 后引用即锚定「哪一次观察的哪个元素」）
+    - source_type：element（source_id=元素 index）/ url / title
+    - claim：LLM 对该事实的语义解释（系统不核验 claim，只核验引用真实性）
+    """
+    observation_id: int
+    source_type: Literal["element", "url", "title"]
+    source_id: Optional[int] = None  # element 时 = 该观察内的元素 index
+    claim: str = ""
 
 
 class PlanStep(BaseModel):
@@ -68,7 +83,8 @@ class Action(BaseModel):
     plan_progress: list[PlanStep] = []               # 子目标进展（completed/in_progress/...）
     replan: Optional[Replan] = None                  # 仅明确新证据时非空
     verdict: Optional[Literal["PASS", "FAIL", "REVIEW"]] = None  # 仅 finish 时非空
-    evidence: list[str] = []                         # verdict 的页面证据
+    evidence: list[str] = []                         # 自由文本证据（仅展示，不核验）
+    evidence_refs: list[EvidenceRef] = []            # 结构化证据引用（系统核验真实性）
     needs_more_evidence: bool = False                # 是否缺乏证据
     evidence_obtainable: bool = True                 # 证据能否通过继续操作获得
     dialog_response: Optional[str] = None  # 点击后预期弹窗的响应：

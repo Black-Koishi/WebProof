@@ -142,6 +142,23 @@ def _execute_run(run_id: int, tc: dict) -> None:
             # 只更新 runs 元数据（steps 已由 on_step 实时落库）
             metrics = {"actions": state.steps_taken, "llm_calls": state.llm_calls,
                        "retries": state.retry_count}
+            # 证据引用解析：把引用的真实内容（元素文本/URL/标题）附带落库，供前端展示
+            refs = []
+            for r in state.agent_evidence_refs:
+                entry = dict(r)
+                oid = r.get("observation_id")
+                if isinstance(oid, int) and 1 <= oid <= len(state.observations):
+                    snap = state.observations[oid - 1]
+                    stype = r.get("source_type")
+                    if stype == "element":
+                        el = next((e for e in snap.elements
+                                   if e.index == r.get("source_id")), None)
+                        entry["resolved"] = el.text if el else None
+                    elif stype == "url":
+                        entry["resolved"] = snap.url
+                    elif stype == "title":
+                        entry["resolved"] = snap.title
+                refs.append(entry)
             conn.execute(
                 "UPDATE runs SET status = ?, finished_at = ?, duration = ?, metrics_json = ?, "
                 "fail_reason = ?, screenshots_json = ?, assertions_json = ? WHERE id = ?",
@@ -159,6 +176,7 @@ def _execute_run(run_id: int, tc: dict) -> None:
                      "agent": {
                          "verdict": state.agent_verdict,
                          "evidence": state.agent_evidence,
+                         "evidence_refs": refs,
                          "plan_progress": [p.model_dump() for p in state.plan_progress],
                          "replans": state.replans,
                      },

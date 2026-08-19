@@ -46,7 +46,7 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 语义理解贯穿整个流程：每轮都必须显式输出你的语义状态，而不是只在最后判断成功与否。
 
 只输出一个 JSON 对象，不要输出任何其他文字：
-{"state_summary": "当前页面状态的一句话理解", "plan_progress": [{"step": "登录", "status": "completed", "evidence": "页面右上角显示用户名"}], "replan": null, "action": "click", "element_id": 3, "text": null, "reason": "简短中文原因", "verdict": null, "evidence": [], "needs_more_evidence": false, "evidence_obtainable": true, "dialog_response": null}
+{"state_summary": "当前页面状态的一句话理解", "plan_progress": [{"step": "登录", "status": "completed", "evidence": "页面右上角显示用户名"}], "replan": null, "action": "click", "element_id": 3, "text": null, "reason": "简短中文原因", "verdict": null, "evidence": [], "evidence_refs": [], "needs_more_evidence": false, "evidence_obtainable": true, "dialog_response": null}
 
 规则：
 1. 动作只能是 navigate / click / input / press / hover / dblclick / select / scroll / wait / finish。
@@ -92,10 +92,14 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
    只要还有可尝试的操作（如尚未发送的按键、未悬停的控件、未点击的入口），
    就不算「环境无法获得证据」——先尝试再观察。只有当真正依赖外部条件
    （如结果依赖人工审批）时才可 finish + verdict=REVIEW。
-10. 目标全部达成且页面证据明确 → finish + verdict=PASS + evidence（页面实际文本，禁止编造）。
-    evidence 中引用的关键文本必须逐字来自当前页面 body_text（可用引号括起），
-    系统会核验：证据引用的文本不存在于页面 → 判 REVIEW。禁止凭记忆或推断编造证据。
-    页面明确表明目标无法达成（如支付失败）→ finish + verdict=FAIL + evidence。
+10. 目标全部达成且页面证据明确 → finish + verdict=PASS + evidence_refs；页面明确表明
+    目标无法达成 → finish + verdict=FAIL + evidence_refs。
+    evidence_refs 是结构化证据引用（系统核验真实性，没有有效引用会被判 REVIEW）：
+    - 每条引用格式：{"observation_id": 快照中的 observation_id, "source_type": "element"|"url"|"title", "source_id": 元素 index（仅 element 时）, "claim": "该事实说明什么"}
+    - 引用必须来自真实观察（当前或历史快照），禁止编造 observation_id 或不存在的元素。
+    - element 引用示例：{"observation_id": 5, "source_type": "element", "source_id": 3, "claim": "页面显示订单创建成功"}
+    - url 引用示例：{"observation_id": 5, "source_type": "url", "claim": "URL 为订单成功页"}
+    evidence 字段可保留自由文本解释（不核验，仅展示）。
     finish 时 plan_progress 状态必须与 verdict 一致：PASS → 所有子目标 completed 且附证据；
     FAIL → 失败的子目标标 failed。不要出现 verdict=PASS 但还有子目标 in_progress。
 11. 非 finish 动作 verdict 必须为 null。

@@ -20,7 +20,6 @@ final gate 判定表：
     硬断言任一失败 → FAIL（LLM 不可推翻）
     硬断言无失败   → 采用 Agent 语义结论：PASS / FAIL / REVIEW
 """
-import json
 import re
 import time
 from dataclasses import dataclass, field
@@ -87,6 +86,7 @@ class AgentState:
     fail_reason: str = ""
     agent_verdict: Optional[str] = None     # Agent 贯穿流程的语义结论（finish 时定稿）
     agent_evidence: list[str] = field(default_factory=list)
+    agent_evidence_refs: list = field(default_factory=list)  # 结构化证据引用（EvidenceRef）
     assertion_results: list[tuple] = field(default_factory=list)  # (Assertion, bool) 硬断言
 
     @property
@@ -169,6 +169,11 @@ class QARuntime:
                     "screenshots": list(state.screenshots)}
 
         snap = self.adapter.observe()
+        # Observation ID（1 起递增）：证据引用用它锚定事实来源（index 瞬态，
+        # 但 (observation_id, element index) 永久可追溯）
+        snap = snap.model_copy(
+            update={"observation_id": len(state.observations) + 1}
+        )
         # 停滞检测：归一化指纹（URL + 交互元素摘要 + 正文摘要 + 弹窗），
         # 排除动画/时间戳类动态噪声；连续不变 → 判定停滞（nudge 换策略）
         fp = self._fingerprint(snap)
@@ -193,18 +198,6 @@ class QARuntime:
         parts.append("|".join(d.get("type", "") + d.get("message", "")[:40]
                               for d in snap.dialogs))
         return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
-
-    @staticmethod
-    def _evidence_pool(snap: Optional[PageSnapshot]) -> str:
-        """证据核验域：整个快照的可核验文本（body/URL/标题/page_info/元素文本）。"""
-        if snap is None:
-            return ""
-        parts = [snap.body_text or "", snap.url, snap.title]
-        if snap.page_info:
-            parts.append(json.dumps(snap.page_info, ensure_ascii=False))
-        for el in snap.elements[:200]:
-            parts.append(f"{el.text} {el.placeholder} {el.parent_text}")
-        return "\n".join(parts)
 
     def _guards(self, state: AgentState):
         """护栏检查：返回触顶的 (tag, 原因) 列表。"""
@@ -282,6 +275,7 @@ class QARuntime:
                 "action_history": [*state.action_history, step],
                 "agent_verdict": act.verdict,
                 "agent_evidence": act.evidence,
+                "agent_evidence_refs": [r.model_dump() for r in act.evidence_refs],
                 "screenshots": list(state.screenshots),
             }
 
@@ -440,45 +434,57 @@ class QARuntime:
             )
             return
 
-        # 采用 Agent 贯穿流程的语义结论
+        # 结构化证据溯源核验：LLM 的语义结论必须落脚到真实 Observation
+        # （引用必须存在且真实——核验 provenance，不核验自然语言转述）
+        grounded, why = self._verify_evidence_refs(state)
         verdict = state.agent_verdict
-        if verdict == "PASS":
-            # 证据核验（代码负责事实）：evidence 必须真实存在于快照——核验域
-            # 是整个快照（页面文本/URL/标题/page_info 状态值/元素文本），不只
-            # body_text：滚动状态类证据（scroll_y=1873）在 page_info 中真实存在。
-            # 全部不命中 → 疑似 LLM 幻觉 → 降为 REVIEW（防假 PASS）。
-            pool = self._evidence_pool(state.page_snapshot)
-            tokens: list[str] = []
-            for ev in state.agent_evidence:
-                quoted = re.findall(r"['\"“”]([^'\"“”]{3,})['\"“”]", ev)
-                if quoted:
-                    tokens += quoted
-                else:
-                    tokens += re.findall(r"[A-Za-z0-9@._\-/:]{3,}", ev)
-            if tokens and all(t not in pool for t in tokens):
+        if verdict in ("PASS", "FAIL") and grounded:
+            if verdict == "PASS":
+                # 归一化：PASS 语义 = 全部子目标达成（LLM 偶发漏标 in_progress 时兜底）
+                state.plan_progress = [
+                    PlanStep(step=p.step, status="completed", evidence=p.evidence)
+                    if p.status in ("in_progress", "pending") else p
+                    for p in state.plan_progress
+                ]
                 self._stop(
-                    state, "review",
-                    f"Agent 判定 PASS，但证据引用的文本未在页面中找到（疑似幻觉）："
-                    f"{tokens[:2]} → 需人工确认",
+                    state, "passed",
+                    "Agent 语义判定 PASS" + ("，硬断言全过" if results else "（无硬断言）"),
                 )
-                return
-            # 归一化：PASS 语义 = 全部子目标达成（LLM 偶发漏标 in_progress 时兜底，
-            # 避免 UI 出现「测试已 PASS 但子目标还在进行中」的矛盾展示）
-            state.plan_progress = [
-                PlanStep(step=p.step, status="completed", evidence=p.evidence)
-                if p.status in ("in_progress", "pending") else p
-                for p in state.plan_progress
-            ]
-            self._stop(
-                state, "passed",
-                "Agent 语义判定 PASS" + ("，硬断言全过" if results else "（无硬断言）"),
-            )
-        elif verdict == "FAIL":
-            ev = "；".join(state.agent_evidence[:3]) if state.agent_evidence else "无页面证据"
-            self._stop(state, "failed", f"Agent 语义判定 FAIL：{ev}")
+            else:
+                self._stop(state, "failed", f"Agent 语义判定 FAIL：{why or '证据已核验'}")
         else:
-            # REVIEW 或防御性兜底（finish 未带 verdict，理论上 Pydantic 已约束）
-            self._stop(state, "review", "Agent 语义判定 REVIEW（证据不足，需人工确认）")
+            # REVIEW verdict / 未 grounded / 防御性兜底
+            if verdict == "REVIEW":
+                reason = "Agent 自报不确定（证据不足），需人工确认"
+            elif verdict is None:
+                reason = "Agent 未给出语义结论，需人工确认"
+            else:
+                reason = f"Agent 语义结论（{verdict}）缺乏有效证据引用：{why}"
+            self._stop(state, "review", reason)
+
+    def _verify_evidence_refs(self, state: AgentState) -> tuple[bool, str]:
+        """证据溯源核验：引用必须指向真实存在的 Observation 事实。
+
+        核验的是 provenance（来源是否存在），不是 claim 的自然语言内容。
+        """
+        refs = state.agent_evidence_refs
+        if not refs:
+            return False, "未提供任何证据引用（evidence_refs 为空）"
+        for ref in refs:
+            oid = ref.get("observation_id")
+            if not isinstance(oid, int) or not (1 <= oid <= len(state.observations)):
+                return False, f"引用的 Observation #{oid} 不存在（共 {len(state.observations)} 次观察）"
+            snap = state.observations[oid - 1]
+            stype = ref.get("source_type")
+            if stype in ("url", "title"):
+                continue  # 该观察的 URL/标题为真实采集，引用即有效
+            if stype == "element":
+                sid = ref.get("source_id")
+                if not any(e.index == sid for e in snap.elements):
+                    return False, f"Observation #{oid} 中不存在 element {sid}"
+            else:
+                return False, f"未知证据类型 {stype!r}"
+        return True, "引用全部有效"
 
     # ── 现场保存（触顶/异常时留证：截图 + 失败原因）────
     def _save_scene(self, state: AgentState, tag: str) -> None:
