@@ -135,13 +135,35 @@ def decide(
             "不要重复刚才的动作；重新评估目标进展并换一种策略。"
             "若确认目标确实无法推进，finish 并如实报告（FAIL 或 REVIEW）。"
         )
+
+    # 快照观察质量：viewport 优先——只给 LLM 视口内/附近的元素 + 页面概览，
+    # 而不是整页全量（相关信息优先，非字符截断）。index 完整保留，仅显示裁剪。
+    elements = snapshot.elements
+    showing = [e for e in elements if e.viewport in ("in", "near")]
+    hidden = len(elements) - len(showing)
+    snapshot_view = snapshot.model_copy(update={"elements": showing})
+    page_hint = ""
+    info = snapshot.page_info or {}
+    if info:
+        parts = [
+            f"交互元素 {info.get('interactive_total', len(elements))} 个",
+            f"当前显示 {len(showing)} 个（视口及附近）",
+        ]
+        if hidden:
+            parts.append(f"已隐藏 {hidden} 个视口外元素")
+        parts.append(
+            f"上方约 {info.get('viewports_above', 0)} 屏、下方约 {info.get('viewports_below', 0)} 屏"
+        )
+        if info.get("scrollable"):
+            parts.append("可滚动探索（scroll 动作）")
+        page_hint = "\n\n页面概览：" + "；".join(parts) + "。"
     try:
         response = get_llm().invoke([
             SystemMessage(content=SYSTEM_PROMPT),
             HumanMessage(
                 content=f"测试目标：{goal}\n\n当前页面快照：\n"
-                        f"{snapshot.model_dump_json(ensure_ascii=False)}"
-                        f"{history_text}{plan_text}{hint_text}"
+                        f"{snapshot_view.model_dump_json(ensure_ascii=False)}"
+                        f"{history_text}{plan_text}{page_hint}{hint_text}"
             ),
         ])
         return Action(**_parse_json_response(response.content.strip()))

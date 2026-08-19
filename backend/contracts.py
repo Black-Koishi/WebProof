@@ -19,6 +19,8 @@ class PageElement(BaseModel):
     checked: Optional[bool] = None  # checkbox/radio 的勾选状态
     parent_text: str = ""  # 所属条目（li/tr）文本：区分同类型多个控件归属
     options: list[dict] = []  # select 的选项列表 [{value, text, selected}]
+    frame_id: int = 0  # 所属 frame（0=主文档，iframe 内元素为非 0）
+    viewport: str = "in"  # 相对视口位置：in / near（±1 视口）/ far
 
 
 class PageSnapshot(BaseModel):
@@ -28,6 +30,7 @@ class PageSnapshot(BaseModel):
     body_text: str = ""  # 页面正文全文（语义评估器依据，截断 3000 字符）
     dialogs: list[dict] = []  # 自上次观察以来的弹窗 [{type, message}]（alert/confirm…）
     tabs: dict = {}  # 标签页信息 {total, current_index}
+    page_info: dict = {}  # 页面概览 {interactive_total, scroll_y, viewports_above/below, scrollable}
 
 
 class PlanStep(BaseModel):

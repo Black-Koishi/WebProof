@@ -21,7 +21,7 @@ _ENUM_JS = """
       tag: el.tagName.toLowerCase(),
       type: el.getAttribute('type') || '',
       role: el.getAttribute('role') || el.tagName.toLowerCase(),
-      text: (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.value ||
+      text: (el.getAttribute('aria-label') || el.value || el.getAttribute('placeholder') ||
              (el.innerText || '').trim() || (el.textContent || '').trim()).slice(0, 80),
       placeholder: el.getAttribute('placeholder') || '',
       visible: visible,
@@ -30,7 +30,14 @@ _ENUM_JS = """
       parent_text: parent ? ((parent.innerText || '').trim()).slice(0, 60) : '',
       options: el.tagName.toLowerCase() === 'select'
         ? [...el.options].map(o => ({ value: o.value, text: o.text, selected: o.selected }))
-        : []
+        : [],
+      viewport: (() => {
+        const vh = window.innerHeight;
+        const cy = r.top + r.height / 2;
+        if (cy < -vh || cy > vh * 2) return 'far';
+        if (cy < 0 || cy > vh) return 'near';
+        return 'in';
+      })()
     });
   });
   return out;
@@ -47,6 +54,7 @@ class BrowserAdapter:
         self._browser = self._pw.chromium.launch(headless=headless)
         self._context = self._browser.new_context()
         self.page = self._context.new_page()
+        self._element_frames: dict[int, object] = {}  # index → frame（每次 observe 刷新）
         # 弹窗捕获：alert/confirm 自动处理并记录（弹窗文本是被测试行为的一部分）
         self.pending_dialogs: list[dict] = []
         self.page.on("dialog", self._on_dialog)
@@ -71,16 +79,56 @@ class BrowserAdapter:
 
     # ── 观察 ──────────────────────────────────────
     def observe(self) -> PageSnapshot:
-        """枚举当前页面交互元素，返回 PageSnapshot（index 只对本次有效）。
+        """枚举全部 frame 的交互元素，返回 PageSnapshot（index 只对本次有效）。
 
-        body_text：页面正文全文（含非交互文本），供语义评估器判断页面语义。
-        dialogs：自上次观察以来的弹窗（消耗性，读取后清空）。
-        tabs：标签页数量与当前索引。
+        - 多 frame（iframe）：遍历 page.frames 逐 frame 枚举，index 全局连续，
+          元素带 frame_id；frame 映射存 self._element_frames 供执行层定位。
+        - body_text：合并各 frame 正文（语义评估器依据）。
+        - dialogs：自上次观察以来的弹窗（消耗性，读取后清空）。
+        - page_info：页面概览（元素总数/滚动位置/上下还有几屏）。
         """
-        elements = self.page.evaluate(_ENUM_JS)
-        body_text = self.page.evaluate(
-            "() => document.body ? (document.body.innerText || '').slice(0, 3000) : ''"
-        )
+        all_elements: list[dict] = []
+        frame_map: dict[int, tuple] = {}  # 全局 index → (frame, frame 内局部 index)
+        idx = 0
+        body_parts: list[str] = []
+        for fi, frame in enumerate(self.page.frames):
+            try:
+                els = frame.evaluate(_ENUM_JS)
+            except Exception:
+                continue  # 跨源 frame 偶发不可访问时跳过该 frame
+            for local_i, el in enumerate(els):
+                el["index"] = idx
+                el["frame_id"] = fi
+                frame_map[idx] = (frame, local_i)
+                idx += 1
+                all_elements.append(el)
+            cap = 3000 if fi == 0 else 500
+            try:
+                text = frame.evaluate(
+                    f"() => document.body ? (document.body.innerText || '').slice(0, {cap}) : ''"
+                )
+                if text:
+                    body_parts.append(f"[frame {fi}] {text}")
+            except Exception:
+                pass
+        self._element_frames = frame_map
+
+        page_info = self.page.evaluate("""() => {
+            const vh = window.innerHeight || 1;
+            const sy = window.scrollY;
+            const total = Math.max(
+                document.documentElement.scrollHeight,
+                document.body ? document.body.scrollHeight : 0
+            );
+            const sel = 'button, a, input, select, textarea, label, [role]';
+            return {
+                interactive_total: document.querySelectorAll(sel).length,
+                scroll_y: Math.round(sy),
+                viewports_above: +(sy / vh).toFixed(1),
+                viewports_below: Math.max(0, +((total - sy - vh) / vh).toFixed(1)),
+                scrollable: total > vh + 50,
+            };
+        }""")
         dialogs = list(self.pending_dialogs)
         self.pending_dialogs.clear()
         pages = self._context.pages
@@ -91,11 +139,19 @@ class BrowserAdapter:
         return PageSnapshot(
             url=self.page.url,
             title=self.page.title(),
-            elements=elements,
-            body_text=body_text,
+            elements=all_elements,
+            body_text="\n".join(body_parts)[:3000],
             dialogs=dialogs,
             tabs={"total": len(pages), "current_index": current_index},
+            page_info=page_info,
         )
+
+    def _frame_for(self, element_id: int):
+        """按全局 index 找 (frame, frame 内局部 index)；瞬态映射，仅本次快照有效。"""
+        entry = self._element_frames.get(element_id)
+        if entry is None:
+            raise KeyError(f"element {element_id} not found in current page")
+        return entry
 
     # ── 动作 ──────────────────────────────────────
     def navigate(self, url: str) -> None:
@@ -104,22 +160,24 @@ class BrowserAdapter:
         self.page.goto(url, wait_until="load", timeout=15000)
 
     def click(self, element_id: int) -> None:
-        self.page.evaluate("""(id) => {
+        frame, local_id = self._frame_for(element_id)
+        frame.evaluate("""(id) => {
             const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             el.click();
-        }""", element_id)
+        }""", local_id)
         self._settle()
 
     def input(self, element_id: int, text: str) -> None:
         """聚焦元素后用真实键盘输入（对 React 等受控组件可靠，替代 value setter）。"""
-        self.page.evaluate("""(id) => {
+        frame, local_id = self._frame_for(element_id)
+        frame.evaluate("""(id) => {
             const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             el.focus();
-        }""", element_id)
+        }""", local_id)
         self.page.keyboard.insert_text(text)
 
     def press(self, key: str) -> None:
@@ -131,26 +189,28 @@ class BrowserAdapter:
 
         不可见元素（0×0）无法悬停 → 抛错，让 Agent 重新观察换可见目标。
         """
-        box = self.page.evaluate("""(id) => {
+        frame, local_id = self._frame_for(element_id)
+        box = frame.evaluate("""(id) => {
             const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             const r = el.getBoundingClientRect();
             if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
             return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-        }""", element_id)
+        }""", local_id)
         self.page.mouse.move(box["x"], box["y"])
 
     def dblclick(self, element_id: int) -> None:
         """双击元素（真实鼠标双击，触发 dblclick 事件：进入编辑模式等）。"""
-        box = self.page.evaluate("""(id) => {
+        frame, local_id = self._frame_for(element_id)
+        box = frame.evaluate("""(id) => {
             const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             const r = el.getBoundingClientRect();
             if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
             return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-        }""", element_id)
+        }""", local_id)
         self.page.mouse.dblclick(box["x"], box["y"])
 
     def select_option(self, element_id: int, value: str) -> None:
@@ -158,7 +218,8 @@ class BrowserAdapter:
 
         自定义下拉（combobox/listbox）不走这里——那是普通 click 流程。
         """
-        self.page.evaluate("""(args) => {
+        frame, local_id = self._frame_for(element_id)
+        frame.evaluate("""(args) => {
             const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
             const el = els[args.id];
             if (!el) throw new Error('element ' + args.id + ' not found in current page');
@@ -171,7 +232,7 @@ class BrowserAdapter:
             }
             el.value = matched.value;
             el.dispatchEvent(new Event('change', { bubbles: true }));
-        }""", {"id": element_id, "value": value})
+        }""", {"id": local_id, "value": value})
 
     def scroll(self, direction: str = "down") -> None:
         amount = 600 if direction == "down" else -600
