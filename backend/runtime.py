@@ -288,8 +288,9 @@ class QARuntime:
         # 绝不盲重试同一动作——QA 场景里重复点击/提交可能产生真实副作用
         # （重复下单/重复删除），失败后必须带着失败信息重新观察、重新决策。
         try:
-            self._execute(act, state, step)
-            # 每步截图（Artifacts：每一步的执行证据）
+            # 每步截图（动作前）：截图 = 这一步「决策时看到的画面」，
+            # 与 state_summary/💭判断对齐（看到什么 → 判断什么 → 做什么）。
+            # 动作效果由下一步的截图展示，最后状态由 final 截图展示。
             if self.step_screenshots:
                 try:
                     path = f"{self.screenshot_dir}/{self.screenshot_prefix}_step{step.seq}.png"
@@ -297,6 +298,7 @@ class QARuntime:
                     step.screenshot_path = path
                 except Exception:
                     pass
+            self._execute(act, state, step)
             self._emit_step(step, state)
             return {
                 "current_action": None,

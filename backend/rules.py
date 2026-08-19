@@ -17,8 +17,12 @@ def make_login_rule():
     """
     phase = {"n": 0}
 
-    def find(snap, text_part):
+    def find(snap, text_part, tags=None):
+        """按文本/占位符匹配目标元素；tags 限定标签类型（避免匹配到 label 等
+        不可聚焦/不可点击的元素）。"""
         for el in snap.elements:
+            if tags and el.tag not in tags:
+                continue
             haystack = f"{el.text} {el.placeholder}".lower()
             if text_part.lower() in haystack:
                 return el.index
@@ -27,19 +31,19 @@ def make_login_rule():
     def decide(snap, goal, state):
         n = phase["n"]
         if n == 0:
-            idx = find(snap, "email") or find(snap, "Enter your email")
+            idx = find(snap, "email", ("input",)) or find(snap, "Enter your email", ("input",))
             if idx is None:
                 return None
             phase["n"] = 1
             return Action(action="input", element_id=idx, text="test@test.com", reason="[规则]输入邮箱")
         if n == 1:
-            idx = find(snap, "password") or find(snap, "Enter your password")
+            idx = find(snap, "password", ("input",)) or find(snap, "Enter your password", ("input",))
             if idx is None:
                 return None
             phase["n"] = 2
             return Action(action="input", element_id=idx, text="secret123", reason="[规则]输入密码")
         if n == 2:
-            idx = find(snap, "Sign in")
+            idx = find(snap, "Sign in", ("button",))
             if idx is None:
                 return None
             phase["n"] = 3
@@ -55,8 +59,10 @@ def make_cart_rule():
     """规则 stub（购物车 stretch）：Add to cart → Checkout → Place order → finish。"""
     phase = {"n": 0}
 
-    def find(snap, text_part):
+    def find(snap, text_part, tags=None):
         for el in snap.elements:
+            if tags and el.tag not in tags:
+                continue
             haystack = f"{el.text} {el.placeholder}".lower()
             if text_part.lower() in haystack:
                 return el.index
@@ -65,19 +71,19 @@ def make_cart_rule():
     def decide(snap, goal, state):
         n = phase["n"]
         if n == 0:
-            idx = find(snap, "Add to cart")
+            idx = find(snap, "Add to cart", ("button",))
             if idx is None:
                 return None
             phase["n"] = 1
             return Action(action="click", element_id=idx, reason="[规则]加第一个商品到购物车")
         if n == 1:
-            idx = find(snap, "Checkout")
+            idx = find(snap, "Checkout", ("button", "a"))
             if idx is None:
                 return None
             phase["n"] = 2
             return Action(action="click", element_id=idx, reason="[规则]进入结算")
         if n == 2:
-            idx = find(snap, "Place order")
+            idx = find(snap, "Place order", ("button",))
             if idx is None:
                 return None
             phase["n"] = 3

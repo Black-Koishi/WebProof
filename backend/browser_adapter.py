@@ -191,6 +191,10 @@ class BrowserAdapter:
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             el.focus();
+            // 不可聚焦元素（label 等）focus 会静默失败，键盘输入会落到别处——必须抛错
+            if (document.activeElement !== el) {
+                throw new Error('element ' + id + ' is not focusable (input 需要 input/textarea)');
+            }
         }""", local_id)
         self.page.keyboard.press("Control+a")
         self.page.keyboard.insert_text(text)
@@ -275,7 +279,7 @@ class BrowserAdapter:
             self.page.wait_for_function(
                 "(prev) => window.location.href !== prev",
                 arg=prev_url,
-                timeout=3000,
+                timeout=1500,
             )
             self.page.wait_for_load_state("load", timeout=3000)
         except Exception:
