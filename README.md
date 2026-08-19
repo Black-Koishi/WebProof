@@ -30,6 +30,11 @@ python scripts/d3_verify.py --fault    # 故障注入：首次决策故意选不
 # 6. 跑 D4 验收：后端四对象 API + SQLite + 后台 run（另开一个终端）
 uvicorn backend.api:app --port 8010    # API 服务（Project/Test Case/Run 四对象）
 python scripts/d4_verify.py            # POST /projects → /test-cases → /runs → 轮询 GET /runs/{id}
+
+# 7. 跑 D5：Run Detail 页（时间线 + 截图轮询）+ 购物车 stretch（另开一个终端）
+npm --prefix frontend run dev           # 前端 dev server（http://localhost:5173）
+python scripts/d5_demo.py               # 完整演示：API 创建 test case → 发起 run → 轮询结果
+python scripts/cart_verify.py           # 购物车 stretch 闭环（products→cart→checkout→success）
 ```
 
 > v2.0：不使用现成 Browser Agent（Browser Use）；Agent 编排基于 **LangGraph 循环图**（Observe→Decide→Act→Evaluate），BrowserAdapter 为确定性执行层（Playwright），QA 领域层（Observation / Action Schema / 断言 / 恢复语义）全部自研。
@@ -49,9 +54,12 @@ backend/
   api.py                # FastAPI 路由（Project/Test Case/Run 四对象 API）
 demo_site/              # 被测对象：静态多页 demo 站（login/products/cart/checkout/success + /reset）
 test_cases/             # Test Case 配置（JSON，D4 起从 SQLite 读取）
+frontend/               # Run 管理页：Vite + React + TS（Runs 列表 + Run Detail 时间线/截图轮询）
 scripts/
   d1_verify.py          # D1 闭环验收脚本（observe→决策→执行→重观察）
   d2_verify.py          # D2 验收脚本（QA Runtime 跑登录 golden path：LLM 决策 + finish gate 断言）
   d3_verify.py          # D3 验收脚本（失败恢复 + 从 test_case 读取配置，--fault 故障注入演示）
   d4_verify.py          # D4 验收脚本（API：POST /runs + 轮询 GET /runs/{id} 返回 steps/截图/结果）
+  cart_verify.py        # 购物车 stretch（products→cart→checkout→success，规则/LLM 均可）
+  d5_demo.py            # D5 完整演示（API 全流程 + 前端 Run Detail 展示）
 ```

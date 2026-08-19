@@ -1,0 +1,11 @@
+{
+  "name": "购物车 stretch",
+  "start_url": "/products.html",
+  "goal": "加一个商品到购物车，结算并完成下单，进入订单成功页",
+  "assertions": [
+    {"kind": "url_contains", "target": "success.html"},
+    {"kind": "text_visible", "target": "Order created successfully"}
+  ],
+  "max_steps": 25,
+  "timeout": 120
+}

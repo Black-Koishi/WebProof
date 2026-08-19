@@ -7,6 +7,7 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend import run_service
@@ -23,6 +24,12 @@ app.add_middleware(
 )
 
 init_db()
+
+# 截图静态目录（Run Detail 页 <img> 加载执行证据）
+from pathlib import Path
+_SHOTS_DIR = Path(__file__).resolve().parents[1] / "screenshots"
+_SHOTS_DIR.mkdir(exist_ok=True)
+app.mount("/screenshots", StaticFiles(directory=str(_SHOTS_DIR)), name="screenshots")
 
 
 # ── 请求模型 ─────────────────────────────────────────
@@ -70,6 +77,11 @@ def create_test_case(body: TestCaseIn) -> dict:
     return run_service.create_test_case(**body.model_dump())
 
 
+@app.get("/test-cases")
+def list_test_cases() -> list[dict]:
+    return run_service.list_test_cases()
+
+
 @app.get("/test-cases/{test_case_id}")
 def get_test_case(test_case_id: int) -> dict:
     tc = run_service.get_test_case(test_case_id)
@@ -85,6 +97,11 @@ def start_run(body: RunIn) -> dict:
         return run_service.start_run(body.test_case_id)
     except ValueError as e:
         raise HTTPException(404, str(e))
+
+
+@app.get("/runs")
+def list_runs() -> list[dict]:
+    return run_service.list_runs()
 
 
 @app.get("/runs/{run_id}")

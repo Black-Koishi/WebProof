@@ -35,6 +35,16 @@ def list_projects() -> list[dict]:
 
 
 # ── Test Case ────────────────────────────────────────
+def list_test_cases() -> list[dict]:
+    def _query(conn):
+        rows = conn.execute(
+            "SELECT id, project_id, name, start_url, goal, max_steps, timeout "
+            "FROM test_cases ORDER BY id"
+        ).fetchall()
+        return [dict(r) for r in rows]
+    return db.query(_query)
+
+
 def create_test_case(
     project_id: int,
     name: str,
@@ -167,4 +177,22 @@ def get_run(run_id: int) -> Optional[dict]:
             "SELECT seq, action, element_id, text, url, status, reason, screenshot_path "
             "FROM run_steps WHERE run_id = ? ORDER BY seq", (run_id,))]
         return d
+    return db.query(_query)
+
+
+def list_runs() -> list[dict]:
+    """Run 列表（倒序）：id / status / test_case 名 / duration / metrics。"""
+    def _query(conn):
+        rows = conn.execute(
+            "SELECT r.id, r.test_case_id, r.status, r.started_at, r.finished_at, r.duration, "
+            "r.metrics_json, r.fail_reason, tc.name AS test_case_name "
+            "FROM runs r JOIN test_cases tc ON tc.id = r.test_case_id "
+            "ORDER BY r.id DESC"
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["metrics"] = json.loads(d.pop("metrics_json") or "{}")
+            out.append(d)
+        return out
     return db.query(_query)

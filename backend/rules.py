@@ -51,13 +51,52 @@ def make_login_rule():
     return decide
 
 
-def make_decide(use_llm: bool = True, fault_inject: bool = False) -> DecideFn:
+def make_cart_rule():
+    """规则 stub（购物车 stretch）：Add to cart → Checkout → Place order → finish。"""
+    phase = {"n": 0}
+
+    def find(snap, text_part):
+        for el in snap.elements:
+            haystack = f"{el.text} {el.placeholder}".lower()
+            if text_part.lower() in haystack:
+                return el.index
+        return None
+
+    def decide(snap, goal, state):
+        n = phase["n"]
+        if n == 0:
+            idx = find(snap, "Add to cart")
+            if idx is None:
+                return None
+            phase["n"] = 1
+            return Action(action="click", element_id=idx, reason="[规则]加第一个商品到购物车")
+        if n == 1:
+            idx = find(snap, "Checkout")
+            if idx is None:
+                return None
+            phase["n"] = 2
+            return Action(action="click", element_id=idx, reason="[规则]进入结算")
+        if n == 2:
+            idx = find(snap, "Place order")
+            if idx is None:
+                return None
+            phase["n"] = 3
+            return Action(action="click", element_id=idx, reason="[规则]提交订单")
+        if "success" in snap.url:
+            return Action(action="finish", reason="[规则]下单成功")
+        return None
+
+    return decide
+
+
+def make_decide(use_llm: bool = True, fault_inject: bool = False, rule=None) -> DecideFn:
     """决策包装：LLM 优先（失败回退规则 stub）。
 
     use_llm=False：纯规则（不依赖网络）。fault_inject=True：首次决策注入
     「点击不存在的元素 999」，验证 runtime 的「重新观察 + re-plan」恢复。
+    rule：规则 stub 决策函数（默认登录规则，可传 make_cart_rule() 等）。
     """
-    rule = make_login_rule()
+    rule = rule or make_login_rule()
     faulted = {"done": False}
 
     def decide(snap, goal, state):
