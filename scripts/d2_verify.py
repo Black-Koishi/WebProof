@@ -71,7 +71,7 @@ def make_decide(use_llm: bool):
         if use_llm:
             from backend.llm import decide as llm_decide
             state.llm_calls += 1
-            act = llm_decide(snap, goal)
+            act = llm_decide(snap, goal, history=state.action_history)
             if act is not None:
                 return act
         return rule(snap, goal, state)

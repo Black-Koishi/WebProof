@@ -31,24 +31,37 @@ def get_llm():
     return _llm_cache[key]
 
 
-SYSTEM_PROMPT = """你是 Web 测试 Agent。你的任务是根据「测试目标」和「当前页面快照」，决定下一步唯一的浏览器动作。
+SYSTEM_PROMPT = """你是 Web 测试 Agent。你的任务是根据「测试目标」「当前页面快照」和「已执行动作历史」，决定下一步唯一的浏览器动作。
 
-动作只能是：navigate / click / input / scroll / screenshot / finish。
+动作只能是：navigate / click / input / scroll / wait / finish。
 - click / input 必须使用快照里的 element_id（该 id 只对本次快照有效）。
 - input 必须给出 text。
+- 快照里 input 元素的 text 字段 = 该输入框当前已填写的值（value），placeholder = 提示文字。若输入框已填写（text 非空），不要再重复 input。
+- 参考已执行动作历史，不要重复已完成的步骤；按目标推进：填邮箱 → 填密码 → 点击登录。
 - 目标达成时输出 finish。
 只输出一个 JSON 对象，不要输出任何其他文字：
 {"action": "click", "element_id": 3, "text": null, "reason": "简短中文原因"}"""
 
 
-def decide(snapshot: PageSnapshot, goal: str) -> Action | None:
-    """LLM 决策下一步 Action；失败返回 None（调用方可回退到规则 stub）。"""
+def decide(snapshot: PageSnapshot, goal: str, history: list | None = None) -> Action | None:
+    """LLM 决策下一步 Action；失败返回 None（调用方可回退到规则 stub）。
+
+    history：已执行步骤列表（RunStep），提供上下文避免重复动作。
+    """
+    history_text = ""
+    if history:
+        lines = [
+            f"{h.seq}. {h.action} id={h.element_id} text={h.text} -> {h.status} | {h.reason}"
+            for h in history
+        ]
+        history_text = "\n\n已执行动作历史：\n" + "\n".join(lines)
     try:
         response = get_llm().invoke([
             SystemMessage(content=SYSTEM_PROMPT),
             HumanMessage(
                 content=f"测试目标：{goal}\n\n当前页面快照：\n"
                         f"{snapshot.model_dump_json(ensure_ascii=False)}"
+                        f"{history_text}"
             ),
         ])
         content = response.content.strip()
