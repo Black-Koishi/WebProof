@@ -1,0 +1,11 @@
+{
+  "name": "登录 golden path",
+  "start_url": "/login.html",
+  "goal": "登录 demo 网站：输入邮箱和密码，点击 Sign in，进入 dashboard",
+  "assertions": [
+    {"kind": "url_contains", "target": "dashboard.html"},
+    {"kind": "text_visible", "target": "Welcome"}
+  ],
+  "max_steps": 25,
+  "timeout": 120
+}

@@ -99,12 +99,20 @@ class QARuntime:
             # 护栏检查
             if state.steps_taken >= self.max_steps:
                 self._stop(state, "failed", f"max_steps 触顶（{self.max_steps}）")
+                self._save_scene(state, "max_steps")
                 break
             if state.llm_calls >= MAX_LLM_CALLS:
                 self._stop(state, "failed", f"max_llm_calls 触顶（{MAX_LLM_CALLS}）")
+                self._save_scene(state, "max_llm_calls")
                 break
             if state.elapsed > self.timeout_seconds:
                 self._stop(state, "failed", f"timeout（{self.timeout_seconds}s）")
+                self._save_scene(state, "timeout")
+                break
+            # 失败恢复上限：单步重试/re-plan 累计 ≤ max_retries_per_step
+            if state.retry_count > MAX_RETRIES_PER_STEP:
+                self._stop(state, "failed", f"重试次数触顶（{MAX_RETRIES_PER_STEP}）")
+                self._save_scene(state, "retry_limit")
                 break
 
             # ① 观察（index 只对本次快照有效）
@@ -112,13 +120,12 @@ class QARuntime:
             state.page_snapshot = snap
             state.observations.append(snap)
 
-            # ② 决策（Pydantic 校验由契约保证；None = 决策失败 → 停止）
+            # ② 决策（Pydantic 校验由契约保证；None = 决策失败 → 重新观察再试）
             act = self.decide_fn(snap, goal, state)
             if act is None:
-                self._stop(state, "error", "决策失败（LLM 与规则回退均不可用）")
-                break
+                state.retry_count += 1
+                continue
 
-            # ③ 执行 + 记录
             step = RunStep(
                 seq=state.steps_taken + 1,
                 action=act.action,
@@ -128,22 +135,50 @@ class QARuntime:
                 status="ok",
                 reason=act.reason,
             )
-            try:
-                if act.action == "finish":
-                    # finish gate：最终判定权在确定性断言
-                    self._run_assertions(state)
+
+            # ③ 执行（单步重试循环，≤ max_retries_per_step 次）
+            step_retries = 0
+            while True:
+                try:
+                    if act.action == "finish":
+                        # finish gate：最终判定权在确定性断言
+                        self._run_assertions(state)
+                        return state
+                    self._execute(act, state, step)
+                    state.action_history.append(step)
+                    state.steps_taken += 1
                     break
-                self._execute(act, state, step)
-                state.action_history.append(step)
-                state.steps_taken += 1
-            except Exception as e:
-                step.status = "error"
-                step.reason = f"{act.reason} | {type(e).__name__}: {e}"
-                state.action_history.append(step)
-                self._stop(state, "error", f"执行失败：{step.reason}")
-                break
+                except Exception as e:
+                    state.retry_count += 1
+                    step_retries += 1
+                    err = f"{type(e).__name__}: {e}"
+                    if "not found in current page" in str(e):
+                        # 第一层：快照里没有该元素（决策选了过期 index）
+                        # → 记录后跳出，外层循环重新 observe + re-plan
+                        step.status = "retried"
+                        step.reason = f"{act.reason} | 元素不存在，重新观察规划 | {err}"
+                        state.action_history.append(step)
+                        break
+                    if step_retries >= MAX_RETRIES_PER_STEP:
+                        # 第二层：操作超时等，重试同一动作 ≤3 次后仍失败 → 保存现场
+                        step.status = "error"
+                        step.reason = f"{act.reason} | 重试 {step_retries} 次仍失败 | {err}"
+                        state.action_history.append(step)
+                        self._stop(state, "error", f"执行失败：{step.reason}")
+                        self._save_scene(state, "exec_error")
+                        return state
+                    # 否则重试同一动作（不重新观察、不重新决策）
 
         return state
+
+    # ── 现场保存（失败时留证：截图 + 失败原因）────────
+    def _save_scene(self, state: AgentState, tag: str) -> None:
+        try:
+            path = f"screenshots/run_fail_{tag}.png"
+            self.adapter.screenshot(path)
+            state.screenshots.append(path)
+        except Exception:
+            pass
 
     # ── 执行层（动作分发，Playwright 只做确定性执行）──
     def _execute(self, act: Action, state: AgentState, step: RunStep) -> None:
