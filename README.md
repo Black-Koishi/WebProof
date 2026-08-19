@@ -36,6 +36,9 @@ python scripts/d4_verify.py            # POST /projects → /test-cases → /run
 npm --prefix frontend run dev           # 前端 dev server（http://localhost:5173）
 python scripts/d5_demo.py               # 完整演示：API 创建 test case → 发起 run → 轮询结果
 python scripts/cart_verify.py           # 购物车 stretch 闭环（products→cart→checkout→success）
+
+# 8. 前端自检（每次改动前端后必跑：真实浏览器打开页面验证渲染与交互）
+python scripts/fe_check.py              # 检查缩略图尺寸/lightbox 开合/旧版 JS 渲染等
 ```
 
 > v2.0：不使用现成 Browser Agent（Browser Use）；Agent 编排基于 **LangGraph 循环图**（Observe→Decide→Act→Evaluate），BrowserAdapter 为确定性执行层（Playwright），QA 领域层（Observation / Action Schema / 断言 / 恢复语义）全部自研。
