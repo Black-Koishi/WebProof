@@ -97,7 +97,12 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
     finish 时 plan_progress 状态必须与 verdict 一致：PASS → 所有子目标 completed 且附证据；
     FAIL → 失败的子目标标 failed。不要出现 verdict=PASS 但还有子目标 in_progress。
 11. 非 finish 动作 verdict 必须为 null。
-12. 参考已执行历史，不要重复已完成的步骤。"""
+12. 参考已执行历史，不要重复已完成的步骤。
+13. 目标达成的判断要克制：测试目标描述的动作链完成即算达成，不要自行扩展任务。
+    例如目标是「点击导航链接完成跳转」——跳转发生（URL/页面变化）即已达成，
+    不要在新页面继续寻找链接重复导航；「输入并回车提交」——提交发生即达成。
+    只有目标明确要求「在新页面继续操作」时才继续。多做的动作不是更充分，
+    而是偏离目标。"""
 
 
 def decide(
@@ -107,6 +112,7 @@ def decide(
     prev_plan_progress: list | None = None,
     stall_count: int = 0,
     assertions: list | None = None,
+    nav_hint: str = "",
 ) -> Action | None:
     """LLM 决策下一步 Action（含语义状态）；失败返回 None（调用方可回退规则 stub）。
 
@@ -114,6 +120,7 @@ def decide(
     供 LLM 在其基础上更新而非凭空重写（防止 plan 漂移）。
     stall_count：页面连续观察无变化的次数（停滞检测提示）。
     assertions：硬断言（成功条件）——最终验收标准，LLM 操作方向与 finish 自查依据。
+    nav_hint：上次动作后页面 URL 变化的提示（导航已发生的显式信号）。
     """
     history_text = ""
     if history:
@@ -204,7 +211,8 @@ def decide(
             HumanMessage(
                 content=f"测试目标：{goal}\n\n当前页面快照：\n"
                         f"{snapshot_view.model_dump_json(ensure_ascii=False)}"
-                        f"{history_text}{plan_text}{page_hint}{assertions_text}{hint_text}"
+                        f"{history_text}{plan_text}{page_hint}{assertions_text}"
+                        f"{nav_hint}{hint_text}"
             ),
         ])
         return Action(**_parse_json_response(response.content.strip()))
