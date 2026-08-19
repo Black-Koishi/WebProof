@@ -241,8 +241,8 @@ BTC 回放测试
 | 护栏（25 步 / 3 恢复 / 120s） | ✅ 已实现 |
 | Run Detail 实时轮询 + 轨迹 + 截图 | ✅ 已实现 |
 | 新建 Test Case 表单 | ✅ 已实现 |
-| 首页 Projects 中心（卡片 + 统计） | ⬜ 待实现 |
-| Project → Test Cases → Test 详情三级导航 + History | ⬜ 待实现 |
-| Project 存网站地址（base_url，任意被测网站） | ⬜ 待实现（当前 base_url 硬编码 demo 站） |
-| 报告 Recovery 段落 + Last URL / Last Screenshot / stopped-after-N-retries | ⬜ 部分（retried 步骤有标记，缺独立段落） |
-| 每步截图 | ⬜ 部分（当前仅 final + fail 截图） |
+| 首页 Projects 中心（卡片 + 统计） | ✅ 已实现（2026-08-19） |
+| Project → Test Cases → Test 详情三级导航 + History | ✅ 已实现（2026-08-19） |
+| Project 存网站地址（base_url，任意被测网站） | ✅ 已实现（2026-08-19，老库自动迁移） |
+| 报告 Recovery 段落 + Last URL / Last Screenshot / stopped-after-N-retries | ✅ 已实现（2026-08-19） |
+| 每步截图 | ✅ 已实现（2026-08-19，run_N_stepX.png 内嵌时间线） |
