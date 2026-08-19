@@ -11,6 +11,29 @@ export interface TestCase {
   timeout: number
 }
 
+export interface Project {
+  id: number
+  name: string
+  base_url: string
+}
+
+export interface ProjectOverview extends Project {
+  test_cases: {
+    id: number
+    name: string
+    start_url: string
+    goal: string
+    latest_status: string | null
+  }[]
+  runs_total: number
+  runs_passed: number
+}
+
+export interface AssertionInput {
+  kind: 'url_contains' | 'text_visible' | 'element_visible'
+  target: string
+}
+
 export interface RunStep {
   seq: number
   action: string
@@ -19,6 +42,7 @@ export interface RunStep {
   url: string
   status: string
   reason: string
+  screenshot_path: string
 }
 
 export interface Run {
@@ -33,7 +57,12 @@ export interface Run {
   screenshots: string[]
   assertions: [string, string, boolean][]
   steps: RunStep[]
+  recovery: { seq: number; reason: string; recovered_action: string | null }[]
   test_case_name?: string
+}
+
+export interface TestCaseDetail extends TestCase {
+  assertions: AssertionInput[]
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -46,8 +75,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  listProjects: () => request<Project[]>('/projects'),
+  createProject: (name: string, baseUrl: string) =>
+    request<Project>('/projects', { method: 'POST', body: JSON.stringify({ name, base_url: baseUrl }) }),
+  getProjectOverview: (id: number) => request<ProjectOverview>(`/projects/${id}`),
   listTestCases: () => request<TestCase[]>('/test-cases'),
-  listRuns: () => request<Run[]>('/runs'),
+  getTestCase: (id: number) => request<TestCaseDetail>(`/test-cases/${id}`),
+  createTestCase: (body: {
+    project_id: number
+    name: string
+    start_url: string
+    goal: string
+    assertions: AssertionInput[]
+    max_steps?: number
+    timeout?: number
+  }) => request<TestCase>('/test-cases', { method: 'POST', body: JSON.stringify(body) }),
+  listRuns: (testCaseId?: number) =>
+    request<Run[]>(`/runs${testCaseId != null ? `?test_case_id=${testCaseId}` : ''}`),
   getRun: (id: number) => request<Run>(`/runs/${id}`),
   startRun: (testCaseId: number) =>
     request<{ id: number; status: string }>('/runs', {

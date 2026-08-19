@@ -1,21 +1,56 @@
 import { useState } from 'react'
-import RunsPage from './pages/RunsPage'
+import ProjectsPage from './pages/ProjectsPage'
+import ProjectPage from './pages/ProjectPage'
+import TestPage from './pages/TestPage'
 import RunDetailPage from './pages/RunDetailPage'
 
+type View =
+  | { kind: 'projects' }
+  | { kind: 'project'; projectId: number }
+  | { kind: 'test'; projectId: number; testId: number }
+  | { kind: 'run'; projectId: number; testId: number; runId: number }
+
 export default function App() {
-  const [selectedRunId, setSelectedRunId] = useState<number | null>(null)
+  const [view, setView] = useState<View>({ kind: 'projects' })
 
   return (
     <>
       <header>
-        <h1>Web Test Agent</h1>
-        <span className="sub">LangGraph 决策循环 · 确定性断言判定 PASS/FAIL</span>
+        <h1>
+          <a className="link" style={{ textDecoration: 'none', color: 'var(--text)' }}
+             onClick={() => setView({ kind: 'projects' })}>
+            AI Web QA
+          </a>
+        </h1>
+        <span className="sub">你描述验证什么，Agent 自己决定怎么操作</span>
       </header>
       <main>
-        {selectedRunId == null ? (
-          <RunsPage onOpenRun={setSelectedRunId} />
-        ) : (
-          <RunDetailPage runId={selectedRunId} onBack={() => setSelectedRunId(null)} />
+        {view.kind === 'projects' && (
+          <ProjectsPage onOpenProject={(projectId) => setView({ kind: 'project', projectId })} />
+        )}
+        {view.kind === 'project' && (
+          <ProjectPage
+            projectId={view.projectId}
+            onBack={() => setView({ kind: 'projects' })}
+            onOpenTest={(testId) => setView({ kind: 'test', projectId: view.projectId, testId })}
+          />
+        )}
+        {view.kind === 'test' && (
+          <TestPage
+            testId={view.testId}
+            onBack={() => setView({ kind: 'project', projectId: view.projectId })}
+            onOpenRun={(runId) =>
+              setView({ kind: 'run', projectId: view.projectId, testId: view.testId, runId })
+            }
+          />
+        )}
+        {view.kind === 'run' && (
+          <RunDetailPage
+            runId={view.runId}
+            onBack={() =>
+              setView({ kind: 'test', projectId: view.projectId, testId: view.testId })
+            }
+          />
         )}
       </main>
     </>

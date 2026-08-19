@@ -27,9 +27,7 @@ export default function RunDetailPage({ runId, onBack }: Props) {
         const data = await api.getRun(runId)
         if (stopped) return
         setRun(data)
-        if (data.status !== 'running') {
-          clearInterval(timer)
-        }
+        if (data.status !== 'running') clearInterval(timer)
       } catch (e) {
         if (!stopped) setError(String(e))
       }
@@ -47,12 +45,14 @@ export default function RunDetailPage({ runId, onBack }: Props) {
   if (!run) return <div className="card muted">加载中…</div>
 
   const isRunning = run.status === 'running'
+  const lastStep = run.steps.length > 0 ? run.steps[run.steps.length - 1] : null
+  const lastScreenshot = run.screenshots.length > 0 ? run.screenshots[run.screenshots.length - 1] : null
 
   return (
     <div>
       <div className="row" style={{ marginBottom: 16 }}>
-        <button className="secondary" onClick={onBack}>← 返回列表</button>
-        <span className="muted">Run #{run.id}</span>
+        <button className="secondary" onClick={onBack}>← 返回</button>
+        <span className="muted">Test Run #{run.id}</span>
         <span className={`badge ${run.status}`}>
           {isRunning && <span className="spinner" style={{ marginRight: 4 }} />}
           {STATUS_LABEL[run.status] ?? run.status}
@@ -66,12 +66,29 @@ export default function RunDetailPage({ runId, onBack }: Props) {
           耗时 {run.duration != null ? `${run.duration}s` : '…'} · LLM 调用 {run.metrics.llm_calls ?? 0} ·{' '}
           重试 {run.metrics.retries ?? 0}
         </div>
-        {run.fail_reason && (
-          <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
-            结果说明：{run.fail_reason}
-          </div>
-        )}
       </div>
+
+      {/* 失败现场（PRD §6） */}
+      {(run.status === 'failed' || run.status === 'error') && (
+        <div className="card" style={{ borderColor: 'var(--red)' }}>
+          <h3 style={{ margin: '0 0 8px', color: 'var(--red)' }}>Result: FAIL</h3>
+          <div style={{ marginBottom: 4 }}>Reason: {run.fail_reason || '—'}</div>
+          {lastStep?.url && (
+            <div className="mono muted" style={{ fontSize: 12 }}>Last URL: {lastStep.url}</div>
+          )}
+          {(run.metrics.retries ?? 0) > 0 && (
+            <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Agent stopped after: {run.metrics.retries} retries
+            </div>
+          )}
+          {lastScreenshot && (
+            <div style={{ marginTop: 10 }}>
+              <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>Last Screenshot:</div>
+              <img src={screenshotUrl(lastScreenshot)} alt="last" style={{ maxWidth: 360, border: '1px solid var(--border)', borderRadius: 8 }} />
+            </div>
+          )}
+        </div>
+      )}
 
       {run.assertions.length > 0 && (
         <div className="card">
@@ -92,6 +109,23 @@ export default function RunDetailPage({ runId, onBack }: Props) {
         </div>
       )}
 
+      {/* Recovery 段落（PRD §6：哪步失败 → 怎么恢复） */}
+      {run.recovery.length > 0 && (
+        <div className="card">
+          <h3 style={{ margin: '0 0 8px' }}>Recovery</h3>
+          {run.recovery.map((r, i) => (
+            <div key={i} style={{ marginBottom: 8, fontSize: 13 }}>
+              <div>Step {r.seq}: Agent failed — {r.reason}</div>
+              {r.recovered_action && (
+                <div style={{ color: 'var(--green)' }}>
+                  ↻ Re-observed page and selected: “{r.recovered_action}”
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="card">
         <h3 style={{ margin: '0 0 8px' }}>Agent 执行轨迹</h3>
         {run.steps.length === 0 && <div className="muted">尚未产生步骤…</div>}
@@ -109,11 +143,19 @@ export default function RunDetailPage({ runId, onBack }: Props) {
               </div>
               <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{s.reason}</div>
               {s.url && <div className="mono muted" style={{ fontSize: 11 }}>{s.url}</div>}
+              {s.screenshot_path && (
+                <img
+                  src={screenshotUrl(s.screenshot_path)}
+                  alt={`step ${s.seq}`}
+                  style={{ maxWidth: 300, marginTop: 8, border: '1px solid var(--border)', borderRadius: 6 }}
+                />
+              )}
             </li>
           ))}
         </ul>
       </div>
 
+      {/* 最终截图 */}
       {run.screenshots.length > 0 && (
         <div className="card">
           <h3 style={{ margin: '0 0 8px' }}>截图（执行证据）</h3>
