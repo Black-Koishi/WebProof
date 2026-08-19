@@ -217,7 +217,17 @@ def get_run(run_id: int) -> Optional[dict]:
         d["metrics"] = json.loads(d.pop("metrics_json") or "{}")
         d["fail_reason"] = d.get("fail_reason") or ""
         d["screenshots"] = json.loads(d.pop("screenshots_json") or "[]")
-        d["assertions"] = json.loads(d.pop("assertions_json") or "[]")
+        # assertions 归一化：running 时为空（NULL→[]）、旧格式为数组、新格式为
+        # {"deterministic": [...], "agent": {...}} —— 统一成新结构，避免前端崩溃
+        raw_assertions = json.loads(d.pop("assertions_json") or "[]")
+        if isinstance(raw_assertions, dict):
+            d["assertions"] = {
+                "deterministic": raw_assertions.get("deterministic", []),
+                "agent": raw_assertions.get("agent") or {},
+            }
+        else:
+            det = [x for x in raw_assertions if isinstance(x, dict) and "ok" in x]
+            d["assertions"] = {"deterministic": det, "agent": {}}
         steps = []
         for r in conn.execute(
             "SELECT seq, action, element_id, text, url, status, reason, screenshot_path, state_json "

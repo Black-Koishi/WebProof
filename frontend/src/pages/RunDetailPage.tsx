@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, PlanStep, Run, screenshotUrl } from '../api'
+import { AgentResult, api, PlanStep, Run, screenshotUrl } from '../api'
 
 interface Props {
   runId: number
@@ -110,7 +110,18 @@ export default function RunDetailPage({ runId, onBack }: Props) {
   const isRunning = run.status === 'running'
   const lastStep = run.steps.length > 0 ? run.steps[run.steps.length - 1] : null
   const lastScreenshot = run.screenshots.length > 0 ? run.screenshots[run.screenshots.length - 1] : null
-  const agent = run.assertions.agent ?? { verdict: null, evidence: [], plan_progress: [], replans: [] }
+  // 防御：老数据/running 状态 assertions 可能是数组或空对象，逐字段兜底
+  const assertions: { deterministic: { kind: string; target: string; ok: boolean }[]; agent: Partial<AgentResult> } =
+    Array.isArray(run.assertions as unknown)
+      ? { deterministic: [], agent: {} }
+      : (run.assertions as unknown as { deterministic: { kind: string; target: string; ok: boolean }[]; agent: Partial<AgentResult> })
+  // 逐字段兜底：后端可能给空对象 {}（running 状态/旧数据），?? 只拦 null/undefined
+  const agent: AgentResult = {
+    verdict: assertions.agent?.verdict ?? null,
+    evidence: assertions.agent?.evidence ?? [],
+    plan_progress: assertions.agent?.plan_progress ?? [],
+    replans: assertions.agent?.replans ?? [],
+  }
   // 实时子目标进展：进行中优先用最后一步的（实时落库），结束用 run 级
   const livePlan = isRunning && lastStep?.semantic?.plan_progress?.length
     ? lastStep.semantic.plan_progress
@@ -166,12 +177,12 @@ export default function RunDetailPage({ runId, onBack }: Props) {
       {/* 成功条件（硬断言，否决权） */}
       <div className="card">
         <h3 style={{ margin: '0 0 8px' }}>成功条件（硬断言，代码执行，最高优先级）</h3>
-        {run.assertions.deterministic.length === 0 && (
+        {assertions.deterministic.length === 0 && (
           <div className="muted" style={{ fontSize: 13 }}>未配置（结果由 AI 语义判断决定）</div>
         )}
         <table>
           <tbody>
-            {run.assertions.deterministic.map((a, i) => (
+            {assertions.deterministic.map((a, i) => (
               <tr key={i}>
                 <td className="mono">{a.kind}</td>
                 <td className="mono">{a.target}</td>
