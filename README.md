@@ -28,7 +28,7 @@ python scripts/d3_verify.py --fault    # 故障注入：首次决策故意选不
                                        #   验证「执行失败 → 重新观察 → re-plan」恢复
 ```
 
-> v1.1：不使用现成 Browser Agent（Browser Use），Agent Loop 自研，Playwright 只做确定性执行层。
+> v2.0：不使用现成 Browser Agent（Browser Use）；Agent 编排基于 **LangGraph 循环图**（Observe→Decide→Act→Evaluate），BrowserAdapter 为确定性执行层（Playwright），QA 领域层（Observation / Action Schema / 断言 / 恢复语义）全部自研。
 
 ## 目录结构
 

@@ -1,14 +1,17 @@
-"""QA Runtime：Agent 主循环（D2 产出，见 docs/project2-final.md §2/§3.3）。
+"""QA Runtime：基于 LangGraph 的 Agent 编排层（D2+ 产出，架构决策 v2.0）。
 
-MVP 用普通 Python 状态对象承载 AgentState（契约不变，后续若引入 LangGraph
-可直接映射为 State）。核心循环：
+决策变更：v1.1 曾因「计划用 Browser Use 做 Agent」而不用 LangGraph；
+自研 Agent 后（v1.1 确定不用 Browser Use），Agent Loop 是我们的核心，
+编排交给 LangGraph（StateGraph + 条件边），精力集中在 QA 领域层
+（Observation / Action Schema / 断言 / 恢复语义）。见 docs/project2-final.md。
 
-    while steps < max_steps:
-        observation = observe_page()
-        action = decide(goal, observation, history)
-        result = execute(action)
-        history.append(...)
-        if action == "finish": return run_assertions()
+循环图（对应设计文档附录：Observe→Decide→Act→Evaluate→Recover）：
+
+    START → observe ──(护栏 OK)──> decide ──> act ──(继续)──> observe（循环）
+              │                       │          │
+              └─(护栏触顶)──> END     └─(失败)──> observe（re-plan）
+                                         │
+                                         └─(finish)──> evaluate ──> END
 
 护栏（任一触顶 → STOP + 保存现场）：
     max_steps=25 / max_retries_per_step=3 / max_llm_calls=30 / timeout_seconds=120
@@ -16,6 +19,8 @@ MVP 用普通 Python 状态对象承载 AgentState（契约不变，后续若引
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
+
+from langgraph.graph import END, START, StateGraph
 
 from backend.browser_adapter import BrowserAdapter
 from backend.contracts import Action, Assertion, PageSnapshot
@@ -29,6 +34,9 @@ TIMEOUT_SECONDS = 120
 # 决策函数签名：PageSnapshot + goal + 运行状态 → 下一步 Action（None = 决策失败）
 DecideFn = Callable[[PageSnapshot, str, "AgentState"], Optional[Action]]
 
+# 单次 run 的节点调用上限（循环步数 × 每步节点数，留裕量）
+RECURSION_LIMIT = 300
+
 
 @dataclass
 class RunStep:
@@ -38,17 +46,22 @@ class RunStep:
     element_id: Optional[int]
     text: Optional[str]
     url: str
-    status: str  # ok / error
+    status: str  # ok / retried / error
     reason: str = ""
 
 
 @dataclass
 class AgentState:
-    """运行状态（对应契约 §3.3 AgentState + 运行时字段）。"""
+    """运行状态（契约 §3.3 AgentState 的 LangGraph State 映射，MVP 用 dataclass）。
+
+    契约原定义是 TypedDict；dataclass 支持属性访问，d2/d3 验收脚本
+    以 state.xxx 方式读写，保持接口不变。
+    """
     goal: str
     assertions: list[Assertion] = field(default_factory=list)
     plan: list[str] = field(default_factory=list)          # 粗粒度计划（MVP 空）
     page_snapshot: Optional[PageSnapshot] = None           # 当前快照
+    current_action: Optional[Action] = None                # decide 产物，act 消费
     action_history: list[RunStep] = field(default_factory=list)
     observations: list[PageSnapshot] = field(default_factory=list)
     retry_count: int = 0
@@ -66,7 +79,7 @@ class AgentState:
 
 
 class QARuntime:
-    """自研 Agent Loop：观察 → 决策 → 执行 → 记录，finish 时跑确定性断言。"""
+    """LangGraph 循环图：观察 → 决策 → 执行 → 评估（finish gate）。"""
 
     def __init__(
         self,
@@ -79,8 +92,30 @@ class QARuntime:
         self.decide_fn = decide_fn
         self.max_steps = max_steps
         self.timeout_seconds = timeout_seconds
+        self.graph = self._build_graph()
 
-    # ── 主循环 ──────────────────────────────────────
+    # ── 图构建（Observe→Decide→Act→Evaluate 循环图）──
+    def _build_graph(self) -> StateGraph:
+        g = StateGraph(AgentState)
+        g.add_node("observe", self._observe)
+        g.add_node("decide", self._decide)
+        g.add_node("act", self._act)
+        g.add_node("evaluate", self._evaluate)
+        g.add_edge(START, "observe")
+        g.add_conditional_edges("observe", self._route_after_observe, {
+            "decide": "decide",
+            "end": END,
+        })
+        g.add_edge("decide", "act")
+        g.add_conditional_edges("act", self._route_after_act, {
+            "observe": "observe",
+            "evaluate": "evaluate",
+            "end": END,
+        })
+        g.add_edge("evaluate", END)
+        return g.compile()
+
+    # ── 入口 ──────────────────────────────────────────
     def run(
         self,
         goal: str,
@@ -88,97 +123,145 @@ class QARuntime:
         start_url: str = "/",
     ) -> AgentState:
         state = AgentState(goal=goal, assertions=assertions or [])
-
         try:
             self.adapter.navigate(start_url)
         except Exception as e:
             self._stop(state, "error", f"初始导航失败：{type(e).__name__}: {e}")
             return state
+        result = self.graph.invoke(state, config={"recursion_limit": RECURSION_LIMIT})
+        # LangGraph 1.x invoke 返回 dict 表示，转回 AgentState（d2/d3 脚本按属性访问）
+        return result if isinstance(result, AgentState) else AgentState(**result)
 
+    # ── 节点：观察 ────────────────────────────────────
+    def _observe(self, state: AgentState) -> dict:
+        # 护栏检查（任一触顶 → STOP + 保存现场，路由到 END）
+        # 注意：LangGraph 1.x 节点内 mutate 不写回，必须显式返回 updates
+        if state.steps_taken >= self.max_steps:
+            self._stop(state, "failed", f"max_steps 触顶（{self.max_steps}）")
+            self._save_scene(state, "max_steps")
+            return {"test_status": state.test_status, "fail_reason": state.fail_reason,
+                    "screenshots": list(state.screenshots)}
+        if state.llm_calls >= MAX_LLM_CALLS:
+            self._stop(state, "failed", f"max_llm_calls 触顶（{MAX_LLM_CALLS}）")
+            self._save_scene(state, "max_llm_calls")
+            return {"test_status": state.test_status, "fail_reason": state.fail_reason,
+                    "screenshots": list(state.screenshots)}
+        if state.elapsed > self.timeout_seconds:
+            self._stop(state, "failed", f"timeout（{self.timeout_seconds}s）")
+            self._save_scene(state, "timeout")
+            return {"test_status": state.test_status, "fail_reason": state.fail_reason,
+                    "screenshots": list(state.screenshots)}
+        if state.retry_count > MAX_RETRIES_PER_STEP:
+            self._stop(state, "failed", f"重试次数触顶（{MAX_RETRIES_PER_STEP}）")
+            self._save_scene(state, "retry_limit")
+            return {"test_status": state.test_status, "fail_reason": state.fail_reason,
+                    "screenshots": list(state.screenshots)}
+
+        snap = self.adapter.observe()
+        return {
+            "page_snapshot": snap,
+            "observations": [*state.observations, snap],
+        }
+
+    # ── 节点：决策 ────────────────────────────────────
+    def _decide(self, state: AgentState) -> dict:
+        act = self.decide_fn(state.page_snapshot, state.goal, state)
+        # decide_fn 可能直接 mutate state（如 d2/d3 的 llm_calls += 1），
+        # LangGraph 不写回 mutate，这里显式回写计数
+        if act is None:
+            # 决策失败（LLM 与规则回退均不可用）→ 计数后重试（护栏兜底）
+            return {
+                "current_action": None,
+                "llm_calls": state.llm_calls,
+                "retry_count": state.retry_count + 1,
+            }
+        return {
+            "current_action": act,
+            "llm_calls": state.llm_calls,
+            "retry_count": state.retry_count,
+        }
+
+    # ── 节点：执行（含两层失败恢复，见设计文档 §5）──────
+    def _act(self, state: AgentState) -> dict:
+        act = state.current_action
+        if act is None:
+            # 决策失败 → 路由回 observe 重新观察（护栏兜底）
+            return {}
+
+        if act.action == "finish":
+            # finish gate：路由到 evaluate，最终判定权在确定性断言
+            return {"current_action": act}
+
+        step = RunStep(
+            seq=state.steps_taken + 1,
+            action=act.action,
+            element_id=act.element_id,
+            text=act.text,
+            url=state.page_snapshot.url if state.page_snapshot else "",
+            status="ok",
+            reason=act.reason,
+        )
+
+        # 单步重试循环（≤ max_retries_per_step 次）
+        step_retries = 0
         while True:
-            # 护栏检查
-            if state.steps_taken >= self.max_steps:
-                self._stop(state, "failed", f"max_steps 触顶（{self.max_steps}）")
-                self._save_scene(state, "max_steps")
-                break
-            if state.llm_calls >= MAX_LLM_CALLS:
-                self._stop(state, "failed", f"max_llm_calls 触顶（{MAX_LLM_CALLS}）")
-                self._save_scene(state, "max_llm_calls")
-                break
-            if state.elapsed > self.timeout_seconds:
-                self._stop(state, "failed", f"timeout（{self.timeout_seconds}s）")
-                self._save_scene(state, "timeout")
-                break
-            # 失败恢复上限：单步重试/re-plan 累计 ≤ max_retries_per_step
-            if state.retry_count > MAX_RETRIES_PER_STEP:
-                self._stop(state, "failed", f"重试次数触顶（{MAX_RETRIES_PER_STEP}）")
-                self._save_scene(state, "retry_limit")
-                break
-
-            # ① 观察（index 只对本次快照有效）
-            snap = self.adapter.observe()
-            state.page_snapshot = snap
-            state.observations.append(snap)
-
-            # ② 决策（Pydantic 校验由契约保证；None = 决策失败 → 重新观察再试）
-            act = self.decide_fn(snap, goal, state)
-            if act is None:
+            try:
+                self._execute(act, state, step)
+                return {
+                    "current_action": None,
+                    "action_history": [*state.action_history, step],
+                    "steps_taken": state.steps_taken + 1,
+                    "screenshots": list(state.screenshots),
+                }
+            except Exception as e:
                 state.retry_count += 1
-                continue
+                step_retries += 1
+                err = f"{type(e).__name__}: {e}"
+                if "not found in current page" in str(e):
+                    # 第一层：快照里没有该元素（决策选了过期 index）
+                    # → 记录后路由回 observe，重新观察 + re-plan
+                    step.status = "retried"
+                    step.reason = f"{act.reason} | 元素不存在，重新观察规划 | {err}"
+                    return {
+                        "current_action": None,
+                        "action_history": [*state.action_history, step],
+                        "retry_count": state.retry_count,
+                        "screenshots": list(state.screenshots),
+                    }
+                if step_retries >= MAX_RETRIES_PER_STEP:
+                    # 第二层：操作超时等，重试同一动作 ≤3 次后仍失败 → 保存现场
+                    step.status = "error"
+                    step.reason = f"{act.reason} | 重试 {step_retries} 次仍失败 | {err}"
+                    self._stop(state, "error", f"执行失败：{step.reason}")
+                    self._save_scene(state, "exec_error")
+                    return {
+                        "current_action": None,
+                        "action_history": [*state.action_history, step],
+                        "test_status": state.test_status,
+                        "fail_reason": state.fail_reason,
+                        "screenshots": list(state.screenshots),
+                    }
+                # 否则重试同一动作（不重新观察、不重新决策）
 
-            step = RunStep(
-                seq=state.steps_taken + 1,
-                action=act.action,
-                element_id=act.element_id,
-                text=act.text,
-                url=snap.url,
-                status="ok",
-                reason=act.reason,
-            )
+    # ── 节点：评估（finish gate）──────────────────────
+    def _evaluate(self, state: AgentState) -> dict:
+        self._run_assertions(state)
+        return {
+            "test_status": state.test_status,
+            "fail_reason": state.fail_reason,
+            "assertion_results": state.assertion_results,
+        }
 
-            # ③ 执行（单步重试循环，≤ max_retries_per_step 次）
-            step_retries = 0
-            while True:
-                try:
-                    if act.action == "finish":
-                        # finish gate：最终判定权在确定性断言
-                        self._run_assertions(state)
-                        return state
-                    self._execute(act, state, step)
-                    state.action_history.append(step)
-                    state.steps_taken += 1
-                    break
-                except Exception as e:
-                    state.retry_count += 1
-                    step_retries += 1
-                    err = f"{type(e).__name__}: {e}"
-                    if "not found in current page" in str(e):
-                        # 第一层：快照里没有该元素（决策选了过期 index）
-                        # → 记录后跳出，外层循环重新 observe + re-plan
-                        step.status = "retried"
-                        step.reason = f"{act.reason} | 元素不存在，重新观察规划 | {err}"
-                        state.action_history.append(step)
-                        break
-                    if step_retries >= MAX_RETRIES_PER_STEP:
-                        # 第二层：操作超时等，重试同一动作 ≤3 次后仍失败 → 保存现场
-                        step.status = "error"
-                        step.reason = f"{act.reason} | 重试 {step_retries} 次仍失败 | {err}"
-                        state.action_history.append(step)
-                        self._stop(state, "error", f"执行失败：{step.reason}")
-                        self._save_scene(state, "exec_error")
-                        return state
-                    # 否则重试同一动作（不重新观察、不重新决策）
+    # ── 条件路由 ──────────────────────────────────────
+    def _route_after_observe(self, state: AgentState) -> str:
+        return "end" if state.test_status != "running" else "decide"
 
-        return state
-
-    # ── 现场保存（失败时留证：截图 + 失败原因）────────
-    def _save_scene(self, state: AgentState, tag: str) -> None:
-        try:
-            path = f"screenshots/run_fail_{tag}.png"
-            self.adapter.screenshot(path)
-            state.screenshots.append(path)
-        except Exception:
-            pass
+    def _route_after_act(self, state: AgentState) -> str:
+        if state.test_status != "running":
+            return "end"
+        if state.current_action is not None and state.current_action.action == "finish":
+            return "evaluate"
+        return "observe"
 
     # ── 执行层（动作分发，Playwright 只做确定性执行）──
     def _execute(self, act: Action, state: AgentState, step: RunStep) -> None:
@@ -224,6 +307,15 @@ class QARuntime:
                 f"断言失败：{len(failed)}/{len(results)} 未通过 "
                 f"({[a.kind + ':' + a.target for a in failed]})",
             )
+
+    # ── 现场保存（失败时留证：截图 + 失败原因）────────
+    def _save_scene(self, state: AgentState, tag: str) -> None:
+        try:
+            path = f"screenshots/run_fail_{tag}.png"
+            self.adapter.screenshot(path)
+            state.screenshots.append(path)
+        except Exception:
+            pass
 
     @staticmethod
     def _stop(state: AgentState, status: str, reason: str) -> None:
