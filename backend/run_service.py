@@ -184,6 +184,7 @@ def _execute_run(run_id: int, tc: dict) -> None:
                          "verdict": state.agent_verdict,
                          "evidence": state.agent_evidence,
                          "evidence_refs": refs,
+                         "visual_verdict": state.visual_verdict,
                          "plan_progress": [p.model_dump() for p in state.plan_progress],
                          "replans": state.replans,
                      },

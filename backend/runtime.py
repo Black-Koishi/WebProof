@@ -89,6 +89,7 @@ class AgentState:
     agent_verdict: Optional[str] = None     # Agent 贯穿流程的语义结论（finish 时定稿）
     agent_evidence: list[str] = field(default_factory=list)
     agent_evidence_refs: list = field(default_factory=list)  # 结构化证据引用（EvidenceRef）
+    visual_verdict: Optional[dict] = None  # 视觉独立裁决结果 {verdict, reason, evidence}
     assertion_results: list[tuple] = field(default_factory=list)  # (Assertion, bool) 硬断言
 
     @property
@@ -109,6 +110,7 @@ class QARuntime:
         screenshot_dir: str = "screenshots",
         screenshot_prefix: str = "run",
         on_step: Optional[StepCallback] = None,
+        vision_evaluator=None,
     ):
         self.adapter = adapter
         self.decide_fn = decide_fn
@@ -120,6 +122,14 @@ class QARuntime:
         self.screenshot_prefix = screenshot_prefix
         # 每步回调：实时落库（前端实时展示执行过程）
         self.on_step = on_step
+        # 视觉裁决器：默认按 env 配置（VISION_*）；None 表示关闭/未配置
+        if vision_evaluator is False:
+            self.vision_evaluator = None
+        elif vision_evaluator is not None:
+            self.vision_evaluator = vision_evaluator
+        else:
+            from backend.llm import evaluate_visual, vision_enabled
+            self.vision_evaluator = evaluate_visual if vision_enabled() else None
         self.graph = self._build_graph()
 
     # ── 图构建（Observe→Decide→Act→Evaluate 循环图）──
@@ -396,6 +406,7 @@ class QARuntime:
             "assertion_results": state.assertion_results,
             "agent_verdict": state.agent_verdict,
             "agent_evidence": state.agent_evidence,
+            "visual_verdict": state.visual_verdict,
             "plan_progress": state.plan_progress,
             "replans": state.replans,
         }
@@ -473,6 +484,36 @@ class QARuntime:
         grounded, why = self._verify_evidence_refs(state)
         verdict = state.agent_verdict
         if verdict in ("PASS", "FAIL") and grounded:
+            # 视觉独立裁决（若配置）：截图给视觉模型判断，与文本结论融合——
+            # 一致采用；冲突/不确定 → REVIEW。文本对空间/布局类状态可能不可靠。
+            visual = None
+            if self.vision_evaluator is not None:
+                try:
+                    img = self.adapter.screenshot_base64()
+                    visual = self.vision_evaluator(img, state.goal, verdict)
+                except Exception:
+                    visual = None
+            if visual is not None:
+                state.visual_verdict = visual
+                vv = visual.get("verdict")
+                if verdict == "PASS" and vv == "PASS":
+                    self._stop(
+                        state, "passed",
+                        "文本与视觉一致判定 PASS" + ("，硬断言全过" if results else "（无硬断言）"),
+                    )
+                    return
+                if verdict == "FAIL" and vv == "FAIL":
+                    self._stop(state, "failed",
+                               f"文本与视觉一致判定 FAIL：{visual.get('reason', '')[:60]}")
+                    return
+                # 冲突 / 任一 REVIEW
+                self._stop(
+                    state, "review",
+                    f"文本判定 {verdict} 与视觉判定 {vv} 不一致，需人工确认"
+                    f"（视觉理由：{visual.get('reason', '')[:60]}）",
+                )
+                return
+            # 视觉不可用/失败 → 采用文本结论（现状行为）
             if verdict == "PASS":
                 # 归一化：PASS 语义 = 全部子目标达成（LLM 偶发漏标 in_progress 时兜底）
                 state.plan_progress = [

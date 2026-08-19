@@ -120,6 +120,7 @@ export default function RunDetailPage({ runId, onBack }: Props) {
     verdict: assertions.agent?.verdict ?? null,
     evidence: assertions.agent?.evidence ?? [],
     evidence_refs: assertions.agent?.evidence_refs ?? [],
+    visual_verdict: assertions.agent?.visual_verdict ?? null,
     plan_progress: assertions.agent?.plan_progress ?? [],
     replans: assertions.agent?.replans ?? [],
   }
@@ -212,6 +213,34 @@ export default function RunDetailPage({ runId, onBack }: Props) {
               硬断言未否决 → 采用此结论
             </span>
           </div>
+          {agent.visual_verdict && (
+            <div style={{ marginTop: 8, padding: '8px 10px', border: '1px solid var(--border)',
+                          borderRadius: 6, background: 'var(--bg)' }}>
+              <div className="row">
+                <span className="muted" style={{ fontSize: 12 }}>视觉独立裁决（Qwen-VL 看图判断）：</span>
+                <span
+                  className={`badge ${
+                    agent.visual_verdict.verdict === 'PASS' ? 'passed'
+                    : agent.visual_verdict.verdict === 'FAIL' ? 'failed' : 'review'
+                  }`}
+                >
+                  {agent.visual_verdict.verdict}
+                </span>
+              </div>
+              {agent.visual_verdict.reason && (
+                <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+                  理由：{agent.visual_verdict.reason}
+                </div>
+              )}
+              {(agent.visual_verdict.evidence ?? []).length > 0 && (
+                <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                  {(agent.visual_verdict.evidence ?? []).map((e, i) => (
+                    <li key={i} className="mono" style={{ fontSize: 12 }}>{e}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {agent.evidence.length > 0 && (
             <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
               {agent.evidence.map((e, i) => (

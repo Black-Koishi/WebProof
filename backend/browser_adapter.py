@@ -405,6 +405,11 @@ class BrowserAdapter:
         self.page.screenshot(path=path)
         return path
 
+    def screenshot_base64(self) -> str:
+        """当前页面截图为 base64 PNG（供视觉裁决层）。"""
+        import base64
+        return base64.b64encode(self.page.screenshot(type="png")).decode()
+
     def get_url(self) -> str:
         return self.page.url
 

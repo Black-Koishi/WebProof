@@ -52,6 +52,7 @@ export interface AgentResult {
   verdict: 'PASS' | 'FAIL' | 'REVIEW' | null
   evidence: string[]
   evidence_refs: EvidenceRef[]
+  visual_verdict?: { verdict: string; reason: string; evidence: string[] } | null
   plan_progress: PlanStep[]
   replans: { reason: string; added_steps: string[] }[]
 }

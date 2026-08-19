@@ -257,3 +257,71 @@ def decide(
     except Exception as e:
         print(f"[llm] 决策失败，回退规则 stub：{e}")
         return None
+
+
+# ── 视觉裁决层（finish 时可选启用，独立于文本决策）────────
+# env：VISION_MODEL / VISION_BASE_URL / VISION_API_KEY（OpenAI 兼容，
+# 如硅基流动 Qwen/Qwen2.5-VL-72B-Instruct）；未配置则视觉裁决关闭。
+_vision_cache: dict = {}
+
+
+def vision_enabled() -> bool:
+    return bool(os.getenv("VISION_API_KEY") and os.getenv("VISION_MODEL"))
+
+
+def get_vision_llm():
+    model = os.getenv("VISION_MODEL", "")
+    base_url = os.getenv("VISION_BASE_URL", "") or None
+    api_key = os.getenv("VISION_API_KEY", "")
+    key = (model, base_url, api_key)
+    if key not in _vision_cache:
+        _vision_cache[key] = ChatOpenAI(
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+            request_timeout=60.0,
+        )
+    return _vision_cache[key]
+
+
+VISION_PROMPT = """你是 Web 测试的视觉验证器。根据「测试目标」和「当前页面截图」，独立判断目标是否达成。
+
+- 你看到的截图是测试结束时页面的真实状态，以图为准。
+- 参考文本 Agent 的判断，但不可盲信——文本判断对空间/布局类状态（拖拽交换、
+  位置变化、样式状态）可能不可靠，你直接看图判断。
+- PASS：图中明确显示目标达成（如拖拽后 A、B 位置已互换）。
+- FAIL：图中明确显示目标未达成。
+- REVIEW：图中证据不足，无法确定。
+
+只输出一个 JSON 对象，不要输出任何其他文字：
+{"verdict": "PASS", "reason": "简短理由", "evidence": ["图中观察到的具体事实"]}"""
+
+
+def evaluate_visual(image_b64: str, goal: str, text_verdict: str) -> dict | None:
+    """视觉独立裁决：截图 + 目标 + 文本判断 → PASS/FAIL/REVIEW。
+
+    返回 {"verdict", "reason", "evidence"}；失败返回 None（调用方回退文本判断）。
+    """
+    import base64
+    try:
+        response = get_vision_llm().invoke([
+            SystemMessage(content=VISION_PROMPT),
+            HumanMessage(content=[
+                {"type": "text",
+                 "text": f"测试目标：{goal}\n\n文本 Agent 的判断：{text_verdict}（仅供参考，"
+                         f"以你看到的图为准）\n\n请根据截图独立裁决。"},
+                {"type": "image_url",
+                 "image_url": {"url": f"data:image/png;base64,{image_b64}"}},
+            ]),
+        ])
+        data = _parse_json_response(response.content.strip())
+        if data.get("verdict") not in ("PASS", "FAIL", "REVIEW"):
+            raise ValueError(f"非法 verdict: {data.get('verdict')}")
+        return {
+            "verdict": data["verdict"],
+            "reason": data.get("reason", ""),
+            "evidence": data.get("evidence", []),
+        }
+    except Exception as e:
+        print(f"[llm] 视觉裁决失败，回退文本判断：{e}")
+        return None
