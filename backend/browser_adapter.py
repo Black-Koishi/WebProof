@@ -209,9 +209,26 @@ class BrowserAdapter:
         self.page.keyboard.press("Control+a")
         self.page.keyboard.insert_text(text)
 
-    def press(self, key: str) -> None:
-        """按键盘按键（真实 keydown/keyup，触发框架监听）：Enter/Escape/Tab/ArrowDown…"""
-        self.page.keyboard.press(key)
+    def press(self, key: str, element_id=None) -> None:
+        """按键盘按键：支持空格分隔的按键序列（"ArrowRight ArrowRight ArrowRight"）
+        与和弦（"Control+a"）。element_id 非空时先聚焦该元素（如方向键调整 range）。
+
+        keydown/keyup 为真实事件，触发框架监听。
+        """
+        if element_id is not None:
+            frame, local_id = self._frame_for(element_id)
+            frame.evaluate("""(id) => {
+                const els = [...document.querySelectorAll('__SEL__')];
+                const el = els[id];
+                if (!el) throw new Error('element ' + id + ' not found in current page');
+                el.focus();
+                if (document.activeElement !== el) {
+                    throw new Error('element ' + id + ' is not focusable');
+                }
+            }""".replace("__SEL__", _SEL), local_id)
+        for k in key.split(" "):
+            if k:
+                self.page.keyboard.press(k)
 
     def hover(self, element_id: int) -> None:
         """悬停元素：真实鼠标移动到元素中心（触发 CSS :hover，显示悬停才出现的控件）。

@@ -51,9 +51,12 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 规则：
 1. 动作只能是 navigate / click / input / press / hover / dblclick / select / scroll / wait / finish。
 2. click / input / hover / dblclick / select 必须使用快照里的 element_id（该 id 只对本次快照有效）；input 必须给出 text。
-3. press：发送真实键盘按键，text 为按键名（Enter / Escape / Tab / ArrowDown / Backspace）。
+3. press：发送真实键盘按键，text 为按键名或空格分隔的按键序列
+   （如 "ArrowRight ArrowRight ArrowRight" 一次发送多次；和弦 "Control+a" 不加空格）。
    input 只负责输入文本，不会触发提交；需要回车提交输入框内容时，必须显式
    press + text="Enter"。判断方法：历史里没有 press 记录 = 回车还没被发送过。
+   按键作用于当前焦点元素：调整 range 滑块等需要按键的控件时，给 press 附
+   element_id（该控件在快照中的 id）先聚焦再按键，避免按键发给错误目标。
 4. select：只用于原生 <select> 下拉框，text 为要选中的 option 的 value 或可见文本
    （快照里该元素的 options 字段列出了全部选项）。自定义下拉（div 模拟的
    combobox/listbox）不是 select——用 click 流程：点击展开 → 重新观察 → 点击选项。

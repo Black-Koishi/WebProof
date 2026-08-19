@@ -383,7 +383,7 @@ class QARuntime:
         elif act.action == "input":
             a.input(act.element_id, act.text or "")
         elif act.action == "press":
-            a.press(act.text or "Enter")
+            a.press(act.text or "Enter", element_id=act.element_id)
         elif act.action == "hover":
             a.hover(act.element_id)
         elif act.action == "dblclick":
