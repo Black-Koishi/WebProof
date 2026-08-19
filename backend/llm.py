@@ -66,7 +66,8 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
    如果测试目标是「取消」路径（Cancel），给 click 附 dialog_response="dismiss"，
    弹窗会被点「取消」，页面结果会如实反映（如 "You clicked: Cancel"）。
    alert 弹窗只有确定，无需处理；观察结果看快照 dialogs 与页面文本。
-7. 快照里 input 的 text 字段 = 当前已填值；已填写的输入框不要重复 input。
+7. 快照里 input 的 text 字段 = 当前已填值；input 是替换语义（自动清空原有内容后
+   填入新值），向已有内容的输入框填新值（编辑文本、改数量）直接 input 即可。
    快照里 checkbox/radio 的 checked 字段 = 当前勾选状态（true/false）——
    判断勾选是否生效直接看该字段，不要反复点击同一复选框或靠筛选视图猜测。
    parent_text = 该控件所属条目（列表行）的文本：区分同类型多个控件时

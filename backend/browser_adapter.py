@@ -180,7 +180,11 @@ class BrowserAdapter:
         self._settle()
 
     def input(self, element_id: int, text: str) -> None:
-        """聚焦元素后用真实键盘输入（对 React 等受控组件可靠，替代 value setter）。"""
+        """聚焦元素后用真实键盘输入（对 React 等受控组件可靠）。
+
+        替换语义：先全选（Ctrl+A）再输入——向已有内容的输入框填新值
+        （编辑 Todo、改数量、改昵称）时替换原有文本，避免追加拼接。
+        """
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(id) => {
             const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
@@ -188,6 +192,7 @@ class BrowserAdapter:
             if (!el) throw new Error('element ' + id + ' not found in current page');
             el.focus();
         }""", local_id)
+        self.page.keyboard.press("Control+a")
         self.page.keyboard.insert_text(text)
 
     def press(self, key: str) -> None:
