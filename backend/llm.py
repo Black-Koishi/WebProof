@@ -85,6 +85,8 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
    （如结果依赖人工审批）时才可 finish + verdict=REVIEW。
 10. 目标全部达成且页面证据明确 → finish + verdict=PASS + evidence（页面实际文本，禁止编造）。
     页面明确表明目标无法达成（如支付失败）→ finish + verdict=FAIL + evidence。
+    finish 时 plan_progress 状态必须与 verdict 一致：PASS → 所有子目标 completed 且附证据；
+    FAIL → 失败的子目标标 failed。不要出现 verdict=PASS 但还有子目标 in_progress。
 11. 非 finish 动作 verdict 必须为 null。
 12. 参考已执行历史，不要重复已完成的步骤。"""
 

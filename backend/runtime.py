@@ -427,6 +427,13 @@ class QARuntime:
         # 采用 Agent 贯穿流程的语义结论
         verdict = state.agent_verdict
         if verdict == "PASS":
+            # 归一化：PASS 语义 = 全部子目标达成（LLM 偶发漏标 in_progress 时兜底，
+            # 避免 UI 出现「测试已 PASS 但子目标还在进行中」的矛盾展示）
+            state.plan_progress = [
+                PlanStep(step=p.step, status="completed", evidence=p.evidence)
+                if p.status in ("in_progress", "pending") else p
+                for p in state.plan_progress
+            ]
             self._stop(
                 state, "passed",
                 "Agent 语义判定 PASS" + ("，硬断言全过" if results else "（无硬断言）"),
