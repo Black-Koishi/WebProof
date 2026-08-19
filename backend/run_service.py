@@ -20,12 +20,12 @@ _running_runs: dict[int, threading.Thread] = {}
 
 
 # ── Project ──────────────────────────────────────────
-def create_project(name: str) -> dict:
+def create_project(name: str, base_url: str = "http://localhost:8000") -> dict:
     def _insert(conn):
-        cur = conn.execute("INSERT INTO projects (name) VALUES (?)", (name,))
+        cur = conn.execute("INSERT INTO projects (name, base_url) VALUES (?, ?)", (name, base_url))
         return cur.lastrowid
     pid = db.write(_insert)
-    return {"id": pid, "name": name}
+    return {"id": pid, "name": name, "base_url": base_url}
 
 
 def list_projects() -> list[dict]:
@@ -70,7 +70,12 @@ def create_test_case(
 
 def get_test_case(test_case_id: int) -> Optional[dict]:
     def _query(conn):
-        row = conn.execute("SELECT * FROM test_cases WHERE id = ?", (test_case_id,)).fetchone()
+        row = conn.execute(
+            "SELECT tc.*, p.base_url AS base_url "
+            "FROM test_cases tc JOIN projects p ON p.id = tc.project_id "
+            "WHERE tc.id = ?",
+            (test_case_id,),
+        ).fetchone()
         if row is None:
             return None
         d = dict(row)
@@ -101,15 +106,20 @@ def start_run(test_case_id: int) -> dict:
 
 
 def _execute_run(run_id: int, tc: dict) -> None:
-    """后台执行：QARuntime 跑登录 golden path，逐步落库 run_steps。"""
+    """后台执行：QARuntime 跑测试目标，逐步落库 run_steps（含每步截图）。"""
     assertions = [Assertion(**a) for a in tc["assertions"]]
-    adapter = BrowserAdapter(headless=True)
+    # 被测网站地址来自 Project（PRD：用户给出网站地址），任意网站可测
+    base_url = tc.get("base_url") or "http://localhost:8000"
+    adapter = BrowserAdapter(headless=True, base_url=base_url)
     try:
         runtime = QARuntime(
             adapter=adapter,
             decide_fn=make_decide(use_llm=True),  # LLM 优先，失败回退规则 stub
             max_steps=tc["max_steps"],
             timeout_seconds=tc["timeout"],
+            step_screenshots=True,          # 每步截图（Artifacts）
+            screenshot_dir="screenshots",
+            screenshot_prefix=f"run_{run_id}",
         )
         state = runtime.run(
             goal=tc["goal"],
@@ -126,12 +136,13 @@ def _execute_run(run_id: int, tc: dict) -> None:
             state.screenshots.append(shot)
 
         def _persist(conn):
-            # run_steps 逐步写入（ok/retried/error 全部落库）
+            # run_steps 逐步写入（ok/retried/error 全部落库，含每步截图）
             for s in state.action_history:
                 conn.execute(
-                    "INSERT INTO run_steps (run_id, seq, action, element_id, text, url, status, reason) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (run_id, s.seq, s.action, s.element_id, s.text, s.url, s.status, s.reason),
+                    "INSERT INTO run_steps (run_id, seq, action, element_id, text, url, status, "
+                    "reason, screenshot_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (run_id, s.seq, s.action, s.element_id, s.text, s.url, s.status, s.reason,
+                     s.screenshot_path or ""),
                 )
             metrics = {"actions": state.steps_taken, "llm_calls": state.llm_calls,
                        "retries": state.retry_count}
@@ -176,23 +187,68 @@ def get_run(run_id: int) -> Optional[dict]:
         d["steps"] = [dict(r) for r in conn.execute(
             "SELECT seq, action, element_id, text, url, status, reason, screenshot_path "
             "FROM run_steps WHERE run_id = ? ORDER BY seq", (run_id,))]
+        # recovery 段落（PRD §6）：从 retried 步骤推导「哪步失败 → 怎么恢复」
+        recovery = []
+        steps = d["steps"]
+        for i, s in enumerate(steps):
+            if s["status"] == "retried":
+                nxt = next((x for x in steps[i + 1:] if x["status"] == "ok"), None)
+                recovery.append({
+                    "seq": s["seq"],
+                    "reason": s["reason"],
+                    "recovered_action": nxt["action"] if nxt else None,
+                })
+        d["recovery"] = recovery
         return d
     return db.query(_query)
 
 
-def list_runs() -> list[dict]:
+def list_runs(test_case_id: Optional[int] = None) -> list[dict]:
     """Run 列表（倒序）：id / status / test_case 名 / duration / metrics。"""
     def _query(conn):
-        rows = conn.execute(
+        sql = (
             "SELECT r.id, r.test_case_id, r.status, r.started_at, r.finished_at, r.duration, "
             "r.metrics_json, r.fail_reason, tc.name AS test_case_name "
             "FROM runs r JOIN test_cases tc ON tc.id = r.test_case_id "
-            "ORDER BY r.id DESC"
-        ).fetchall()
+        )
+        params: tuple = ()
+        if test_case_id is not None:
+            sql += " WHERE r.test_case_id = ? "
+            params = (test_case_id,)
+        sql += " ORDER BY r.id DESC"
+        rows = conn.execute(sql, params).fetchall()
         out = []
         for r in rows:
             d = dict(r)
             d["metrics"] = json.loads(d.pop("metrics_json") or "{}")
             out.append(d)
         return out
+    return db.query(_query)
+
+
+def get_project_overview(project_id: int) -> Optional[dict]:
+    """项目概览（PRD 首页/项目页）：base_url + test cases（带最近 run 状态）+ 统计。"""
+    def _query(conn):
+        p = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if p is None:
+            return None
+        d = dict(p)
+        tcs = conn.execute(
+            "SELECT tc.id, tc.name, tc.start_url, tc.goal, "
+            "(SELECT status FROM runs WHERE test_case_id = tc.id ORDER BY id DESC LIMIT 1) "
+            "AS latest_status "
+            "FROM test_cases tc WHERE tc.project_id = ? ORDER BY tc.id",
+            (project_id,),
+        ).fetchall()
+        d["test_cases"] = [dict(r) for r in tcs]
+        stats = conn.execute(
+            "SELECT "
+            "COUNT(*) AS total, "
+            "SUM(CASE WHEN status = 'passed' THEN 1 ELSE 0 END) AS passed "
+            "FROM runs WHERE test_case_id IN (SELECT id FROM test_cases WHERE project_id = ?)",
+            (project_id,),
+        ).fetchone()
+        d["runs_total"] = stats["total"] or 0
+        d["runs_passed"] = stats["passed"] or 0
+        return d
     return db.query(_query)

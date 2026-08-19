@@ -18,6 +18,7 @@ SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
+    base_url TEXT DEFAULT 'http://localhost:8000',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -74,6 +75,13 @@ def init_db() -> None:
     with _write_lock:
         with get_db_connection() as conn:
             conn.executescript(SCHEMA_SQL)
+            # migration：老库 projects 补 base_url 列（PRD §12 C 项：任意被测网站）
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(projects)")]
+            if "base_url" not in cols:
+                conn.execute(
+                    "ALTER TABLE projects ADD COLUMN base_url TEXT DEFAULT 'http://localhost:8000'"
+                )
+            conn.commit()
 
 
 def write(fn, *args, **kwargs):

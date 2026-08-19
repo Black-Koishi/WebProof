@@ -87,11 +87,18 @@ class QARuntime:
         decide_fn: DecideFn,
         max_steps: int = MAX_STEPS,
         timeout_seconds: float = TIMEOUT_SECONDS,
+        step_screenshots: bool = False,
+        screenshot_dir: str = "screenshots",
+        screenshot_prefix: str = "run",
     ):
         self.adapter = adapter
         self.decide_fn = decide_fn
         self.max_steps = max_steps
         self.timeout_seconds = timeout_seconds
+        # 每步截图（PRD §12：Artifacts 展示每一步证据）
+        self.step_screenshots = step_screenshots
+        self.screenshot_dir = screenshot_dir
+        self.screenshot_prefix = screenshot_prefix
         self.graph = self._build_graph()
 
     # ── 图构建（Observe→Decide→Act→Evaluate 循环图）──
@@ -207,6 +214,14 @@ class QARuntime:
         while True:
             try:
                 self._execute(act, state, step)
+                # 每步截图（Artifacts：每一步的执行证据）
+                if self.step_screenshots:
+                    try:
+                        path = f"{self.screenshot_dir}/{self.screenshot_prefix}_step{step.seq}.png"
+                        self.adapter.screenshot(path)
+                        step.screenshot_path = path
+                    except Exception:
+                        pass
                 return {
                     "current_action": None,
                     "action_history": [*state.action_history, step],

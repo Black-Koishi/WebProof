@@ -35,6 +35,7 @@ app.mount("/screenshots", StaticFiles(directory=str(_SHOTS_DIR)), name="screensh
 # ── 请求模型 ─────────────────────────────────────────
 class ProjectIn(BaseModel):
     name: str = Field(min_length=1)
+    base_url: str = "http://localhost:8000"  # 被测网站地址（PRD：用户给出网站地址）
 
 
 class TestCaseIn(BaseModel):
@@ -59,12 +60,20 @@ def health() -> dict:
 
 @app.post("/projects", status_code=201)
 def create_project(body: ProjectIn) -> dict:
-    return run_service.create_project(body.name)
+    return run_service.create_project(body.name, base_url=body.base_url)
 
 
 @app.get("/projects")
 def list_projects() -> list[dict]:
     return run_service.list_projects()
+
+
+@app.get("/projects/{project_id}")
+def get_project_overview(project_id: int) -> dict:
+    d = run_service.get_project_overview(project_id)
+    if d is None:
+        raise HTTPException(404, f"project {project_id} not found")
+    return d
 
 
 # ── Test Case ────────────────────────────────────────
@@ -100,8 +109,8 @@ def start_run(body: RunIn) -> dict:
 
 
 @app.get("/runs")
-def list_runs() -> list[dict]:
-    return run_service.list_runs()
+def list_runs(test_case_id: Optional[int] = None) -> list[dict]:
+    return run_service.list_runs(test_case_id=test_case_id)
 
 
 @app.get("/runs/{run_id}")
