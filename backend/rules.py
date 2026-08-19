@@ -49,7 +49,13 @@ def make_login_rule():
             phase["n"] = 3
             return Action(action="click", element_id=idx, reason="[规则]点击登录")
         if "dashboard" in snap.url:
-            return Action(action="finish", verdict="PASS", reason="[规则]已进入 dashboard")
+            return Action(
+                action="finish", verdict="PASS", reason="[规则]已进入 dashboard",
+                evidence_refs=[
+                    {"observation_id": snap.observation_id, "source_type": "url",
+                     "claim": "URL 已进入 dashboard"},
+                ],
+            )
         return None
 
     return decide
@@ -89,7 +95,13 @@ def make_cart_rule():
             phase["n"] = 3
             return Action(action="click", element_id=idx, reason="[规则]提交订单")
         if "success" in snap.url:
-            return Action(action="finish", verdict="PASS", reason="[规则]下单成功")
+            return Action(
+                action="finish", verdict="PASS", reason="[规则]下单成功",
+                evidence_refs=[
+                    {"observation_id": snap.observation_id, "source_type": "url",
+                     "claim": "URL 已进入订单成功页"},
+                ],
+            )
         return None
 
     return decide
