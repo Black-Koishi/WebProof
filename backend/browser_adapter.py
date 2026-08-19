@@ -242,13 +242,21 @@ class BrowserAdapter:
         self.page.goto(self._join_url(self.base_url, url), wait_until="load", timeout=15000)
 
     def click(self, element_id: int) -> None:
+        """点击元素中心（真实鼠标点击）。
+
+        与 dblclick/right_click 一致：SVG 元素（如 <text>）没有 el.click() 方法，
+        JS 调用会崩溃；真实坐标点击对任何可见元素都有效，也更接近真实用户交互。
+        """
         frame, local_id = self._frame_for(element_id)
-        frame.evaluate("""(id) => {
+        box = frame.evaluate("""(id) => {
             const els = window.__agentCollect('__SEL__');
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
-            el.click();
+            const r = el.getBoundingClientRect();
+            if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
+            return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
         }""".replace("__SEL__", _SEL), local_id)
+        self.page.mouse.click(box["x"], box["y"])
         self._settle()
 
     def input(self, element_id: int, text: str) -> None:

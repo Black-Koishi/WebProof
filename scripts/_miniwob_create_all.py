@@ -1,0 +1,69 @@
+"""MiniWoB 批量创建 Test Case：所有官方任务统一用动态 goal（跟随页面顶部指令）。"""
+import json
+import re
+import urllib.request
+from pathlib import Path
+
+API = "http://localhost:8010"
+HTML_DIR = Path(r"D:\projects\miniwob-plusplus\miniwob\html\miniwob")
+
+# 注意：MiniWoB 任务每次加载随机生成，静态 query 抄写会与实际目标不符，
+# 因此统一用动态 goal——agent 以页面顶部 #query 指令为准，以 reward 结算为完成信号。
+DYNAMIC_GOAL = (
+    "完成页面上的任务：页面顶部会显示任务指令（英文句子，如 "
+    "\"Click on the 'submit' button.\"），请阅读指令并按它完成相应操作；"
+    "任务完成后页面会显示结算结果（Last reward），确认后结束。"
+)
+
+
+def call(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read().decode())
+
+
+def extract_query(content: str):
+    m = re.search(r'id="query"[^>]*>(.*?)</div>', content, re.S)
+    if not m:
+        return None
+    text = re.sub(r"<[^>]+>", "", m.group(1)).strip()
+    return text or None
+
+
+def main():
+    # MiniWoB 项目
+    projects = call("GET", "/projects")
+    proj = next((p for p in projects if p["name"] == "MiniWoB++"), None)
+    if proj is None:
+        raise RuntimeError("MiniWoB++ 项目不存在")
+    pid = proj["id"]
+
+    existing = {tc["start_url"] for tc in call("GET", "/test-cases")}
+
+    files = sorted(HTML_DIR.glob("*.html"))
+    created = 0
+    skipped = 0
+    for f in files:
+        start_url = f"/miniwob/{f.name}"
+        if start_url in existing:
+            skipped += 1
+            continue
+        content = f.read_text(encoding="utf-8", errors="replace")
+        _ = content  # 不再解析静态 query：统一使用动态 goal
+        goal = DYNAMIC_GOAL
+        call("POST", "/test-cases", {
+            "project_id": pid,
+            "name": f"{f.stem}",
+            "start_url": start_url,
+            "goal": goal,
+            "assertions": [],
+            "timeout": 300,  # 多步任务（book-flight 等）120s 不够：给足 5 分钟
+        })
+        created += 1
+    print(f"创建 {created} 个，跳过已存在 {skipped} 个（共 {len(files)} 个任务）")
+
+
+if __name__ == "__main__":
+    main()
