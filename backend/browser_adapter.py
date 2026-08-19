@@ -174,10 +174,22 @@ class BrowserAdapter:
         return entry
 
     # ── 动作 ──────────────────────────────────────
-    def navigate(self, url: str) -> None:
+    @staticmethod
+    def _join_url(base_url: str, url: str) -> str:
+        """URL 拼接（归一化）：base_url 尾斜杠删除，避免 //path 双斜杠。
+        - url 以 / 开头：拼 base_url 域名根
+        - url 无协议无前导斜杠：拼 base_url 目录
+        - 完整 URL（http/https/file）：原样返回
+        """
         if url.startswith("/"):
-            url = self.base_url + url
-        self.page.goto(url, wait_until="load", timeout=15000)
+            return base_url.rstrip("/") + url
+        if url.startswith(("http://", "https://", "file://")):
+            return url
+        return base_url.rstrip("/") + "/" + url
+
+    def navigate(self, url: str) -> None:
+        """导航到 URL。相对路径拼 base_url（见 _join_url 归一化规则）。"""
+        self.page.goto(self._join_url(self.base_url, url), wait_until="load", timeout=15000)
 
     def click(self, element_id: int) -> None:
         frame, local_id = self._frame_for(element_id)
