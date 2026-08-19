@@ -147,6 +147,7 @@ class BrowserAdapter:
                 viewports_above: +(sy / vh).toFixed(1),
                 viewports_below: Math.max(0, +((total - sy - vh) / vh).toFixed(1)),
                 scrollable: total > vh + 50,
+                text_len: document.body ? document.body.innerText.length : 0,
             };
         }""".replace("__SEL__", _SEL))
         dialogs = list(self.pending_dialogs)
@@ -317,7 +318,19 @@ class BrowserAdapter:
 
     def scroll(self, direction: str = "down") -> None:
         amount = 600 if direction == "down" else -600
+        prev_height = self.page.evaluate("() => document.documentElement.scrollHeight")
         self.page.evaluate("(d) => window.scrollBy(0, d)", amount)
+        # 滚动触发的动态加载有延迟（实测 300ms~1s 波动）：轮询等待
+        # scrollHeight 变化（加载发生即返回），超时快速跳过——
+        # 否则 observe 会拿到加载前的快照（delta=0 假象）
+        try:
+            self.page.wait_for_function(
+                "(prev) => document.documentElement.scrollHeight > prev",
+                arg=prev_height,
+                timeout=1500,
+            )
+        except Exception:
+            pass
 
     def wait(self, ms: int = 500) -> None:
         """等待页面/元素稳定（如异步渲染）。"""
