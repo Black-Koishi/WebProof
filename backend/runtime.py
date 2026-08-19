@@ -174,6 +174,16 @@ class QARuntime:
         snap = snap.model_copy(
             update={"observation_id": len(state.observations) + 1}
         )
+        # 观察差分：相对上一轮观察的客观变化（元素数/正文长度增减）——
+        # 判断「滚动是否触发新内容」等动态加载场景时，以该数值为准而非凭记忆
+        if state.page_snapshot is not None:
+            delta = {
+                "elements_delta": len(snap.elements) - len(state.page_snapshot.elements),
+                "text_delta": len(snap.body_text or "") - len(state.page_snapshot.body_text or ""),
+            }
+            snap = snap.model_copy(
+                update={"page_info": {**(snap.page_info or {}), "delta": delta}}
+            )
         # 停滞检测：归一化指纹（URL + 交互元素摘要 + 正文摘要 + 弹窗），
         # 排除动画/时间戳类动态噪声；连续不变 → 判定停滞（nudge 换策略）
         fp = self._fingerprint(snap)
