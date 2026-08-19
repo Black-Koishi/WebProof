@@ -62,9 +62,13 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
    click 目标控件。不要 hover visible=false 的元素（0×0 无法悬停，会报错）。
 6. dblclick：双击元素。进入编辑模式等双击交互用 dblclick（连续 click 两次
    不会触发 dblclick 事件）。双击后重新观察，编辑输入框会出现。
-7. 浏览器确认弹窗（confirm）：点击后可能弹出 confirm 弹窗时，默认会被点「确定」（OK）。
-   如果测试目标是「取消」路径（Cancel），给 click 附 dialog_response="dismiss"，
-   弹窗会被点「取消」，页面结果会如实反映（如 "You clicked: Cancel"）。
+7. 浏览器确认弹窗（confirm/prompt）：点击后可能弹窗，默认被点「确定」（OK，空文本）。
+   快照 dialogs 的 handled 字段说明弹窗被如何处理。
+   - 测试目标是「取消」路径（Cancel）→ click 附 dialog_response="dismiss"。
+   - 测试目标是「输入文本并确认」（prompt 弹窗）→ click 附 dialog_response="要输入的文本"，
+     例如 dialog_response="Hello Agent"。页面结果会如实反映输入内容。
+   - 若发现 prompt 被空文本接受（handled=accepted(empty)）而目标要求输入文本，
+     不要 finish：重新点击触发按钮并带 dialog_response=文本。
    alert 弹窗只有确定，无需处理；观察结果看快照 dialogs 与页面文本。
 7. 快照里 input 的 text 字段 = 当前已填值；input 是替换语义（自动清空原有内容后
    填入新值），向已有内容的输入框填新值（编辑文本、改数量）直接 input 即可。

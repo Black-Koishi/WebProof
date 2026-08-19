@@ -67,16 +67,22 @@ class BrowserAdapter:
             msg = str(dialog.message)
         except Exception:
             msg = ""
-        self.pending_dialogs.append({"type": dialog.type, "message": msg})
         policy = self._dialog_policy
         self._dialog_policy = "accept"  # 一次性策略，用后重置
         try:
-            if policy == "dismiss":
+            if dialog.type == "prompt" and policy not in ("accept", "dismiss"):
+                # prompt 弹窗：策略文本 = 要输入的内容
+                dialog.accept(policy)
+                handled = f"accepted({policy[:30]})"
+            elif policy == "dismiss":
                 dialog.dismiss()
+                handled = "dismissed"
             else:
                 dialog.accept()
+                handled = "accepted(empty)" if dialog.type == "prompt" else "accepted"
         except Exception:
-            pass
+            handled = "error"
+        self.pending_dialogs.append({"type": dialog.type, "message": msg, "handled": handled})
 
     def set_dialog_policy(self, policy: str) -> None:
         """为下一次弹窗设置响应策略（accept/dismiss），一次性生效。"""

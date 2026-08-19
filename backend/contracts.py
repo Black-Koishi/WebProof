@@ -71,8 +71,8 @@ class Action(BaseModel):
     evidence: list[str] = []                         # verdict 的页面证据
     needs_more_evidence: bool = False                # 是否缺乏证据
     evidence_obtainable: bool = True                 # 证据能否通过继续操作获得
-    dialog_response: Optional[Literal["accept", "dismiss"]] = None  # 点击后预期弹窗的响应
-    # confirm 弹窗需要「取消」时给 click 附 dismiss；默认 accept（点确定）
+    dialog_response: Optional[str] = None  # 点击后预期弹窗的响应：
+    # "accept"=点确定 / "dismiss"=点取消 / 其他字符串=prompt 弹窗的输入文本
 
     @model_validator(mode="after")
     def check_verdict(self):
