@@ -1,6 +1,5 @@
 """LLM 决策层：PageSnapshot + 目标 → 下一步 Action。
 
-复用项目一（智采）的 provider 抽象模式：环境变量驱动、实例缓存、60s 超时。
 """
 import json
 import os

@@ -1,7 +1,5 @@
 """BrowserAdapter：我们定义的浏览器接口（观察 + 动作 + 断言）。
 
-实现可替换：D1 先用原生 Playwright；若 browser-use 低层验证通过，
-可换 browser-use 实现，但接口不变（见 docs/project2-final.md §2）。
 契约约束：PageSnapshot 的 index 是瞬态引用，observe→决策→执行→重观察
 必须原子化，索引绝不跨观察复用。
 """
