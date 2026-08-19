@@ -57,6 +57,7 @@ class BrowserAdapter:
         self._element_frames: dict[int, object] = {}  # index → frame（每次 observe 刷新）
         # 弹窗捕获：alert/confirm 自动处理并记录（弹窗文本是被测试行为的一部分）
         self.pending_dialogs: list[dict] = []
+        self._dialog_policy = "accept"  # 一次性策略：click 可带 dialog_response 覆盖
         self.page.on("dialog", self._on_dialog)
         # 新标签页自动跟随：target=_blank 点击后把焦点切到新 page
         self._context.on("page", self._on_new_page)
@@ -67,10 +68,19 @@ class BrowserAdapter:
         except Exception:
             msg = ""
         self.pending_dialogs.append({"type": dialog.type, "message": msg})
+        policy = self._dialog_policy
+        self._dialog_policy = "accept"  # 一次性策略，用后重置
         try:
-            dialog.accept()
+            if policy == "dismiss":
+                dialog.dismiss()
+            else:
+                dialog.accept()
         except Exception:
             pass
+
+    def set_dialog_policy(self, policy: str) -> None:
+        """为下一次弹窗设置响应策略（accept/dismiss），一次性生效。"""
+        self._dialog_policy = policy
 
     def _on_new_page(self, page) -> None:
         """新标签页创建 → 自动跟随（Agent 不再对着旧页空转）。"""

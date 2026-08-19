@@ -375,6 +375,8 @@ class QARuntime:
         if act.action == "navigate":
             a.navigate(act.text or "/")
         elif act.action == "click":
+            if act.dialog_response:
+                a.set_dialog_policy(act.dialog_response)
             a.click(act.element_id)
         elif act.action == "input":
             a.input(act.element_id, act.text or "")

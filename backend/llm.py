@@ -46,7 +46,7 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 语义理解贯穿整个流程：每轮都必须显式输出你的语义状态，而不是只在最后判断成功与否。
 
 只输出一个 JSON 对象，不要输出任何其他文字：
-{"state_summary": "当前页面状态的一句话理解", "plan_progress": [{"step": "登录", "status": "completed", "evidence": "页面右上角显示用户名"}], "replan": null, "action": "click", "element_id": 3, "text": null, "reason": "简短中文原因", "verdict": null, "evidence": [], "needs_more_evidence": false, "evidence_obtainable": true}
+{"state_summary": "当前页面状态的一句话理解", "plan_progress": [{"step": "登录", "status": "completed", "evidence": "页面右上角显示用户名"}], "replan": null, "action": "click", "element_id": 3, "text": null, "reason": "简短中文原因", "verdict": null, "evidence": [], "needs_more_evidence": false, "evidence_obtainable": true, "dialog_response": null}
 
 规则：
 1. 动作只能是 navigate / click / input / press / hover / dblclick / select / scroll / wait / finish。
@@ -62,6 +62,10 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
    click 目标控件。不要 hover visible=false 的元素（0×0 无法悬停，会报错）。
 6. dblclick：双击元素。进入编辑模式等双击交互用 dblclick（连续 click 两次
    不会触发 dblclick 事件）。双击后重新观察，编辑输入框会出现。
+7. 浏览器确认弹窗（confirm）：点击后可能弹出 confirm 弹窗时，默认会被点「确定」（OK）。
+   如果测试目标是「取消」路径（Cancel），给 click 附 dialog_response="dismiss"，
+   弹窗会被点「取消」，页面结果会如实反映（如 "You clicked: Cancel"）。
+   alert 弹窗只有确定，无需处理；观察结果看快照 dialogs 与页面文本。
 7. 快照里 input 的 text 字段 = 当前已填值；已填写的输入框不要重复 input。
    快照里 checkbox/radio 的 checked 字段 = 当前勾选状态（true/false）——
    判断勾选是否生效直接看该字段，不要反复点击同一复选框或靠筛选视图猜测。
