@@ -49,17 +49,32 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 {"state_summary": "当前页面状态的一句话理解", "plan_progress": [{"step": "登录", "status": "completed", "evidence": "页面右上角显示用户名"}], "replan": null, "action": "click", "element_id": 3, "text": null, "reason": "简短中文原因", "verdict": null, "evidence": [], "needs_more_evidence": false, "evidence_obtainable": true}
 
 规则：
-1. 动作只能是 navigate / click / input / scroll / wait / finish。
-2. click / input 必须使用快照里的 element_id（该 id 只对本次快照有效）；input 必须给出 text。
-3. 快照里 input 的 text 字段 = 当前已填值；已填写的输入框不要重复 input。
-4. plan_progress 是「测试目标拆解出的子目标」进展：
+1. 动作只能是 navigate / click / input / press / hover / dblclick / scroll / wait / finish。
+2. click / input / hover / dblclick 必须使用快照里的 element_id（该 id 只对本次快照有效）；input 必须给出 text。
+3. press：发送真实键盘按键，text 为按键名（Enter / Escape / Tab / ArrowDown / Backspace）。
+   input 只负责输入文本，不会触发提交；需要回车提交输入框内容时，必须显式
+   press + text="Enter"。判断方法：历史里没有 press 记录 = 回车还没被发送过。
+4. hover：把鼠标悬停到元素上。悬停后才显示的控件（删除按钮、下拉菜单等），
+   先 hover 到该条目可见的元素（label 文本、条目行），重新观察拿新快照后再
+   click 目标控件。不要 hover visible=false 的元素（0×0 无法悬停，会报错）。
+5. dblclick：双击元素。进入编辑模式等双击交互用 dblclick（连续 click 两次
+   不会触发 dblclick 事件）。双击后重新观察，编辑输入框会出现。
+6. 快照里 input 的 text 字段 = 当前已填值；已填写的输入框不要重复 input。
+   快照里 checkbox/radio 的 checked 字段 = 当前勾选状态（true/false）——
+   判断勾选是否生效直接看该字段，不要反复点击同一复选框或靠筛选视图猜测。
+   parent_text = 该控件所属条目（列表行）的文本：区分同类型多个控件时
+   （如哪个复选框/按钮属于哪个 Todo），用 parent_text 定位，不要按顺序猜。
+7. plan_progress 是「测试目标拆解出的子目标」进展：
    - 子目标列表保持稳定，不要每轮重新拆解或改名；只有当页面出现明确新证据（如结账前必须先填配送地址）时才用 replan 说明并增补子目标。
    - 每轮更新各子目标 status：pending / in_progress / completed / failed；completed 必须附页面证据。
-5. 不确定时默认继续探索（观察/滚动/尝试入口），不要急着 finish；只有当「当前环境无法获得所需证据」时（如结果依赖人工审批），才可 finish + verdict=REVIEW。
-6. 目标全部达成且页面证据明确 → finish + verdict=PASS + evidence（页面实际文本，禁止编造）。
+8. 不确定时默认继续探索（观察/滚动/尝试入口），不要急着 finish。
+   只要还有可尝试的操作（如尚未发送的按键、未悬停的控件、未点击的入口），
+   就不算「环境无法获得证据」——先尝试再观察。只有当真正依赖外部条件
+   （如结果依赖人工审批）时才可 finish + verdict=REVIEW。
+9. 目标全部达成且页面证据明确 → finish + verdict=PASS + evidence（页面实际文本，禁止编造）。
    页面明确表明目标无法达成（如支付失败）→ finish + verdict=FAIL + evidence。
-7. 非 finish 动作 verdict 必须为 null。
-8. 参考已执行历史，不要重复已完成的步骤。"""
+10. 非 finish 动作 verdict 必须为 null。
+11. 参考已执行历史，不要重复已完成的步骤。"""
 
 
 def decide(
@@ -75,10 +90,14 @@ def decide(
     """
     history_text = ""
     if history:
+        # 历史压缩：长任务下全量历史会干扰决策，只传最近 5 步详细记录
+        recent = history[-5:]
         lines = [
             f"{h.seq}. {h.action} id={h.element_id} text={h.text} -> {h.status} | {h.reason}"
-            for h in history
+            for h in recent
         ]
+        if len(history) > 5:
+            lines.insert(0, f"（更早 {len(history) - 5} 步已省略，以下为最近 {len(recent)} 步）")
         history_text = "\n\n已执行动作历史：\n" + "\n".join(lines)
     plan_text = ""
     if prev_plan_progress:

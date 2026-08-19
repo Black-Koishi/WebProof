@@ -73,6 +73,7 @@ class AgentState:
     action_history: list[RunStep] = field(default_factory=list)
     observations: list[PageSnapshot] = field(default_factory=list)
     retry_count: int = 0
+    consecutive_failures: int = 0  # 连续失败计数（成功后清零；护栏按单步语义检查）
     llm_calls: int = 0
     screenshots: list[str] = field(default_factory=list)
     steps_taken: int = 0
@@ -177,8 +178,9 @@ class QARuntime:
             hits.append(("max_llm_calls", f"max_llm_calls 触顶（{MAX_LLM_CALLS}），Agent 未得出明确结论"))
         if state.elapsed > self.timeout_seconds:
             hits.append(("timeout", f"timeout（{self.timeout_seconds}s），Agent 未得出明确结论"))
-        if state.retry_count > MAX_RETRIES_PER_STEP:
-            hits.append(("retry_limit", f"重试次数触顶（{MAX_RETRIES_PER_STEP}），无法继续操作"))
+        if state.consecutive_failures > MAX_RETRIES_PER_STEP:
+            hits.append(("retry_limit", f"连续失败 {state.consecutive_failures} 次超过单步重试上限"
+                                        f"（{MAX_RETRIES_PER_STEP}），无法继续操作"))
         return hits
 
     # ── 节点：决策（语义理解贯穿：更新状态理解与进展）────
@@ -192,6 +194,7 @@ class QARuntime:
                 "current_action": None,
                 "llm_calls": state.llm_calls,
                 "retry_count": state.retry_count + 1,
+                "consecutive_failures": state.consecutive_failures + 1,
             }
         # 每轮语义状态流转：plan_progress 更新、replan 记录
         updates: dict = {
@@ -276,6 +279,7 @@ class QARuntime:
                     "action_history": [*state.action_history, step],
                     "steps_taken": state.steps_taken + 1,
                     "screenshots": list(state.screenshots),
+                    "consecutive_failures": 0,  # 成功后清零（单步语义）
                 }
             except Exception as e:
                 state.retry_count += 1
@@ -291,6 +295,7 @@ class QARuntime:
                         "current_action": None,
                         "action_history": [*state.action_history, step],
                         "retry_count": state.retry_count,
+                        "consecutive_failures": state.consecutive_failures + 1,
                         "screenshots": list(state.screenshots),
                     }
                 if step_retries >= MAX_RETRIES_PER_STEP:
@@ -350,6 +355,12 @@ class QARuntime:
             a.click(act.element_id)
         elif act.action == "input":
             a.input(act.element_id, act.text or "")
+        elif act.action == "press":
+            a.press(act.text or "Enter")
+        elif act.action == "hover":
+            a.hover(act.element_id)
+        elif act.action == "dblclick":
+            a.dblclick(act.element_id)
         elif act.action == "scroll":
             a.scroll(act.text or "down")
         elif act.action == "wait":

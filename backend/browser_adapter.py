@@ -7,14 +7,15 @@ from playwright.sync_api import sync_playwright
 
 from backend.contracts import PageSnapshot
 
-# 枚举当前页面所有可交互元素（click/input 使用同一份枚举逻辑，保证 index 语义一致）
+# 枚举当前页面所有可交互元素（click/input/hover 使用同一份枚举逻辑，保证 index 语义一致）
 _ENUM_JS = """
 () => {
-  const sel = 'button, a, input, select, textarea, [role]';
+  const sel = 'button, a, input, select, textarea, label, [role]';
   const out = [];
   document.querySelectorAll(sel).forEach((el, i) => {
     const r = el.getBoundingClientRect();
     const visible = !!(r.width || r.height || el.getClientRects().length);
+    const parent = el.closest('li, tr') || el.parentElement;
     out.push({
       index: i,
       tag: el.tagName.toLowerCase(),
@@ -24,7 +25,9 @@ _ENUM_JS = """
              (el.innerText || '').trim() || (el.textContent || '').trim()).slice(0, 80),
       placeholder: el.getAttribute('placeholder') || '',
       visible: visible,
-      enabled: !el.disabled
+      enabled: !el.disabled,
+      checked: (el.type === 'checkbox' || el.type === 'radio') ? !!el.checked : null,
+      parent_text: parent ? ((parent.innerText || '').trim()).slice(0, 60) : ''
     });
   });
   return out;
@@ -66,7 +69,7 @@ class BrowserAdapter:
 
     def click(self, element_id: int) -> None:
         self.page.evaluate("""(id) => {
-            const els = [...document.querySelectorAll('button, a, input, select, textarea, [role]')];
+            const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
             el.click();
@@ -74,17 +77,45 @@ class BrowserAdapter:
         self._settle()
 
     def input(self, element_id: int, text: str) -> None:
-        self.page.evaluate("""(args) => {
-            const { id, value } = args;
-            const els = [...document.querySelectorAll('button, a, input, select, textarea, [role]')];
+        """聚焦元素后用真实键盘输入（对 React 等受控组件可靠，替代 value setter）。"""
+        self.page.evaluate("""(id) => {
+            const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
             const el = els[id];
             if (!el) throw new Error('element ' + id + ' not found in current page');
-            const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-            setter.call(el, value);
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-            el.dispatchEvent(new Event('change', { bubbles: true }));
-        }""", {"id": element_id, "value": text})
+            el.focus();
+        }""", element_id)
+        self.page.keyboard.insert_text(text)
+
+    def press(self, key: str) -> None:
+        """按键盘按键（真实 keydown/keyup，触发框架监听）：Enter/Escape/Tab/ArrowDown…"""
+        self.page.keyboard.press(key)
+
+    def hover(self, element_id: int) -> None:
+        """悬停元素：真实鼠标移动到元素中心（触发 CSS :hover，显示悬停才出现的控件）。
+
+        不可见元素（0×0）无法悬停 → 抛错，让 Agent 重新观察换可见目标。
+        """
+        box = self.page.evaluate("""(id) => {
+            const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
+            const el = els[id];
+            if (!el) throw new Error('element ' + id + ' not found in current page');
+            const r = el.getBoundingClientRect();
+            if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
+            return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        }""", element_id)
+        self.page.mouse.move(box["x"], box["y"])
+
+    def dblclick(self, element_id: int) -> None:
+        """双击元素（真实鼠标双击，触发 dblclick 事件：进入编辑模式等）。"""
+        box = self.page.evaluate("""(id) => {
+            const els = [...document.querySelectorAll('button, a, input, select, textarea, label, [role]')];
+            const el = els[id];
+            if (!el) throw new Error('element ' + id + ' not found in current page');
+            const r = el.getBoundingClientRect();
+            if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
+            return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        }""", element_id)
+        self.page.mouse.dblclick(box["x"], box["y"])
 
     def scroll(self, direction: str = "down") -> None:
         amount = 600 if direction == "down" else -600

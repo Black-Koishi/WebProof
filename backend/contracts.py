@@ -16,6 +16,8 @@ class PageElement(BaseModel):
     placeholder: str = ""
     visible: bool = True
     enabled: bool = True
+    checked: Optional[bool] = None  # checkbox/radio 的勾选状态
+    parent_text: str = ""  # 所属条目（li/tr）文本：区分同类型多个控件归属
 
 
 class PageSnapshot(BaseModel):
@@ -49,9 +51,9 @@ class Action(BaseModel):
       - action != finish → verdict 必须为 None
       - action == finish → verdict 必须为 PASS/FAIL/REVIEW
     """
-    action: Literal["navigate", "click", "input", "scroll", "wait", "finish"]
+    action: Literal["navigate", "click", "input", "press", "hover", "dblclick", "scroll", "wait", "finish"]
     element_id: Optional[int] = None
-    text: Optional[str] = None
+    text: Optional[str] = None  # press 时为按键名（Enter/Escape/Tab/ArrowDown…）
     reason: str = ""
 
     # ── 贯穿流程的语义状态（每轮显式输出）──
@@ -70,6 +72,8 @@ class Action(BaseModel):
                 raise ValueError("finish 必须带 verdict（PASS/FAIL/REVIEW）")
         elif self.verdict is not None:
             raise ValueError("非 finish 动作 verdict 必须为 null")
+        if self.action == "press" and not self.text:
+            raise ValueError("press 必须给出 text（按键名）")
         return self
 
 
