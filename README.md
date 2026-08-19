@@ -1,8 +1,9 @@
-# Web Test Agent
+# Web Test Agent —— AI 自主 Web 测试平台
 
-基于 LangGraph + Playwright 的自主 Web 测试 Agent：将网页转换为结构化页面快照，由 LLM 根据测试目标动态选择浏览器 Action，失败后重新观察与规划，最终由确定性断言判定 PASS/FAIL。
+**一个会自己操作网页的 AI 测试工程师**：用户只需给出「网站地址 + 测试目标 + 成功条件」，AI 自主观察网页并通过浏览器执行点击、输入、导航等操作，遇到失败后根据最新页面状态重新决策，最终由确定性断言判定 PASS/FAIL，保存完整执行轨迹、截图与失败现场。
 
-> 完整设计与契约见 `docs/project2-final.md`（内部文档，不提交）。
+> 完整产品定义见 `docs/PRD.md`（定位 / 四对象 / 页面结构 / 边界）。
+> 设计与契约见 `docs/project2-final.md`（内部文档，不提交）。
 
 ## 快速开始（D1）
 
