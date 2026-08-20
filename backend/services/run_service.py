@@ -38,19 +38,21 @@ def recover_interrupted_runs() -> int:
 def create_project(name: str, base_url: str = "http://localhost:8000", description: str = "") -> dict:
     """创建项目（name + description + base_url），返回带 id 的字典。"""
     def _insert(conn):
-        """写入一行并返回自增 id。"""
-        cur = conn.execute("INSERT INTO projects (name, description, base_url) VALUES (?, ?, ?)",
-                           (name, description, base_url))
+        """写入一行并返回自增 id（created_at 存本地时间，与批次/runs 一致）。"""
+        cur = conn.execute(
+            "INSERT INTO projects (name, description, base_url, created_at) VALUES (?, ?, ?, ?)",
+            (name, description, base_url, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        )
         return cur.lastrowid
     pid = db.write(_insert)
     return {"id": pid, "name": name, "description": description, "base_url": base_url}
 
 
 def list_projects() -> list[dict]:
-    """列出所有项目。"""
+    """列出所有项目（按创建时间从晚到早，最新在前）。"""
     def _query(conn):
         """在连接上执行查询并返回结果。"""
-        return [dict(r) for r in conn.execute("SELECT * FROM projects ORDER BY id")]
+        return [dict(r) for r in conn.execute("SELECT * FROM projects ORDER BY created_at DESC, id DESC")]
     return db.query(_query)
 
 
