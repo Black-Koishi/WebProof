@@ -223,33 +223,27 @@ a.link { color: var(--blue); cursor: pointer; text-decoration: underline; }
 
 /* ── KPI ────────────────────────────────────── */
 .kpi-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.kpi-card {
+  display: flex;
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 16px 18px;
+  border-radius: 10px;
+  margin-bottom: 16px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+  overflow: hidden;
 }
-.kpi-head {
+.kpi-item {
+  flex: 1;
   display: flex;
   align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 12px;
+  gap: 10px;
+  padding: 10px 16px;
+  transition: background 0.15s;
 }
-.kpi-value { font-size: 30px; font-weight: 700; margin-top: 6px; letter-spacing: -0.5px; }
+.kpi-item + .kpi-item { border-left: 1px solid var(--border); }
+.kpi-num { font-size: 18px; font-weight: 700; line-height: 1.1; letter-spacing: -0.3px; }
+.kpi-lbl { color: var(--muted); font-size: 11px; }
 .clickable-card { cursor: pointer; }
-.clickable-card:hover {
-  border-color: var(--violet);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow);
-}
+.clickable-card:hover { background: rgba(99, 102, 241, 0.08); }
 
 /* ── 进度条 ─────────────────────────────────── */
 .progress {
