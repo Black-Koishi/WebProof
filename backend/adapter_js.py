@@ -1,0 +1,88 @@
+"""浏览器注入脚本与元素枚举常量（从 browser_adapter 抽出）。
+
+独立成模块：这些是纯 JS 常量，与 BrowserAdapter 的执行逻辑解耦，
+单独维护更清晰（枚举与执行共用，保证 index 语义一致）。
+"""
+
+# 枚举/执行共用的交互元素选择器（白名单基础；完整判定见 _INIT_JS 的 __agentCollect）
+_SEL = 'button, a, input, select, textarea, label, img, [role]'
+
+# 页面加载前注入：①监听器追踪（任何被 JS 绑定事件的元素都可操作，
+# 不限 tag）②通用可交互元素收集（白名单 + 事件属性/tabindex/contenteditable/
+# draggable/监听器标记）——执行与枚举共用同一收集逻辑，保证 index 一致
+_INIT_JS = """
+window.__agentListeners = new WeakSet();
+const __origAdd = EventTarget.prototype.addEventListener;
+EventTarget.prototype.addEventListener = function(type, ...rest) {
+  try {
+    if (typeof type === 'string' &&
+        ['click','mousedown','mouseup','dblclick','input','change','submit',
+         'keydown','keyup','focus','dragstart','drop','pointerdown',
+         'touchstart','contextmenu','mouseover','mouseenter'].includes(type) &&
+        this instanceof Element) {
+      window.__agentListeners.add(this);
+    }
+  } catch (e) {}
+  return __origAdd.call(this, type, ...rest);
+};
+window.__agentCollect = function(sel) {
+  const els = [];
+  const seen = new Set();
+  document.querySelectorAll(sel).forEach((el) => { seen.add(el); els.push(el); });
+  const skip = new Set(['script','style','meta','link','br','hr','noscript',
+                        'template','title','head','html','body']);
+  document.querySelectorAll('body *').forEach((el) => {
+    if (seen.has(el) || skip.has(el.tagName.toLowerCase())) return;
+    // 任意内联事件属性（onclick/oncontextmenu/onkeydown…）→ 可交互
+    let hasInlineHandler = false;
+    for (const a of el.attributes) {
+      if (a.name.startsWith('on')) { hasInlineHandler = true; break; }
+    }
+    if (hasInlineHandler || el.hasAttribute('tabindex') ||
+        el.hasAttribute('contenteditable') ||
+        el.getAttribute('draggable') === 'true' ||
+        (window.__agentListeners && window.__agentListeners.has(el))) {
+      els.push(el);
+    }
+  });
+  return els;
+};
+"""
+
+# 枚举当前页面所有可交互元素（click/input/hover 使用同一份枚举逻辑，保证 index 语义一致）
+_ENUM_JS = """
+() => {
+  const sel = '__SEL__';
+  const out = [];
+  window.__agentCollect(sel).forEach((el, i) => {
+    const r = el.getBoundingClientRect();
+    const visible = !!(r.width || r.height || el.getClientRects().length);
+    const parent = el.closest('li, tr') || el.parentElement;
+    out.push({
+      index: i,
+      tag: el.tagName.toLowerCase(),
+      type: el.getAttribute('type') || '',
+      role: el.getAttribute('role') || el.tagName.toLowerCase(),
+      text: (el.getAttribute('aria-label') || el.getAttribute('alt') || el.value ||
+             el.getAttribute('placeholder') ||
+             (el.innerText || '').trim() || (el.textContent || '').trim()).slice(0, 80),
+      placeholder: el.getAttribute('placeholder') || '',
+      visible: visible,
+      enabled: !el.disabled,
+      checked: (el.type === 'checkbox' || el.type === 'radio') ? !!el.checked : null,
+      parent_text: parent ? ((parent.innerText || '').trim()).slice(0, 60) : '',
+      options: el.tagName.toLowerCase() === 'select'
+        ? [...el.options].map(o => ({ value: o.value, text: o.text, selected: o.selected }))
+        : [],
+      viewport: (() => {
+        const vh = window.innerHeight;
+        const cy = r.top + r.height / 2;
+        if (cy < -vh || cy > vh * 2) return 'far';
+        if (cy < 0 || cy > vh) return 'near';
+        return 'in';
+      })()
+    });
+  });
+  return out;
+}
+"""

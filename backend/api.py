@@ -3,6 +3,7 @@
 路由只做参数校验与 HTTP，业务在 run_service；QARuntime 在后台线程执行
 （MVP runtime，不引任务队列）。
 """
+from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
@@ -13,7 +14,23 @@ from pydantic import BaseModel, Field
 from backend import run_service
 from backend.db import init_db
 
-app = FastAPI(title="Web Test Agent API", description="Project / Test Case / Run / Result 四对象")
+init_db()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # 服务真正启动时才回收僵尸 run（上个进程被杀留下的 running 状态）。
+    # 放在 lifespan 而非模块顶层：import 模块不应有破坏性副作用（否则
+    # 任何 import backend.api 都会把正在执行的 run 误标为 error）。
+    _interrupted = run_service.recover_interrupted_runs()
+    if _interrupted:
+        print(f"[startup] 回收 {_interrupted} 个中断的 run（服务重启前遗留的 running 状态）")
+    yield
+
+
+app = FastAPI(title="Web Test Agent API",
+              description="Project / Test Case / Run / Result 四对象",
+              lifespan=lifespan)
 
 # D5 前端（React dev server）跨域访问
 app.add_middleware(
@@ -22,12 +39,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-init_db()
-# 启动时回收僵尸 run：上个进程被杀留下的 running 状态标记为中断（健壮性）
-_interrupted = run_service.recover_interrupted_runs()
-if _interrupted:
-    print(f"[startup] 回收 {_interrupted} 个中断的 run（服务重启前遗留的 running 状态）")
 
 # 截图静态目录（Run Detail 页 <img> 加载执行证据）
 from pathlib import Path
