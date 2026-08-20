@@ -2,22 +2,33 @@ import { useState } from 'react'
 import { Alert, Input, InputNumber, Modal } from 'antd'
 import { api } from '../api'
 
+export interface BatchCaseConfig {
+  id: number
+  name: string
+  timeout: number
+  max_steps: number
+}
+
 interface Props {
   projectId: number
-  testCaseIds: number[]
+  testCases: BatchCaseConfig[]
   defaultName?: string
   onCreated: (batchId: number) => void
   onCancel: () => void
 }
 
-/** 批次表单弹窗：名称 + 描述 + 并行度（用例已在项目页勾选） */
-export default function BatchFormDialog({ projectId, testCaseIds, defaultName, onCreated, onCancel }: Props) {
+/** 批次表单弹窗：名称 + 描述 + 并行度 + 逐用例执行配置覆盖（留空=用例默认） */
+export default function BatchFormDialog({ projectId, testCases, defaultName, onCreated, onCancel }: Props) {
   const [name, setName] = useState(defaultName ?? `回归-${new Date().toISOString().slice(0, 10)}`)
   const [description, setDescription] = useState('')
   const [concurrency, setConcurrency] = useState(1)
-  const [timeoutOverride, setTimeoutOverride] = useState<number | null>(null)
+  const [configs, setConfigs] = useState<Record<number, { timeout: number | null; max_steps: number | null }>>({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+
+  const setCfg = (id: number, patch: Partial<{ timeout: number | null; max_steps: number | null }>) => {
+    setConfigs((prev) => ({ ...prev, [id]: { ...(prev[id] ?? { timeout: null, max_steps: null }), ...patch } }))
+  }
 
   const create = async () => {
     if (!name.trim()) {
@@ -26,13 +37,21 @@ export default function BatchFormDialog({ projectId, testCaseIds, defaultName, o
     }
     setSaving(true)
     try {
+      // 只传被修改的用例配置
+      const runConfigs: Record<string, { timeout?: number; max_steps?: number }> = {}
+      for (const [idStr, cfg] of Object.entries(configs)) {
+        const entry: { timeout?: number; max_steps?: number } = {}
+        if (cfg.timeout != null && cfg.timeout > 0) entry.timeout = cfg.timeout
+        if (cfg.max_steps != null && cfg.max_steps > 0) entry.max_steps = cfg.max_steps
+        if (entry.timeout != null || entry.max_steps != null) runConfigs[idStr] = entry
+      }
       const b = await api.createBatch({
         project_id: projectId,
         name: name.trim(),
         description: description.trim(),
-        test_case_ids: testCaseIds,
+        test_case_ids: testCases.map((t) => t.id),
         concurrency,
-        timeout_override: timeoutOverride,
+        run_configs: runConfigs,
       })
       onCreated(b.id)
     } catch (e) {
@@ -51,13 +70,13 @@ export default function BatchFormDialog({ projectId, testCaseIds, defaultName, o
       okText={saving ? '创建中…' : '运行'}
       cancelText="取消"
       confirmLoading={saving}
-      width={520}
+      width={640}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {error && <Alert type="error" message={error} showIcon />}
         <div>
           <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>
-            批次名 *（将运行 {testCaseIds.length} 个测试用例）
+            批次名 *（将运行 {testCases.length} 个测试用例）
           </div>
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="如：回归-08-20" />
         </div>
@@ -84,20 +103,52 @@ export default function BatchFormDialog({ projectId, testCaseIds, defaultName, o
             </div>
           )}
         </div>
+
         <div>
-          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>
-            Timeout 覆盖（秒，留空 = 使用各用例默认值）
+          <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
+            用例执行配置（可逐个覆盖；留空 = 用该用例当前默认值，不影响默认值本身）
           </div>
-          <InputNumber
-            min={1}
-            value={timeoutOverride}
-            onChange={(v) => setTimeoutOverride(v ?? null)}
-            placeholder="默认"
-            style={{ width: 90 }}
-          />
-          <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>
-            仅本批次生效，不改测试用例默认值
-          </span>
+          <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px 12px', maxHeight: 260, overflowY: 'auto' }}>
+            <table style={{ border: 'none' }}>
+              <thead>
+                <tr>
+                  <th style={{ borderBottom: 'none' }}>用例</th>
+                  <th style={{ width: 90, borderBottom: 'none' }}>timeout(s)</th>
+                  <th style={{ width: 100, borderBottom: 'none' }}>max_steps</th>
+                </tr>
+              </thead>
+              <tbody>
+                {testCases.map((tc) => {
+                  const cfg = configs[tc.id] ?? { timeout: null, max_steps: null }
+                  return (
+                    <tr key={tc.id}>
+                      <td style={{ borderBottom: 'none', fontSize: 13 }}>{tc.name}</td>
+                      <td style={{ borderBottom: 'none' }}>
+                        <InputNumber
+                          size="small"
+                          min={1}
+                          placeholder={String(tc.timeout)}
+                          value={cfg.timeout}
+                          onChange={(v) => setCfg(tc.id, { timeout: v })}
+                          style={{ width: 80 }}
+                        />
+                      </td>
+                      <td style={{ borderBottom: 'none' }}>
+                        <InputNumber
+                          size="small"
+                          min={1}
+                          placeholder={String(tc.max_steps)}
+                          value={cfg.max_steps}
+                          onChange={(v) => setCfg(tc.id, { max_steps: v })}
+                          style={{ width: 90 }}
+                        />
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </Modal>

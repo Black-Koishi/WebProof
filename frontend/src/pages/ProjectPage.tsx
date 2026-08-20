@@ -85,7 +85,9 @@ export default function ProjectPage() {
       {showBatchForm && (
         <BatchFormDialog
           projectId={pid}
-          testCaseIds={[...selected]}
+          testCases={project.test_cases
+            .filter((tc) => selected.has(tc.id))
+            .map((tc) => ({ id: tc.id, name: tc.name, timeout: tc.timeout, max_steps: tc.max_steps }))}
           onCreated={(bid) => {
             setShowBatchForm(false)
             setSelected(new Set())

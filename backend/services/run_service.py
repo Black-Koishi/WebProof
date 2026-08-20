@@ -306,7 +306,7 @@ def get_project_overview(project_id: int) -> Optional[dict]:
             return None
         d = dict(p)
         tcs = conn.execute(
-            "SELECT tc.id, tc.name, tc.start_url, tc.goal, "
+            "SELECT tc.id, tc.name, tc.start_url, tc.goal, tc.timeout, tc.max_steps, "
             "(SELECT status FROM runs WHERE test_case_id = tc.id ORDER BY id DESC LIMIT 1) "
             "AS latest_status "
             "FROM test_cases tc WHERE tc.project_id = ? ORDER BY tc.id",
@@ -336,12 +336,12 @@ def create_batch(
     test_case_ids: list[int],
     concurrency: int = 1,
     description: str = "",
-    timeout_override: Optional[int] = None,
+    run_configs: Optional[dict] = None,
 ) -> dict:
     """创建批次（项目内选中用例）并启动并行调度；用例必须都属于该项目（不跨项目）。
 
-    timeout_override：本批次临时覆盖每个用例的 timeout（仅影响本批次各 run 的快照，
-    不改 Test Case 默认值）。
+    run_configs：逐用例执行配置覆盖 {"tc_id": {"timeout": 300, "max_steps": 30}}，
+    只影响本批次该用例的 run 快照，不改 Test Case 默认值；未覆盖的用默认。
     """
     tcs = []
     for tid in test_case_ids:
@@ -354,19 +354,25 @@ def create_batch(
     if not tcs:
         raise ValueError("批次至少需要一个测试用例")
 
+    run_configs = run_configs or {}
+    for key in run_configs:
+        if int(key) not in test_case_ids:
+            raise ValueError(f"run_configs 中的用例 {key} 不在本批次选中列表内")
+
     def _insert(conn):
         cur = conn.execute(
             "INSERT INTO test_batches (project_id, name, description, test_case_ids, "
-            "concurrency, timeout_override, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "concurrency, run_configs_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (project_id, name, description,
-             json.dumps(test_case_ids, ensure_ascii=False), concurrency, timeout_override,
+             json.dumps(test_case_ids, ensure_ascii=False), concurrency,
+             json.dumps(run_configs, ensure_ascii=False),
              datetime.now().strftime("%Y-%m-%d %H:%M:%S")),  # 本地时间（与 runs.started_at 一致）
         )
         return cur.lastrowid
     bid = db.write(_insert)
 
     from backend.services.batch_executor import start_batch
-    start_batch(bid, tcs, concurrency, timeout_override=timeout_override)
+    start_batch(bid, tcs, concurrency, run_configs=run_configs)
     return {"id": bid, "project_id": project_id, "name": name, "status": "running"}
 
 
@@ -402,6 +408,7 @@ def get_batch(batch_id: int) -> Optional[dict]:
             return None
         d = dict(row)
         d["test_case_ids"] = json.loads(d.pop("test_case_ids") or "[]")
+        d["run_configs"] = json.loads(d.pop("run_configs_json") or "{}")
         runs = conn.execute(
             "SELECT r.id, r.test_case_id, r.status, r.started_at, r.finished_at, r.duration, "
             "r.fail_reason, tc.name AS test_case_name "

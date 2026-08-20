@@ -186,7 +186,7 @@ class BatchIn(BaseModel):
     description: str = ""
     test_case_ids: list[int] = Field(min_length=1)
     concurrency: int = Field(default=1, ge=1)
-    timeout_override: Optional[int] = Field(default=None, ge=1)  # 本批次临时覆盖 timeout
+    run_configs: Optional[dict] = None  # 逐用例执行配置覆盖 {"tc_id": {"timeout":..., "max_steps":...}}
 
 
 @app.post("/batches", status_code=201)

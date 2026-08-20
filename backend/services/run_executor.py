@@ -152,11 +152,14 @@ def make_tc_snapshot(tc: dict) -> dict:
 
 
 def execute_run_in_batch(tc: dict, batch_id: int, cancel_event,
-                         timeout_override: int | None = None) -> None:
-    """批次内的一个 run：应用批次 timeout 覆盖 → 快照落库 → 执行（含取消检查）。"""
+                         config_override: dict | None = None) -> None:
+    """批次内的一个 run：应用该用例的配置覆盖（timeout/max_steps）→ 快照落库 → 执行。"""
     tc = dict(tc)
-    if timeout_override:
-        tc["timeout"] = timeout_override
+    if config_override:
+        for key in ("timeout", "max_steps"):
+            v = config_override.get(key)
+            if v is not None and v > 0:
+                tc[key] = v
     snapshot = json.dumps(make_tc_snapshot(tc), ensure_ascii=False)
 
     def _insert(conn):

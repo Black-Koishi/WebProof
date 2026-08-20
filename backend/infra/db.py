@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS test_batches (
     description TEXT DEFAULT '',
     test_case_ids TEXT NOT NULL,          -- JSON 数组，如 "[12, 34, 56]"
     concurrency INTEGER DEFAULT 1,        -- 并行度（用户自定，>5 仅提示不强制）
-    timeout_override INTEGER,             -- 可选：本批次临时覆盖每个用例的 timeout
+    run_configs_json TEXT DEFAULT '{}',   -- 逐用例执行配置覆盖 {"tc_id": {"timeout":300, "max_steps":30}}
     status TEXT DEFAULT 'running',        -- running / passed / partial / cancelled
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     finished_at TEXT,
@@ -135,10 +135,10 @@ def init_db() -> None:
             tc_cols = [r[1] for r in conn.execute("PRAGMA table_info(test_cases)")]
             if "revision" not in tc_cols:
                 conn.execute("ALTER TABLE test_cases ADD COLUMN revision INTEGER DEFAULT 1")
-            # migration：test_batches 补 timeout_override（批次临时覆盖超时）
+            # migration：test_batches 补 run_configs_json（逐用例执行配置覆盖）
             batch_cols = [r[1] for r in conn.execute("PRAGMA table_info(test_batches)")]
-            if "timeout_override" not in batch_cols:
-                conn.execute("ALTER TABLE test_batches ADD COLUMN timeout_override INTEGER")
+            if "run_configs_json" not in batch_cols:
+                conn.execute("ALTER TABLE test_batches ADD COLUMN run_configs_json TEXT DEFAULT '{}'")
             conn.commit()
 
 

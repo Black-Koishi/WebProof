@@ -37,6 +37,8 @@ export interface ProjectOverview extends Project {
     name: string
     start_url: string
     goal: string
+    timeout: number
+    max_steps: number
     latest_status: string | null
   }[]
   runs_total: number
@@ -203,7 +205,7 @@ export const api = {
     description: string
     test_case_ids: number[]
     concurrency: number
-    timeout_override?: number | null
+    run_configs?: Record<string, { timeout?: number; max_steps?: number }>
   }) => request<Batch>('/batches', { method: 'POST', body: JSON.stringify(body) }),
   cancelBatch: (id: number) =>
     request<{ id: number; status: string }>(`/batches/${id}/cancel`, { method: 'POST' }),
