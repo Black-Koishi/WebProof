@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Button } from 'antd'
+import { Button, Table } from 'antd'
+import type { ColumnsType } from 'antd/es/table'
 import { api, Run, TestCaseDetail } from '../api'
 import StatusBadge from '../components/StatusBadge'
 import TestCaseForm from '../components/TestCaseForm'
@@ -49,6 +50,25 @@ export default function TestPage() {
 
   const hasRunning = history.some((r) => r.status === 'running')
 
+  const columns: ColumnsType<Run> = [
+    {
+      title: 'Run', dataIndex: 'id', width: 70,
+      render: (id: number) => <span className="mono muted">#{id}</span>,
+    },
+    {
+      title: '状态', dataIndex: 'status', width: 110,
+      render: (s: string) => <StatusBadge status={s} />,
+    },
+    {
+      title: '耗时', dataIndex: 'duration', width: 100,
+      render: (d: number | null) => <span className="muted">{d != null ? `${d}s` : '…'}</span>,
+    },
+    {
+      title: '开始时间', dataIndex: 'started_at',
+      render: (t: string | null) => <span className="mono muted" style={{ fontSize: 11 }}>{t ?? '—'}</span>,
+    },
+  ]
+
   return (
     <div>
       <div className="page-head">
@@ -92,27 +112,15 @@ export default function TestPage() {
 
       <div className="card">
         <h3 style={{ margin: '0 0 8px' }}>History</h3>
-        {history.length === 0 && <div className="muted">还没有执行记录，点上方 Run Test</div>}
-        <table>
-          <thead>
-            <tr>
-              <th style={{ width: 60 }}>Run</th>
-              <th style={{ width: 110 }}>状态</th>
-              <th style={{ width: 90 }}>耗时</th>
-              <th>开始时间</th>
-            </tr>
-          </thead>
-          <tbody>
-            {history.map((r) => (
-              <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
-                <td className="mono muted">#{r.id}</td>
-                <td><StatusBadge status={r.status} /></td>
-                <td className="muted">{r.duration != null ? `${r.duration}s` : '…'}</td>
-                <td className="muted mono" style={{ fontSize: 12 }}>{r.started_at}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Table
+          columns={columns}
+          dataSource={history}
+          rowKey="id"
+          size="middle"
+          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `共 ${t} 条` }}
+          locale={{ emptyText: '还没有执行记录，点上方 Run Test' }}
+          onRow={(r) => ({ onClick: () => navigate(`/runs/${r.id}`), style: { cursor: 'pointer' } })}
+        />
       </div>
     </div>
   )

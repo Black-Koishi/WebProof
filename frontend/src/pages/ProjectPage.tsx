@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Button } from 'antd'
+import { Button, Table } from 'antd'
+import type { ColumnsType } from 'antd/es/table'
 import { api, ProjectOverview } from '../api'
 import BatchFormDialog from '../components/BatchFormDialog'
 import StatusBadge from '../components/StatusBadge'
 import TestCaseForm from '../components/TestCaseForm'
+
+type TcRow = ProjectOverview['test_cases'][number]
 
 export default function ProjectPage() {
   const navigate = useNavigate()
@@ -40,14 +43,30 @@ export default function ProjectPage() {
     }).catch(() => {})
   }, [searchParams])
 
-  const toggleSelect = (id: number) => {
-    const next = new Set(selected)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    setSelected(next)
-  }
-
   if (!project) return <div className="card muted">加载中…</div>
+
+  const columns: ColumnsType<TcRow> = [
+    {
+      title: 'ID', dataIndex: 'id', width: 70,
+      render: (id: number) => <span className="mono muted">#{id}</span>,
+    },
+    {
+      title: '名称', dataIndex: 'name', width: 180,
+      render: (n: string) => <a className="link">{n}</a>,
+    },
+    {
+      title: '目标', dataIndex: 'goal', ellipsis: true,
+      render: (g: string) => <span className="muted" style={{ fontSize: 12 }}>{g}</span>,
+    },
+    {
+      title: 'start_url', dataIndex: 'start_url', width: 170,
+      render: (u: string) => <span className="muted mono" style={{ fontSize: 12 }}>{u || '（根）'}</span>,
+    },
+    {
+      title: '最近状态', dataIndex: 'latest_status', width: 110,
+      render: (s: string | null) => (s ? <StatusBadge status={s} /> : <span className="muted">·</span>),
+    },
+  ]
 
   return (
     <div>
@@ -97,42 +116,26 @@ export default function ProjectPage() {
         />
       )}
 
-      <div className="card">
-        <h3 style={{ margin: '0 0 8px' }}>Test Cases（勾选后可批量运行）</h3>
-        {project.test_cases.length === 0 && <div className="muted">还没有测试，点上方 + New Test 创建</div>}
-        <table>
-          <thead>
-            <tr>
-              <th style={{ width: 36 }}></th>
-              <th style={{ width: 60 }}>ID</th>
-              <th>名称</th>
-              <th style={{ width: 150 }}>目标</th>
-              <th style={{ width: 130 }}>start_url</th>
-              <th style={{ width: 100 }}>最近状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            {project.test_cases.map((tc) => (
-              <tr key={tc.id} className="clickable" onClick={() => navigate(`/projects/${pid}/tests/${tc.id}`)}>
-                <td onClick={(e) => e.stopPropagation()}>
-                  <input
-                    type="checkbox"
-                    checked={selected.has(tc.id)}
-                    onChange={() => toggleSelect(tc.id)}
-                  />
-                </td>
-                <td className="mono muted">#{tc.id}</td>
-                <td><a className="link">{tc.name}</a></td>
-                <td className="muted" style={{ fontSize: 12, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {tc.goal}
-                </td>
-                <td className="muted mono" style={{ fontSize: 12 }}>{tc.start_url || '（根）'}</td>
-                <td>{tc.latest_status ? <StatusBadge status={tc.latest_status} /> : <span className="muted">·</span>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Table
+        columns={columns}
+        dataSource={project.test_cases}
+        rowKey="id"
+        size="middle"
+        pagination={false}
+        locale={{ emptyText: '还没有测试，点上方 + New Test 创建' }}
+        rowSelection={{
+          selectedRowKeys: [...selected],
+          onChange: (keys) => setSelected(new Set(keys as number[])),
+        }}
+        onRow={(tc) => ({
+          onClick: (e) => {
+            // 勾选框列不触发行跳转
+            if ((e.target as HTMLElement).closest('.ant-table-selection-column')) return
+            navigate(`/projects/${pid}/tests/${tc.id}`)
+          },
+          style: { cursor: 'pointer' },
+        })}
+      />
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Input, Modal } from 'antd'
+import { Button, Input, Modal, Table } from 'antd'
+import type { ColumnsType } from 'antd/es/table'
 import { api, ProjectOverview } from '../api'
 import ProgressBar from '../components/ProgressBar'
 
@@ -45,6 +46,34 @@ export default function ProjectsPage() {
       setSaving(false)
     }
   }
+
+  const columns: ColumnsType<ProjectOverview> = [
+    {
+      title: '项目', dataIndex: 'name', width: 180,
+      render: (n: string) => <a className="link">{n}</a>,
+    },
+    {
+      title: '描述', dataIndex: 'description', ellipsis: true,
+      render: (d: string) => <span className="muted" style={{ fontSize: 12 }}>{d || '—'}</span>,
+    },
+    {
+      title: '网站地址', dataIndex: 'base_url', width: 220,
+      render: (u: string) => <span className="muted mono" style={{ fontSize: 12 }}>{u}</span>,
+    },
+    {
+      title: '用例数', dataIndex: 'test_cases', width: 80,
+      render: (t: ProjectOverview['test_cases']) => <span className="muted">{t.length}</span>,
+    },
+    {
+      title: '通过率', width: 240,
+      render: (_, p) => (
+        <div className="row" style={{ gap: 8 }}>
+          <ProgressBar value={p.runs_passed} max={p.runs_total} />
+          <span className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{p.runs_passed}/{p.runs_total}</span>
+        </div>
+      ),
+    },
+  ]
 
   return (
     <div>
@@ -93,41 +122,15 @@ export default function ProjectsPage() {
         </div>
       </Modal>
 
-      <div className="card">
-        {projects.length === 0 && <div className="muted">还没有项目，点上方 + New Project 创建</div>}
-        <table>
-          <thead>
-            <tr>
-              <th style={{ width: 160 }}>项目</th>
-              <th>描述</th>
-              <th style={{ width: 220 }}>网站地址</th>
-              <th style={{ width: 70 }}>用例数</th>
-              <th style={{ width: 240 }}>通过率</th>
-            </tr>
-          </thead>
-          <tbody>
-            {projects.map((p) => (
-              <tr key={p.id} className="clickable" onClick={() => navigate(`/projects/${p.id}`)}>
-                <td><a className="link">{p.name}</a></td>
-                <td
-                  className="muted"
-                  style={{ fontSize: 12, maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                >
-                  {p.description || '—'}
-                </td>
-                <td className="muted mono" style={{ fontSize: 12 }}>{p.base_url}</td>
-                <td className="muted">{p.test_cases.length}</td>
-                <td>
-                  <div className="row" style={{ gap: 8 }}>
-                    <ProgressBar value={p.runs_passed} max={p.runs_total} />
-                    <span className="muted" style={{ fontSize: 12 }}>{p.runs_passed}/{p.runs_total}</span>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Table
+        columns={columns}
+        dataSource={projects}
+        rowKey="id"
+        size="middle"
+        pagination={false}
+        locale={{ emptyText: '还没有项目，点上方 + New Project 创建' }}
+        onRow={(p) => ({ onClick: () => navigate(`/projects/${p.id}`), style: { cursor: 'pointer' } })}
+      />
     </div>
   )
 }

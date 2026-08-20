@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Table } from 'antd'
+import type { ColumnsType } from 'antd/es/table'
 import { api, Batch } from '../api'
 import Elapsed from '../components/Elapsed'
 import StatusBadge from '../components/StatusBadge'
@@ -28,6 +30,41 @@ export default function BatchesPage() {
     }
   }, [])
 
+  const columns: ColumnsType<Batch> = [
+    {
+      title: 'ID', dataIndex: 'id', width: 60,
+      render: (id: number) => <span className="mono muted">#{id}</span>,
+    },
+    {
+      title: '名称', dataIndex: 'name', width: 200,
+      render: (n: string) => <a className="link">{n}</a>,
+    },
+    {
+      title: '描述', dataIndex: 'description', ellipsis: true,
+      render: (d: string) => <span className="muted" style={{ fontSize: 12 }}>{d || '—'}</span>,
+    },
+    {
+      title: '项目', dataIndex: 'project_name', width: 130,
+      render: (p: string | undefined, b) => <span className="muted">{p ?? `#${b.project_id}`}</span>,
+    },
+    {
+      title: '用例数', dataIndex: 'test_case_ids', width: 80,
+      render: (ids: number[]) => <span className="muted">{ids.length}</span>,
+    },
+    {
+      title: '并行度', dataIndex: 'concurrency', width: 80,
+      render: (c: number) => <span className="muted">{c}</span>,
+    },
+    {
+      title: '状态', dataIndex: 'status', width: 160,
+      render: (s: string, b) => (s === 'running' ? <Elapsed since={b.created_at} /> : <StatusBadge status={s} />),
+    },
+    {
+      title: '创建时间', dataIndex: 'created_at', width: 170,
+      render: (t: string) => <span className="mono muted" style={{ fontSize: 11 }}>{t}</span>,
+    },
+  ]
+
   return (
     <div>
       <div className="page-head">
@@ -37,42 +74,15 @@ export default function BatchesPage() {
 
       {error && <div className="card" style={{ color: 'var(--red)' }}>{error}</div>}
 
-      <div className="card">
-        {batches.length === 0 && <div className="muted">还没有批次。去项目页勾选测试用例并「运行选中」创建。</div>}
-        <table>
-          <thead>
-            <tr>
-              <th style={{ width: 50 }}>ID</th>
-              <th>名称</th>
-              <th>描述</th>
-              <th style={{ width: 110 }}>项目</th>
-              <th style={{ width: 60 }}>用例数</th>
-              <th style={{ width: 60 }}>并行度</th>
-              <th style={{ width: 110 }}>状态</th>
-              <th style={{ width: 160 }}>创建时间</th>
-            </tr>
-          </thead>
-          <tbody>
-            {batches.map((b) => (
-              <tr key={b.id} className="clickable" onClick={() => navigate(`/batches/${b.id}`)}>
-                <td className="mono muted">#{b.id}</td>
-                <td><a className="link">{b.name}</a></td>
-                <td
-                  className="muted"
-                  style={{ fontSize: 12, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                >
-                  {b.description || '—'}
-                </td>
-                <td className="muted">{b.project_name ?? `#${b.project_id}`}</td>
-                <td className="muted">{b.test_case_ids.length}</td>
-                <td className="muted">{b.concurrency}</td>
-                <td>{b.status === 'running' ? <Elapsed since={b.created_at} /> : <StatusBadge status={b.status} />}</td>
-                <td className="muted mono" style={{ fontSize: 11 }}>{b.created_at}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Table
+        columns={columns}
+        dataSource={batches}
+        rowKey="id"
+        size="middle"
+        pagination={{ pageSize: 15, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
+        locale={{ emptyText: '还没有批次。去项目页勾选测试用例并「运行选中」创建。' }}
+        onRow={(b) => ({ onClick: () => navigate(`/batches/${b.id}`), style: { cursor: 'pointer' } })}
+      />
     </div>
   )
 }
