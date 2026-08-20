@@ -12,9 +12,8 @@ HTML_DIR = Path(r"D:\projects\miniwob-plusplus\miniwob\html\miniwob")
 DYNAMIC_GOAL = (
     "完成页面上的任务：页面顶部会显示任务指令（英文句子，如 "
     "\"Click on the 'submit' button.\"），请阅读指令并按它完成相应操作。"
-    "硬性约定（以页面结算区 Last reward 为准，一旦出现就立即结束，不要再继续操作）："
-    "若 Last reward 显示大于 0 的正数（如 0.98、1.00），说明任务已成功通过，"
-    "立即 finish 并给 verdict=PASS；"
+    "硬性规定：若页面结算区 Last reward 显示大于 0 的正数（如 0.98、1.00），"
+    "说明任务已成功通过，立即 finish 并给 verdict=PASS；"
     "若 Last reward 显示 -1（负分，如 -1.00），说明任务已判负、本轮未通过，"
     "立即 finish 并给 verdict=FAIL。"
 )
