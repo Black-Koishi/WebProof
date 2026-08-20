@@ -106,15 +106,15 @@ export default function ProjectsPage() {
       render: (id: number) => <span className="mono muted">#{id}</span>,
     },
     {
-      title: '名称', dataIndex: 'name', width: 180,
+      title: '名称', dataIndex: 'name', width: 170,
       render: (n: string) => <span>{n}</span>,
     },
     {
-      title: '目标', dataIndex: 'goal', ellipsis: true,
+      title: '目标', dataIndex: 'goal', width: 200, ellipsis: true,
       render: (g: string) => <span className="muted" style={{ fontSize: 12 }}>{g}</span>,
     },
     {
-      title: 'start_url', dataIndex: 'start_url', width: 170,
+      title: 'start_url', dataIndex: 'start_url', width: 300, ellipsis: true,
       render: (u: string) => <span className="muted mono" style={{ fontSize: 12 }}>{u || '（根）'}</span>,
     },
     {
