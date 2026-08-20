@@ -89,9 +89,10 @@ def create_test_case(
         tid = cur.lastrowid
         conn.execute(
             "INSERT INTO test_case_revisions (test_case_id, revision, name, start_url, goal, "
-            "assertions_json, max_steps, timeout) VALUES (?, 1, ?, ?, ?, ?, ?, ?)",
+            "assertions_json, max_steps, timeout, created_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)",
             (tid, name, start_url, goal,
-             json.dumps(assertions or [], ensure_ascii=False), max_steps, timeout),
+             json.dumps(assertions or [], ensure_ascii=False), max_steps, timeout,
+             datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
         )
         return tid
     tid = db.write(_insert)
@@ -147,9 +148,10 @@ def update_test_case(
         ).fetchone()["revision"]
         conn.execute(
             "INSERT INTO test_case_revisions (test_case_id, revision, name, start_url, goal, "
-            "assertions_json, max_steps, timeout) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "assertions_json, max_steps, timeout, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (test_case_id, new_rev, name, start_url, goal,
-             json.dumps(assertions or [], ensure_ascii=False), max_steps, timeout),
+             json.dumps(assertions or [], ensure_ascii=False), max_steps, timeout,
+             datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
         )
         return new_rev
     rev = db.write(_update)
@@ -355,9 +357,10 @@ def create_batch(
     def _insert(conn):
         cur = conn.execute(
             "INSERT INTO test_batches (project_id, name, description, test_case_ids, "
-            "concurrency, timeout_override) VALUES (?, ?, ?, ?, ?, ?)",
+            "concurrency, timeout_override, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (project_id, name, description,
-             json.dumps(test_case_ids, ensure_ascii=False), concurrency, timeout_override),
+             json.dumps(test_case_ids, ensure_ascii=False), concurrency, timeout_override,
+             datetime.now().strftime("%Y-%m-%d %H:%M:%S")),  # 本地时间（与 runs.started_at 一致）
         )
         return cur.lastrowid
     bid = db.write(_insert)
