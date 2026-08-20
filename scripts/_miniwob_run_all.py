@@ -1,6 +1,9 @@
 """MiniWoB 批量运行：串行执行全部任务并汇总结果。
 
-用法：python scripts/_miniwob_run_all.py [--limit N]   # limit 可选，只跑前 N 个
+用法：
+  python scripts/_miniwob_run_all.py [--limit N] [--start-from TC_ID]
+    --limit N       只跑前 N 个
+    --start-from ID 从 test_case id >= ID 开始跑（断点续跑，跳过已完成的）
 """
 import json
 import sys
@@ -9,8 +12,11 @@ import urllib.request
 
 API = "http://localhost:8010"
 LIMIT = None
+START_FROM = None
 if "--limit" in sys.argv:
     LIMIT = int(sys.argv[sys.argv.index("--limit") + 1])
+if "--start-from" in sys.argv:
+    START_FROM = int(sys.argv[sys.argv.index("--start-from") + 1])
 
 
 def call(method, path, body=None, timeout=120):
@@ -25,6 +31,8 @@ def main():
     tcs = call("GET", "/test-cases")
     miniwob = [tc for tc in tcs if tc["start_url"].startswith("/miniwob/")]
     miniwob.sort(key=lambda t: t["id"])
+    if START_FROM is not None:
+        miniwob = [t for t in miniwob if t["id"] >= START_FROM]
     if LIMIT:
         miniwob = miniwob[:LIMIT]
 
