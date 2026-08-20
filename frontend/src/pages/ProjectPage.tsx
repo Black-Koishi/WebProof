@@ -19,6 +19,8 @@ export default function ProjectPage({ projectId, onBack, onOpenTest }: Props) {
 
   useEffect(() => {
     refresh()
+    const timer = setInterval(refresh, 3000) // 实时刷新：latest_status / 通过统计随 run 推进
+    return () => clearInterval(timer)
   }, [projectId])
 
   if (!project) return <div className="card muted">加载中…</div>

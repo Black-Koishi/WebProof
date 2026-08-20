@@ -27,6 +27,8 @@ export default function ProjectsPage({ onOpenProject }: Props) {
 
   useEffect(() => {
     refresh()
+    const timer = setInterval(refresh, 5000) // 实时刷新：各项目通过的 run 统计随执行推进
+    return () => clearInterval(timer)
   }, [])
 
   const createProject = async () => {
