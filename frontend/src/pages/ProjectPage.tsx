@@ -52,7 +52,7 @@ export default function ProjectPage() {
     },
     {
       title: '名称', dataIndex: 'name', width: 180,
-      render: (n: string) => <a className="link">{n}</a>,
+      render: (n: string) => <span>{n}</span>,
     },
     {
       title: '目标', dataIndex: 'goal', ellipsis: true,

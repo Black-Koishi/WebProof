@@ -50,7 +50,7 @@ export default function ProjectsPage() {
   const columns: ColumnsType<ProjectOverview> = [
     {
       title: '项目', dataIndex: 'name', width: 180,
-      render: (n: string) => <a className="link">{n}</a>,
+      render: (n: string) => <span>{n}</span>,
     },
     {
       title: '描述', dataIndex: 'description', ellipsis: true,

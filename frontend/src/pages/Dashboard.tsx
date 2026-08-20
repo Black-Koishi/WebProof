@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Table } from 'antd'
+import type { ColumnsType } from 'antd/es/table'
 import { api, Batch, ProjectOverview, Run } from '../api'
 import Elapsed from '../components/Elapsed'
 import KpiCard from '../components/KpiCard'
@@ -43,6 +45,50 @@ export default function Dashboard() {
   const recentBatches = allBatches.slice(0, 6)
   const recentRuns = allRuns.slice(0, 12)
 
+  const batchColumns: ColumnsType<Batch> = [
+    {
+      title: 'ID', dataIndex: 'id', width: 56,
+      render: (id: number) => <span className="mono muted">#{id}</span>,
+    },
+    {
+      title: '名称', dataIndex: 'name', ellipsis: true,
+      render: (n: string) => <span>{n}</span>,
+    },
+    {
+      title: '信息', dataIndex: 'test_case_ids', width: 200,
+      render: (ids: number[], b) => (
+        <span className="muted" style={{ fontSize: 11 }}>
+          {ids.length} 用例 · 并行 {b.concurrency} · {b.project_name}
+        </span>
+      ),
+    },
+    {
+      title: '状态', dataIndex: 'status', width: 130, align: 'right',
+      render: (s: string, b) => (s === 'running' ? <Elapsed since={b.created_at} /> : <StatusBadge status={s} />),
+    },
+  ]
+
+  const runColumns: ColumnsType<Run> = [
+    {
+      title: 'Run', dataIndex: 'id', width: 56,
+      render: (id: number) => <span className="mono muted">#{id}</span>,
+    },
+    {
+      title: '测试用例', dataIndex: 'test_case_name', ellipsis: true,
+      render: (n: string | undefined, r) => <span>{n ?? `#${r.test_case_id}`}</span>,
+    },
+    {
+      title: '信息', dataIndex: 'project_name', width: 200,
+      render: (p: string | undefined, r) => (
+        <span className="muted" style={{ fontSize: 11 }}>{p} · {r.started_at}</span>
+      ),
+    },
+    {
+      title: '状态', dataIndex: 'status', width: 130, align: 'right',
+      render: (s: string, r) => (s === 'running' ? <Elapsed since={r.started_at} /> : <StatusBadge status={s} />),
+    },
+  ]
+
   return (
     <div>
       <div className="page-head">
@@ -61,50 +107,28 @@ export default function Dashboard() {
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
         <div className="card">
           <h3 style={{ margin: '0 0 8px' }}>最近批次</h3>
-          {recentBatches.length === 0 && <div className="muted">还没有批次</div>}
-          <table>
-            <tbody>
-              {recentBatches.map((b) => (
-                <tr key={b.id} className="clickable" onClick={() => navigate(`/batches/${b.id}`)}>
-                  <td style={{ width: 60 }} className="mono muted">#{b.id}</td>
-                  <td>
-                    <a className="link">{b.name}</a>
-                    <div className="muted" style={{ fontSize: 11 }}>
-                      {b.test_case_ids.length} 用例 · 并行 {b.concurrency} · {b.project_name}
-                    </div>
-                  </td>
-                  <td style={{ width: 110, textAlign: 'right' }}>
-                    {b.status === 'running'
-                      ? <Elapsed since={b.created_at} />
-                      : <StatusBadge status={b.status} />}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Table
+            size="small"
+            columns={batchColumns}
+            dataSource={recentBatches}
+            rowKey="id"
+            pagination={false}
+            locale={{ emptyText: '还没有批次' }}
+            onRow={(b) => ({ onClick: () => navigate(`/batches/${b.id}`), style: { cursor: 'pointer' } })}
+          />
         </div>
 
         <div className="card">
           <h3 style={{ margin: '0 0 8px' }}>最近运行</h3>
-          {recentRuns.length === 0 && <div className="muted">还没有运行记录</div>}
-          <table>
-            <tbody>
-              {recentRuns.map((r) => (
-                <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
-                  <td style={{ width: 60 }} className="mono muted">#{r.id}</td>
-                  <td>
-                    <a className="link">{r.test_case_name ?? `#${r.test_case_id}`}</a>
-                    <div className="muted" style={{ fontSize: 11 }}>{r.project_name} · {r.started_at}</div>
-                  </td>
-                  <td style={{ width: 120, textAlign: 'right' }}>
-                    {r.status === 'running'
-                      ? <Elapsed since={r.started_at} />
-                      : <StatusBadge status={r.status} />}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Table
+            size="small"
+            columns={runColumns}
+            dataSource={recentRuns}
+            rowKey="id"
+            pagination={false}
+            locale={{ emptyText: '还没有运行记录' }}
+            onRow={(r) => ({ onClick: () => navigate(`/runs/${r.id}`), style: { cursor: 'pointer' } })}
+          />
         </div>
       </div>
     </div>

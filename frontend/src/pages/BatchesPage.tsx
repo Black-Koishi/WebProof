@@ -37,7 +37,7 @@ export default function BatchesPage() {
     },
     {
       title: '名称', dataIndex: 'name', width: 200,
-      render: (n: string) => <a className="link">{n}</a>,
+      render: (n: string) => <span>{n}</span>,
     },
     {
       title: '描述', dataIndex: 'description', ellipsis: true,
