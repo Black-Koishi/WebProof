@@ -59,7 +59,7 @@ def main():
             "start_url": start_url,
             "goal": goal,
             "assertions": [],
-            "timeout": 300,  # 多步任务（book-flight 等）120s 不够：给足 5 分钟
+            "timeout": 600,  # 多步任务（book-flight 等）300s 仍不够：给足 10 分钟
         })
         created += 1
     print(f"创建 {created} 个，跳过已存在 {skipped} 个（共 {len(files)} 个任务）")

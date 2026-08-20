@@ -35,7 +35,7 @@ def main():
         try:
             run = call("POST", "/runs", {"test_case_id": tc["id"]})
             d = None
-            for _ in range(180):
+            for _ in range(720):  # timeout 600s + 余量：轮询足够长，避免误判 running
                 time.sleep(1)
                 d = call("GET", f"/runs/{run['id']}")
                 if d["status"] != "running":
