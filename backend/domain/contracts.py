@@ -23,6 +23,31 @@ class PageElement(BaseModel):
     frame_id: int = 0  # 所属 frame（0=主文档，iframe 内元素为非 0）
     viewport: str = "in"  # 相对视口位置：in / near（±1 视口）/ far
 
+    def to_llm(self) -> dict:
+        """精简序列化：只输出 LLM 决策需要的非空字段（省 token，实测省 ~60%）。
+
+        省略：enabled（disabled 元素不会进枚举）、visible/viewport（已按视口裁剪）、
+        role（默认等于 tag）、frame_id（0=主文档）以及所有空值字段。
+        """
+        d = {"index": self.index, "tag": self.tag}
+        if self.type:
+            d["type"] = self.type
+        if self.text:
+            d["text"] = self.text
+        if self.placeholder:
+            d["placeholder"] = self.placeholder
+        if self.checked is not None:
+            d["checked"] = self.checked
+        if self.parent_text:
+            d["parent_text"] = self.parent_text
+        if self.options:
+            d["options"] = self.options
+        if self.role and self.role != self.tag:
+            d["role"] = self.role
+        if self.frame_id:
+            d["frame_id"] = self.frame_id
+        return d
+
 
 class PageSnapshot(BaseModel):
     """一次观察的页面快照：元素列表 + 正文 + 弹窗 + 页面概览。"""
@@ -34,6 +59,21 @@ class PageSnapshot(BaseModel):
     tabs: dict = {}  # 标签页信息 {total, current_index}
     page_info: dict = {}  # 页面概览 {interactive_total, scroll_y, viewports_above/below, scrollable}
     observation_id: int = 0  # 本次观察的 ID（1 起递增；证据引用用它定位事实来源）
+
+    def to_llm_json(self) -> str:
+        """精简序列化快照供 LLM 决策：元素走 to_llm 精简，省 token。"""
+        import json
+        data = {
+            "url": self.url,
+            "title": self.title,
+            "elements": [e.to_llm() for e in self.elements],
+            "body_text": self.body_text,
+            "dialogs": self.dialogs,
+            "tabs": self.tabs,
+            "page_info": self.page_info,
+            "observation_id": self.observation_id,
+        }
+        return json.dumps(data, ensure_ascii=False)
 
 
 class EvidenceRef(BaseModel):

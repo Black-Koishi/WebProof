@@ -86,7 +86,7 @@ class BrowserAdapter:
                 frame_map[idx] = (frame, local_i)
                 idx += 1
                 all_elements.append(el)
-            cap = 3000 if fi == 0 else 500
+            cap = 1500 if fi == 0 else 300
             try:
                 full_text = frame.evaluate(
                     "() => document.body ? (document.body.innerText || '') : ''"
@@ -130,7 +130,7 @@ class BrowserAdapter:
             url=self.page.url,
             title=self.page.title(),
             elements=all_elements,
-            body_text="\n".join(body_parts)[:3000],
+            body_text="\n".join(body_parts)[:1500],
             dialogs=dialogs,
             tabs={"total": len(pages), "current_index": current_index},
             page_info=page_info,

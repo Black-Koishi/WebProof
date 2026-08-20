@@ -163,7 +163,7 @@ def decide(
                 content=f"测试目标：{goal}"
                         f"{assertions_text}{initial_text}"
                         f"\n\n当前页面快照：\n"
-                        f"{snapshot_view.model_dump_json(ensure_ascii=False)}"
+                        f"{snapshot_view.to_llm_json()}"
                         f"{history_text}{plan_text}{page_hint}{nav_hint}{hint_text}"
             ),
         ])
