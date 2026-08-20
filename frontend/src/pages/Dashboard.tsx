@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Table } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
+import { Activity, FolderKanban, ListChecks } from 'lucide-react'
 import { api, Batch, ProjectOverview, Run } from '../api'
 import Elapsed from '../components/Elapsed'
 import KpiCard from '../components/KpiCard'
@@ -104,9 +105,9 @@ export default function Dashboard() {
       {error && <div className="card" style={{ color: 'var(--red)' }}>{error}</div>}
 
       <div className="kpi-row">
-        <KpiCard label="项目" value={projects.length} onClick={() => navigate('/projects')} />
-        <KpiCard label="运行中批次" value={runningBatches} />
-        <KpiCard label="运行中样例" value={runningRuns} />
+        <KpiCard label="项目" value={projects.length} icon={FolderKanban} onClick={() => navigate('/projects')} />
+        <KpiCard label="运行中批次" value={runningBatches} icon={ListChecks} />
+        <KpiCard label="运行中样例" value={runningRuns} icon={Activity} />
       </div>
 
       <div className="dash-panels">

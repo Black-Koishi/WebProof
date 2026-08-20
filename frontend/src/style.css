@@ -8,6 +8,9 @@
   --red: #ef4444;
   --blue: #3b82f6;
   --amber: #f59e0b;
+  --violet: #6366f1;        /* 品牌点缀色 */
+  --grad: linear-gradient(135deg, #3b82f6, #6366f1);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.18);
 }
 
 * { box-sizing: border-box; }
@@ -35,24 +38,28 @@ main { padding: 24px; max-width: 960px; margin: 0 auto; }
 .card {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 16px;
   margin-bottom: 16px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
 .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .grow { flex: 1; }
 
 button {
-  background: var(--blue);
+  background: var(--grad);
   color: #fff;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 8px 14px;
   cursor: pointer;
   font-size: 13px;
+  font-weight: 600;
+  transition: filter 0.15s, transform 0.15s;
 }
-button:hover { filter: brightness(1.1); }
+button:hover { filter: brightness(1.12); }
+button:active { transform: translateY(1px); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.secondary { background: var(--border); }
 
@@ -67,7 +74,11 @@ select, input {
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-th { color: var(--muted); font-weight: 500; }
+th { color: var(--muted); font-weight: 600; }
+
+/* antd 表格精修：表头字重、行 hover 柔和 */
+.ant-table-thead > tr > th { font-weight: 600 !important; }
+.ant-table-tbody > tr.ant-table-row:hover > td { background: rgba(99, 102, 241, 0.06) !important; }
 
 .badge {
   display: inline-block;
@@ -173,7 +184,14 @@ a.link { color: var(--blue); cursor: pointer; text-decoration: underline; }
   flex-direction: column;
   gap: 16px;
 }
-.sidebar-logo { font-size: 16px; font-weight: 700; padding: 4px 8px; }
+.sidebar-logo {
+  font-size: 16px;
+  font-weight: 700;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .sidebar-nav { display: flex; flex-direction: column; gap: 4px; }
 .nav-item {
   display: flex;
@@ -187,7 +205,11 @@ a.link { color: var(--blue); cursor: pointer; text-decoration: underline; }
   transition: background 0.15s, color 0.15s;
 }
 .nav-item:hover { background: var(--card); color: var(--text); }
-.nav-item.active { background: var(--card); color: var(--text); border-left: 3px solid var(--blue); }
+.nav-item.active {
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0.22), rgba(59, 130, 246, 0.12));
+  color: var(--text);
+  border-left: 3px solid var(--violet);
+}
 
 .main-area { flex: 1; min-width: 0; padding: 16px 24px; overflow-y: auto; }
 
@@ -197,25 +219,37 @@ a.link { color: var(--blue); cursor: pointer; text-decoration: underline; }
   gap: 12px;
   margin-bottom: 16px;
 }
-.page-head h1 { font-size: 20px; }
+.page-head h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.2px; }
 
 /* ── KPI ────────────────────────────────────── */
 .kpi-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
   margin-bottom: 16px;
 }
 .kpi-card {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 16px;
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
 }
-.kpi-value { font-size: 26px; font-weight: 700; }
-.kpi-label { color: var(--muted); font-size: 12px; margin-top: 4px; }
-.clickable-card { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
-.clickable-card:hover { border-color: var(--blue); background: #22304a; }
+.kpi-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.kpi-value { font-size: 30px; font-weight: 700; margin-top: 6px; letter-spacing: -0.5px; }
+.clickable-card { cursor: pointer; }
+.clickable-card:hover {
+  border-color: var(--violet);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow);
+}
 
 /* ── 进度条 ─────────────────────────────────── */
 .progress {

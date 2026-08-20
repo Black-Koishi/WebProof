@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import { FolderKanban, History, LayoutDashboard, ListChecks } from 'lucide-react'
+import { Bot, FolderKanban, History, LayoutDashboard, ListChecks } from 'lucide-react'
 
 const NAV = [
   { to: '/', label: '仪表盘', icon: LayoutDashboard, end: true },
@@ -13,7 +13,10 @@ export default function Layout() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="sidebar-logo">AI Web QA</div>
+        <div className="sidebar-logo">
+          <Bot size={20} style={{ color: 'var(--violet)' }} />
+          AI Web QA
+        </div>
         <nav className="sidebar-nav">
           {NAV.map((n) => (
             <NavLink
