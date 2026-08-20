@@ -20,6 +20,7 @@ export default function RunDetailPage() {
   const rid = Number(runId)
   const [run, setRun] = useState<Run | null>(null)
   const [error, setError] = useState('')
+  const [currentRev, setCurrentRev] = useState<number | null>(null)
 
   // 轮询：2s 拉一次 run 详情（执行过程实时可见），状态非 running 后停止
   useEffect(() => {
@@ -44,6 +45,12 @@ export default function RunDetailPage() {
       clearInterval(timer)
     }
   }, [rid])
+
+  // 当前测试用例版本（对比快照版本，提示配置已更新）
+  useEffect(() => {
+    if (!run?.test_case_id) return
+    api.getTestCase(run.test_case_id).then((tc) => setCurrentRev(tc.revision)).catch(() => {})
+  }, [run?.test_case_id])
 
   if (error) return <div className="card" style={{ color: 'var(--red)' }}>{error}</div>
   if (!run) return <div className="card muted">加载中…</div>
@@ -97,6 +104,17 @@ export default function RunDetailPage() {
         {run.fail_reason && (
           <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
             结果说明：{run.fail_reason}
+          </div>
+        )}
+        {run.tc_snapshot && (
+          <div style={{ marginTop: 8, fontSize: 13, borderTop: '1px dashed var(--border)', paddingTop: 8 }}>
+            <span className="muted">运行配置（快照）：</span>
+            <span>测试用例 v{run.tc_snapshot.revision} · Timeout {run.tc_snapshot.timeout}s · Max Steps {run.tc_snapshot.max_steps}</span>
+            {currentRev != null && currentRev > run.tc_snapshot.revision && (
+              <div style={{ fontSize: 12, marginTop: 4, color: 'var(--amber)' }}>
+                ⚠ 当前测试用例已更新到 v{currentRev}，本次运行按 v{run.tc_snapshot.revision} 快照执行。
+              </div>
+            )}
           </div>
         )}
       </div>

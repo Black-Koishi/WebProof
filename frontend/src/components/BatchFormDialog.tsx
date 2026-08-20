@@ -15,6 +15,7 @@ export default function BatchFormDialog({ projectId, testCaseIds, defaultName, o
   const [name, setName] = useState(defaultName ?? `回归-${new Date().toISOString().slice(0, 10)}`)
   const [description, setDescription] = useState('')
   const [concurrency, setConcurrency] = useState(1)
+  const [timeoutOverride, setTimeoutOverride] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -31,6 +32,7 @@ export default function BatchFormDialog({ projectId, testCaseIds, defaultName, o
         description: description.trim(),
         test_case_ids: testCaseIds,
         concurrency,
+        timeout_override: timeoutOverride,
       })
       onCreated(b.id)
     } catch (e) {
@@ -81,6 +83,21 @@ export default function BatchFormDialog({ projectId, testCaseIds, defaultName, o
               ⚠ 并行度大于 5 会显著占用浏览器与 LLM 资源，建议 ≤5
             </div>
           )}
+        </div>
+        <div>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>
+            Timeout 覆盖（秒，留空 = 使用各用例默认值）
+          </div>
+          <InputNumber
+            min={1}
+            value={timeoutOverride}
+            onChange={(v) => setTimeoutOverride(v ?? null)}
+            placeholder="默认"
+            style={{ width: 90 }}
+          />
+          <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>
+            仅本批次生效，不改测试用例默认值
+          </span>
         </div>
       </div>
     </Modal>

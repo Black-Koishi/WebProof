@@ -9,6 +9,19 @@ export interface TestCase {
   goal: string
   max_steps: number
   timeout: number
+  revision: number
+}
+
+export interface TestCaseRevision {
+  id: number
+  revision: number
+  name: string
+  start_url: string
+  goal: string
+  assertions: AssertionInput[]
+  max_steps: number
+  timeout: number
+  created_at: string
 }
 
 export interface Project {
@@ -96,6 +109,15 @@ export interface Run {
   test_case_name?: string
   project_name?: string
   goal?: string
+  tc_snapshot?: {
+    revision: number
+    name: string
+    start_url: string
+    goal: string
+    assertions: AssertionInput[]
+    max_steps: number
+    timeout: number
+  } | null
 }
 
 export interface TestCaseDetail extends TestCase {
@@ -146,6 +168,15 @@ export const api = {
   getProjectOverview: (id: number) => request<ProjectOverview>(`/projects/${id}`),
   listTestCases: () => request<TestCase[]>('/test-cases'),
   getTestCase: (id: number) => request<TestCaseDetail>(`/test-cases/${id}`),
+  updateTestCase: (id: number, body: {
+    name: string
+    start_url: string
+    goal: string
+    assertions: AssertionInput[]
+    max_steps?: number
+    timeout?: number
+  }) => request<TestCase>(`/test-cases/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  listRevisions: (id: number) => request<TestCaseRevision[]>(`/test-cases/${id}/revisions`),
   createTestCase: (body: {
     project_id: number
     name: string
@@ -172,6 +203,7 @@ export const api = {
     description: string
     test_case_ids: number[]
     concurrency: number
+    timeout_override?: number | null
   }) => request<Batch>('/batches', { method: 'POST', body: JSON.stringify(body) }),
   cancelBatch: (id: number) =>
     request<{ id: number; status: string }>(`/batches/${id}/cancel`, { method: 'POST' }),

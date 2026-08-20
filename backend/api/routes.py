@@ -129,6 +129,21 @@ def get_test_case(test_case_id: int) -> dict:
     return tc
 
 
+@app.put("/test-cases/{test_case_id}")
+def update_test_case(test_case_id: int, body: TestCaseIn) -> dict:
+    """PUT /test-cases/{id}：编辑测试用例（自动产生新版本，只影响未来运行）。"""
+    try:
+        return run_service.update_test_case(test_case_id, **body.model_dump(exclude={"project_id"}))
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/test-cases/{test_case_id}/revisions")
+def list_test_case_revisions(test_case_id: int) -> list[dict]:
+    """GET /test-cases/{id}/revisions：版本历史。"""
+    return run_service.list_test_case_revisions(test_case_id)
+
+
 # ── Run ──────────────────────────────────────────────
 @app.post("/runs", status_code=201)
 def start_run(body: RunIn) -> dict:
@@ -171,6 +186,7 @@ class BatchIn(BaseModel):
     description: str = ""
     test_case_ids: list[int] = Field(min_length=1)
     concurrency: int = Field(default=1, ge=1)
+    timeout_override: Optional[int] = Field(default=None, ge=1)  # 本批次临时覆盖 timeout
 
 
 @app.post("/batches", status_code=201)

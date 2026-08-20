@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Optional
 
 from backend.infra import db
-from backend.services.run_executor import start_run_thread
+from backend.services.run_executor import make_tc_snapshot, start_run_thread
 
 
 def recover_interrupted_runs() -> int:
@@ -78,18 +78,26 @@ def create_test_case(
 ) -> dict:
     """创建测试用例（goal/start_url/断言/护栏参数），返回带 id 的字典。"""
     def _insert(conn):
-        """写入测试用例一行并返回自增 id。"""
+        """写入测试用例（revision=1）+ 首条版本记录，返回自增 id。"""
         cur = conn.execute(
-            "INSERT INTO test_cases (project_id, name, start_url, goal, assertions_json, max_steps, timeout) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO test_cases (project_id, name, start_url, goal, assertions_json, "
+            "max_steps, timeout, revision) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
             (project_id, name, start_url, goal,
              json.dumps(assertions or [], ensure_ascii=False),
              max_steps, timeout),
         )
-        return cur.lastrowid
+        tid = cur.lastrowid
+        conn.execute(
+            "INSERT INTO test_case_revisions (test_case_id, revision, name, start_url, goal, "
+            "assertions_json, max_steps, timeout) VALUES (?, 1, ?, ?, ?, ?, ?, ?)",
+            (tid, name, start_url, goal,
+             json.dumps(assertions or [], ensure_ascii=False), max_steps, timeout),
+        )
+        return tid
     tid = db.write(_insert)
     return {"id": tid, "project_id": project_id, "name": name, "start_url": start_url,
-            "goal": goal, "assertions": assertions or [], "max_steps": max_steps, "timeout": timeout}
+            "goal": goal, "assertions": assertions or [], "max_steps": max_steps,
+            "timeout": timeout, "revision": 1}
 
 
 def get_test_case(test_case_id: int) -> Optional[dict]:
@@ -110,6 +118,62 @@ def get_test_case(test_case_id: int) -> Optional[dict]:
     return db.query(_query)
 
 
+def update_test_case(
+    test_case_id: int,
+    name: str,
+    start_url: str,
+    goal: str,
+    assertions: Optional[list[dict]] = None,
+    max_steps: int = 25,
+    timeout: int = 120,
+) -> dict:
+    """编辑测试用例：更新当前定义并自动产生新版本（revision+1）。
+
+    原则：修改只影响未来运行——历史 Run 各自保存运行时的配置快照（不可变）。
+    """
+    if get_test_case(test_case_id) is None:
+        raise ValueError(f"test_case {test_case_id} not found")
+
+    def _update(conn):
+        """更新当前定义（revision+1）并追加版本历史。"""
+        conn.execute(
+            "UPDATE test_cases SET name = ?, start_url = ?, goal = ?, assertions_json = ?, "
+            "max_steps = ?, timeout = ?, revision = revision + 1 WHERE id = ?",
+            (name, start_url, goal, json.dumps(assertions or [], ensure_ascii=False),
+             max_steps, timeout, test_case_id),
+        )
+        new_rev = conn.execute(
+            "SELECT revision FROM test_cases WHERE id = ?", (test_case_id,)
+        ).fetchone()["revision"]
+        conn.execute(
+            "INSERT INTO test_case_revisions (test_case_id, revision, name, start_url, goal, "
+            "assertions_json, max_steps, timeout) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (test_case_id, new_rev, name, start_url, goal,
+             json.dumps(assertions or [], ensure_ascii=False), max_steps, timeout),
+        )
+        return new_rev
+    rev = db.write(_update)
+    return {"id": test_case_id, "revision": rev, "name": name, "start_url": start_url,
+            "goal": goal, "assertions": assertions or [], "max_steps": max_steps, "timeout": timeout}
+
+
+def list_test_case_revisions(test_case_id: int) -> list[dict]:
+    """测试用例的版本历史（倒序，最新在前）。"""
+    def _query(conn):
+        rows = conn.execute(
+            "SELECT id, revision, name, start_url, goal, assertions_json, max_steps, timeout, created_at "
+            "FROM test_case_revisions WHERE test_case_id = ? ORDER BY revision DESC",
+            (test_case_id,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["assertions"] = json.loads(d.pop("assertions_json") or "[]")
+            out.append(d)
+        return out
+    return db.query(_query)
+
+
 # ── Run ──────────────────────────────────────────────
 def start_run(test_case_id: int) -> dict:
     """创建 run（running）并启动后台线程执行；返回 run 摘要。"""
@@ -118,10 +182,12 @@ def start_run(test_case_id: int) -> dict:
         raise ValueError(f"test_case {test_case_id} not found")
 
     def _insert(conn):
-        """写入 run 一行（running 状态）并返回自增 id。"""
+        """写入 run 一行（running 状态，含配置快照）并返回自增 id。"""
         cur = conn.execute(
-            "INSERT INTO runs (test_case_id, status, started_at) VALUES (?, 'running', ?)",
-            (test_case_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            "INSERT INTO runs (test_case_id, status, started_at, tc_snapshot_json) "
+            "VALUES (?, 'running', ?, ?)",
+            (test_case_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+             json.dumps(make_tc_snapshot(tc), ensure_ascii=False)),
         )
         return cur.lastrowid
     run_id = db.write(_insert)
@@ -141,6 +207,8 @@ def get_run(run_id: int) -> Optional[dict]:
         d["metrics"] = json.loads(d.pop("metrics_json") or "{}")
         d["fail_reason"] = d.get("fail_reason") or ""
         d["screenshots"] = json.loads(d.pop("screenshots_json") or "[]")
+        # 运行时配置快照（历史事实）：展示当时跑的是什么配置
+        d["tc_snapshot"] = json.loads(d.pop("tc_snapshot_json") or "null")
         # assertions 归一化：running 时为空（NULL→[]）、旧格式为数组、新格式为
         # {"deterministic": [...], "agent": {...}} —— 统一成新结构，避免前端崩溃
         raw_assertions = json.loads(d.pop("assertions_json") or "[]")
@@ -266,8 +334,13 @@ def create_batch(
     test_case_ids: list[int],
     concurrency: int = 1,
     description: str = "",
+    timeout_override: Optional[int] = None,
 ) -> dict:
-    """创建批次（项目内选中用例）并启动并行调度；用例必须都属于该项目（不跨项目）。"""
+    """创建批次（项目内选中用例）并启动并行调度；用例必须都属于该项目（不跨项目）。
+
+    timeout_override：本批次临时覆盖每个用例的 timeout（仅影响本批次各 run 的快照，
+    不改 Test Case 默认值）。
+    """
     tcs = []
     for tid in test_case_ids:
         tc = get_test_case(tid)
@@ -281,16 +354,16 @@ def create_batch(
 
     def _insert(conn):
         cur = conn.execute(
-            "INSERT INTO test_batches (project_id, name, description, test_case_ids, concurrency) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO test_batches (project_id, name, description, test_case_ids, "
+            "concurrency, timeout_override) VALUES (?, ?, ?, ?, ?, ?)",
             (project_id, name, description,
-             json.dumps(test_case_ids, ensure_ascii=False), concurrency),
+             json.dumps(test_case_ids, ensure_ascii=False), concurrency, timeout_override),
         )
         return cur.lastrowid
     bid = db.write(_insert)
 
     from backend.services.batch_executor import start_batch
-    start_batch(bid, tcs, concurrency)
+    start_batch(bid, tcs, concurrency, timeout_override=timeout_override)
     return {"id": bid, "project_id": project_id, "name": name, "status": "running"}
 
 

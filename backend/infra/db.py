@@ -32,8 +32,23 @@ CREATE TABLE IF NOT EXISTS test_cases (
     assertions_json TEXT,               -- 可选的确定性断言列表
     max_steps INTEGER DEFAULT 25,
     timeout INTEGER DEFAULT 120,
+    revision INTEGER DEFAULT 1,         -- 当前版本号（编辑保存自动 +1）
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(project_id) REFERENCES projects(id)
+);
+
+CREATE TABLE IF NOT EXISTS test_case_revisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    test_case_id INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    start_url TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    assertions_json TEXT,
+    max_steps INTEGER,
+    timeout INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(test_case_id) REFERENCES test_cases(id)
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -48,6 +63,7 @@ CREATE TABLE IF NOT EXISTS runs (
     fail_reason TEXT,                   -- 失败/触顶原因（runtime state.fail_reason）
     screenshots_json TEXT,              -- 截图路径列表
     assertions_json TEXT,               -- 断言结果 [(kind, target, ok)]
+    tc_snapshot_json TEXT,              -- 运行时测试用例配置快照（不可变）
     FOREIGN KEY(test_case_id) REFERENCES test_cases(id)
 );
 
@@ -58,6 +74,7 @@ CREATE TABLE IF NOT EXISTS test_batches (
     description TEXT DEFAULT '',
     test_case_ids TEXT NOT NULL,          -- JSON 数组，如 "[12, 34, 56]"
     concurrency INTEGER DEFAULT 1,        -- 并行度（用户自定，>5 仅提示不强制）
+    timeout_override INTEGER,             -- 可选：本批次临时覆盖每个用例的 timeout
     status TEXT DEFAULT 'running',        -- running / passed / partial / cancelled
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     finished_at TEXT,
@@ -112,6 +129,16 @@ def init_db() -> None:
             run_cols = [r[1] for r in conn.execute("PRAGMA table_info(runs)")]
             if "batch_id" not in run_cols:
                 conn.execute("ALTER TABLE runs ADD COLUMN batch_id INTEGER")
+            if "tc_snapshot_json" not in run_cols:
+                conn.execute("ALTER TABLE runs ADD COLUMN tc_snapshot_json TEXT")
+            # migration：test_cases 补 revision（版本号）
+            tc_cols = [r[1] for r in conn.execute("PRAGMA table_info(test_cases)")]
+            if "revision" not in tc_cols:
+                conn.execute("ALTER TABLE test_cases ADD COLUMN revision INTEGER DEFAULT 1")
+            # migration：test_batches 补 timeout_override（批次临时覆盖超时）
+            batch_cols = [r[1] for r in conn.execute("PRAGMA table_info(test_batches)")]
+            if "timeout_override" not in batch_cols:
+                conn.execute("ALTER TABLE test_batches ADD COLUMN timeout_override INTEGER")
             conn.commit()
 
 

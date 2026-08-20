@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { Button } from 'antd'
 import { api, Run, TestCaseDetail } from '../api'
 import StatusBadge from '../components/StatusBadge'
+import TestCaseForm from '../components/TestCaseForm'
 
 export default function TestPage() {
   const navigate = useNavigate()
@@ -12,6 +14,7 @@ export default function TestPage() {
   const [history, setHistory] = useState<Run[]>([])
   const [error, setError] = useState('')
   const [starting, setStarting] = useState(false)
+  const [editing, setEditing] = useState(false)
 
   const refresh = () => {
     api.getTestCase(tid).then(setTest).catch((e) => setError(String(e)))
@@ -51,10 +54,21 @@ export default function TestPage() {
       <div className="page-head">
         <button className="secondary" onClick={() => navigate(`/projects/${pid}`)}>← 项目</button>
         <h1 style={{ margin: 0 }}>#{test.id} {test.name}</h1>
+        <span className="muted" style={{ fontSize: 12 }}>v{test.revision}</span>
+        <Button onClick={() => setEditing(true)}>编辑</Button>
         <button onClick={runTest} disabled={starting || hasRunning}>
           {starting ? '启动中…' : '▶ Run Test'}
         </button>
       </div>
+
+      {editing && (
+        <TestCaseForm
+          projectId={pid}
+          existing={test}
+          onUpdated={() => { setEditing(false); refresh() }}
+          onCancel={() => setEditing(false)}
+        />
+      )}
 
       {error && <div className="card" style={{ color: 'var(--red)' }}>{error}</div>}
 

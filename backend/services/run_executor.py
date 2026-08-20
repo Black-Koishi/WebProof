@@ -135,13 +135,35 @@ def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = 
         _running_runs.pop(run_id, None)
 
 
-def execute_run_in_batch(tc: dict, batch_id: int, cancel_event) -> None:
-    """批次内的一个 run：创建 run 记录（挂 batch_id）→ 执行（含取消检查）。"""
+def make_tc_snapshot(tc: dict) -> dict:
+    """运行时测试用例配置快照：Run 是不可变历史事实，保存当时的配置。
+
+    Test Case 可被编辑（产生新 revision），但已开始的 Run 永远引用这份快照。
+    """
+    return {
+        "revision": tc.get("revision", 1),
+        "name": tc["name"],
+        "start_url": tc["start_url"],
+        "goal": tc["goal"],
+        "assertions": tc.get("assertions") or [],
+        "max_steps": tc.get("max_steps", 25),
+        "timeout": tc.get("timeout", 120),
+    }
+
+
+def execute_run_in_batch(tc: dict, batch_id: int, cancel_event,
+                         timeout_override: int | None = None) -> None:
+    """批次内的一个 run：应用批次 timeout 覆盖 → 快照落库 → 执行（含取消检查）。"""
+    tc = dict(tc)
+    if timeout_override:
+        tc["timeout"] = timeout_override
+    snapshot = json.dumps(make_tc_snapshot(tc), ensure_ascii=False)
+
     def _insert(conn):
         cur = conn.execute(
-            "INSERT INTO runs (test_case_id, batch_id, status, started_at) "
-            "VALUES (?, ?, 'running', ?)",
-            (tc["id"], batch_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            "INSERT INTO runs (test_case_id, batch_id, status, started_at, tc_snapshot_json) "
+            "VALUES (?, ?, 'running', ?, ?)",
+            (tc["id"], batch_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), snapshot),
         )
         return cur.lastrowid
     run_id = db.write(_insert)

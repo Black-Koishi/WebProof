@@ -1,41 +1,50 @@
 import { useState } from 'react'
-import { Button, Input, InputNumber, Modal, Select, Space } from 'antd'
-import { api, AssertionInput } from '../api'
+import { Alert, Button, Input, InputNumber, Modal, Select, Space } from 'antd'
+import { api, AssertionInput, TestCaseDetail } from '../api'
 
 const EMPTY_ASSERTION: AssertionInput = { kind: 'url_contains', target: '' }
 
 interface Props {
   projectId: number
-  onCreated: (tcId: number) => void
+  existing?: TestCaseDetail | null  // 编辑模式：预填充 + 保存走 PUT（自动产生新版本）
+  onCreated?: (tcId: number) => void
+  onUpdated?: () => void
   onCancel: () => void
 }
 
-/** 新增测试用例弹窗：名称 / start_url（可留空）/ 目标 / 可选硬断言 / 护栏参数 */
-export default function TestCaseForm({ projectId, onCreated, onCancel }: Props) {
+/** 测试用例表单弹窗：新建 / 编辑（编辑只影响未来运行，历史 Run 保留运行时快照） */
+export default function TestCaseForm({ projectId, existing, onCreated, onUpdated, onCancel }: Props) {
   const [form, setForm] = useState({
-    name: '',
-    start_url: '',
-    goal: '',
-    max_steps: 25,
-    timeout: 120,
+    name: existing?.name ?? '',
+    start_url: existing?.start_url ?? '',
+    goal: existing?.goal ?? '',
+    max_steps: existing?.max_steps ?? 25,
+    timeout: existing?.timeout ?? 120,
   })
-  const [assertions, setAssertions] = useState<AssertionInput[]>([])
+  const [assertions, setAssertions] = useState<AssertionInput[]>(
+    existing ? existing.assertions.map((a) => ({ ...a })) : [],
+  )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
-  const createTestCase = async () => {
+  const save = async () => {
     if (!form.name.trim() || !form.goal.trim()) {
       setError('名称 / 测试目标 必填')
       return
     }
     setSaving(true)
     try {
-      const tc = await api.createTestCase({
-        project_id: projectId,
+      const payload = {
         ...form,
         assertions: assertions.filter((a) => a.target.trim() !== ''),
-      })
-      onCreated(tc.id)
+      }
+      if (existing) {
+        await api.updateTestCase(existing.id, payload)
+        onUpdated?.()
+      } else {
+        const tc = await api.createTestCase({ project_id: projectId, ...payload })
+        onCreated?.(tc.id)
+      }
     } catch (e) {
       setError(String(e))
     } finally {
@@ -45,17 +54,24 @@ export default function TestCaseForm({ projectId, onCreated, onCancel }: Props) 
 
   return (
     <Modal
-      title="新增测试用例"
+      title={existing ? '编辑测试用例' : '新增测试用例'}
       open
-      onOk={createTestCase}
+      onOk={save}
       onCancel={onCancel}
-      okText={saving ? '创建中…' : '保存'}
+      okText={saving ? '保存中…' : '保存'}
       cancelText="取消"
       confirmLoading={saving}
       width={640}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {error && <div style={{ color: 'var(--red)' }}>{error}</div>}
+        {existing && (
+          <Alert
+            type="info"
+            showIcon
+            message={`当前版本 v${existing.revision}。修改只影响未来运行，已完成的测试将保留运行时的配置。`}
+          />
+        )}
+        {error && <Alert type="error" message={error} showIcon />}
 
         <div>
           <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>名称 *</div>

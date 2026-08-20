@@ -16,10 +16,12 @@ from backend.services import run_executor
 class BatchContext:
     """一个批次的执行上下文（调度状态只存内存，进程重启即失，可接受）。"""
 
-    def __init__(self, batch_id: int, tc_list: list[dict], concurrency: int):
+    def __init__(self, batch_id: int, tc_list: list[dict], concurrency: int,
+                 timeout_override: int | None = None):
         self.batch_id = batch_id
         self.tc_list = tc_list
         self.concurrency = max(1, concurrency)
+        self.timeout_override = timeout_override
         self.cancel_event = threading.Event()
         self.finished = 0
 
@@ -28,9 +30,10 @@ _batches: dict[int, BatchContext] = {}
 _lock = threading.Lock()
 
 
-def start_batch(batch_id: int, tc_list: list[dict], concurrency: int) -> None:
+def start_batch(batch_id: int, tc_list: list[dict], concurrency: int,
+                timeout_override: int | None = None) -> None:
     """启动批次调度线程（并发派发每个 tc 一个 run）。"""
-    ctx = BatchContext(batch_id, tc_list, concurrency)
+    ctx = BatchContext(batch_id, tc_list, concurrency, timeout_override)
     with _lock:
         _batches[batch_id] = ctx
     t = threading.Thread(target=_run_batch, args=(ctx,), daemon=True)
@@ -56,7 +59,10 @@ def _run_batch(ctx: BatchContext) -> None:
         """单个用例：跑一个 run（可被取消事件中断）。"""
         try:
             if not ctx.cancel_event.is_set():
-                run_executor.execute_run_in_batch(tc, ctx.batch_id, ctx.cancel_event)
+                run_executor.execute_run_in_batch(
+                    tc, ctx.batch_id, ctx.cancel_event,
+                    timeout_override=ctx.timeout_override,
+                )
         finally:
             with _lock:
                 ctx.finished += 1
