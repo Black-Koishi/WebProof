@@ -9,8 +9,8 @@ import StatusBadge from '../components/StatusBadge'
 export default function Dashboard() {
   const navigate = useNavigate()
   const [projects, setProjects] = useState<ProjectOverview[]>([])
-  const [runs, setRuns] = useState<Run[]>([])
-  const [batches, setBatches] = useState<Batch[]>([])
+  const [allRuns, setAllRuns] = useState<Run[]>([])
+  const [allBatches, setAllBatches] = useState<Batch[]>([])
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -23,8 +23,8 @@ export default function Dashboard() {
         const bs = await api.listBatches()
         if (!stopped) {
           setProjects(overs.filter((o): o is ProjectOverview => o != null))
-          setRuns(rs.slice(0, 12))
-          setBatches(bs.slice(0, 6))
+          setAllRuns(rs)
+          setAllBatches(bs)
         }
       } catch (e) {
         if (!stopped) setError(String(e))
@@ -38,11 +38,10 @@ export default function Dashboard() {
     }
   }, [])
 
-  const totalCases = projects.reduce((s, p) => s + p.test_cases.length, 0)
-  const totalRuns = projects.reduce((s, p) => s + (p.runs_total ?? 0), 0)
-  const passedRuns = projects.reduce((s, p) => s + (p.runs_passed ?? 0), 0)
-  const runningCount = runs.filter((r) => r.status === 'running').length
-  const passRate = totalRuns > 0 ? `${Math.round((passedRuns / totalRuns) * 100)}%` : '—'
+  const runningBatches = allBatches.filter((b) => b.status === 'running').length
+  const runningRuns = allRuns.filter((r) => r.status === 'running').length
+  const recentBatches = allBatches.slice(0, 6)
+  const recentRuns = allRuns.slice(0, 12)
 
   return (
     <div>
@@ -54,19 +53,18 @@ export default function Dashboard() {
       {error && <div className="card" style={{ color: 'var(--red)' }}>{error}</div>}
 
       <div className="kpi-row">
-        <KpiCard label="项目" value={projects.length} />
-        <KpiCard label="测试用例" value={totalCases} />
-        <KpiCard label="运行中" value={runningCount} />
-        <KpiCard label="全局通过率" value={passRate} />
+        <KpiCard label="项目" value={projects.length} onClick={() => navigate('/projects')} />
+        <KpiCard label="运行中批次" value={runningBatches} />
+        <KpiCard label="运行中样例" value={runningRuns} />
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
         <div className="card">
           <h3 style={{ margin: '0 0 8px' }}>最近批次</h3>
-          {batches.length === 0 && <div className="muted">还没有批次</div>}
+          {recentBatches.length === 0 && <div className="muted">还没有批次</div>}
           <table>
             <tbody>
-              {batches.map((b) => (
+              {recentBatches.map((b) => (
                 <tr key={b.id} className="clickable" onClick={() => navigate(`/batches/${b.id}`)}>
                   <td style={{ width: 60 }} className="mono muted">#{b.id}</td>
                   <td>
@@ -88,10 +86,10 @@ export default function Dashboard() {
 
         <div className="card">
           <h3 style={{ margin: '0 0 8px' }}>最近运行</h3>
-          {runs.length === 0 && <div className="muted">还没有运行记录</div>}
+          {recentRuns.length === 0 && <div className="muted">还没有运行记录</div>}
           <table>
             <tbody>
-              {runs.map((r) => (
+              {recentRuns.map((r) => (
                 <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
                   <td style={{ width: 60 }} className="mono muted">#{r.id}</td>
                   <td>

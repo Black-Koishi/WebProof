@@ -214,6 +214,8 @@ a.link { color: var(--blue); cursor: pointer; text-decoration: underline; }
 }
 .kpi-value { font-size: 26px; font-weight: 700; }
 .kpi-label { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.clickable-card { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.clickable-card:hover { border-color: var(--blue); background: #22304a; }
 
 /* ── 进度条 ─────────────────────────────────── */
 .progress {
