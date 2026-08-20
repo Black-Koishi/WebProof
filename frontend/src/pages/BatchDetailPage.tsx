@@ -105,7 +105,7 @@ export default function BatchDetailPage() {
       </div>
 
       <div className="muted" style={{ fontSize: 12, marginBottom: 12 }}>
-        {batch.description && <div>描述：{batch.description}</div>}
+        {batch.description && <div>{batch.description}</div>}
         <div>并行度 {batch.concurrency} · {batch.project_name} · 创建 {batch.created_at}{batch.finished_at ? ` · 完成 ${batch.finished_at}` : ''}</div>
       </div>
 

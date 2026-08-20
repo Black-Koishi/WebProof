@@ -92,7 +92,6 @@ export default function RunDetailPage() {
           {isRunning && <span className="spinner" style={{ marginRight: 4 }} />}
           {STATUS_LABEL[run.status] ?? run.status}
         </span>
-        {isRunning && <span className="muted" style={{ fontSize: 12 }}>每 2s 轮询中…（过程实时展示）</span>}
       </div>
 
       <div className="card">
@@ -143,7 +142,7 @@ export default function RunDetailPage() {
 
       {/* 成功条件（硬断言，否决权） */}
       <div className="card">
-        <h3 style={{ margin: '0 0 8px' }}>成功条件（硬断言，代码执行，最高优先级）</h3>
+        <h3 style={{ margin: '0 0 8px' }}>成功条件</h3>
         {assertions.deterministic.length === 0 && (
           <div className="muted" style={{ fontSize: 13 }}>未配置（结果由 AI 语义判断决定）</div>
         )}

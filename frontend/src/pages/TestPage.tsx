@@ -99,7 +99,7 @@ export default function TestPage() {
       </div>
 
       <div className="card">
-        <h3 style={{ margin: '0 0 8px' }}>成功条件（Assertions）</h3>
+        <h3 style={{ margin: '0 0 8px' }}>成功条件</h3>
         {test.assertions.length === 0 && <div className="muted">未配置（结果由 AI 语义判断决定）</div>}
         <ul style={{ margin: 0, paddingLeft: 20 }}>
           {test.assertions.map((a, i) => (

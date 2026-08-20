@@ -106,7 +106,7 @@ export default function BatchFormDialog({ projectId, testCases, defaultName, onC
 
         <div>
           <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-            用例执行配置（可逐个覆盖；留空 = 用该用例当前默认值，不影响默认值本身）
+            用例执行配置
           </div>
           <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px 12px', maxHeight: 260, overflowY: 'auto' }}>
             <table style={{ border: 'none' }}>

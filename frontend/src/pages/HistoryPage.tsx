@@ -114,7 +114,6 @@ export default function HistoryPage() {
     <div>
       <div className="page-head">
         <h1 style={{ margin: 0 }}>历史记录</h1>
-        <span className="muted">已完成的测试 run（运行中的见仪表盘 / 批次），每 5s 自动刷新</span>
       </div>
 
       {error && <div className="card" style={{ color: 'var(--red)' }}>{error}</div>}

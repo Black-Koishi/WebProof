@@ -69,7 +69,6 @@ export default function BatchesPage() {
     <div>
       <div className="page-head">
         <h1 style={{ margin: 0 }}>运行中心</h1>
-        <span className="muted">以批次为主导（并行执行），每 3s 自动刷新</span>
       </div>
 
       {error && <div className="card" style={{ color: 'var(--red)' }}>{error}</div>}

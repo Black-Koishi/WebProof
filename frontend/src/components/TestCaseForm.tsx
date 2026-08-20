@@ -84,7 +84,7 @@ export default function TestCaseForm({ projectId, existing, onCreated, onUpdated
 
         <div>
           <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>
-            start_url（相对网站地址的路径，留空 = 测试网站根地址）
+            start_url（留空 = 网站根地址）
           </div>
           <Input
             value={form.start_url}
@@ -105,7 +105,7 @@ export default function TestCaseForm({ projectId, existing, onCreated, onUpdated
 
         <div>
           <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-            成功条件（可选，默认空；硬断言由代码执行，在最终结果上拥有否决权）
+            成功条件（可选）
           </div>
           {assertions.map((a, i) => (
             <Space key={i} style={{ display: 'flex', marginBottom: 6 }}>

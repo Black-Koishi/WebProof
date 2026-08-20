@@ -99,7 +99,6 @@ export default function Dashboard() {
     <div className="page-fill">
       <div className="page-head">
         <h1 style={{ margin: 0 }}>仪表盘</h1>
-        <span className="muted">全局概览，每 3s 自动刷新</span>
       </div>
 
       {error && <div className="card" style={{ color: 'var(--red)' }}>{error}</div>}
