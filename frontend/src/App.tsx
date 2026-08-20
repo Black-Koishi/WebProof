@@ -18,7 +18,8 @@ export default function App() {
   return (
     <Routes>
       <Route element={<Layout />}>
-        <Route path="/" element={<Dashboard />} />
+        <Route path="/" element={<ProjectsPage />} />
+        <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/batches" element={<BatchesPage />} />
         <Route path="/batches/:batchId" element={<BatchDetailPage />} />
         <Route path="/runs" element={<HistoryPage />} />
@@ -26,7 +27,7 @@ export default function App() {
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/projects/:projectId/tests/:testId" element={<TestPage />} />
         <Route path="/projects/:projectId" element={<ProjectRedirect />} />
-        <Route path="*" element={<Dashboard />} />
+        <Route path="*" element={<ProjectsPage />} />
       </Route>
     </Routes>
   )

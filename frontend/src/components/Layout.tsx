@@ -3,7 +3,7 @@ import { Bot, FolderKanban, History, LayoutDashboard, ListChecks } from 'lucide-
 
 const NAV = [
   { to: '/projects', label: '项目', icon: FolderKanban, end: false },
-  { to: '/', label: '仪表盘', icon: LayoutDashboard, end: true },
+  { to: '/dashboard', label: '仪表盘', icon: LayoutDashboard, end: true },
   { to: '/batches', label: '运行中心', icon: ListChecks, end: false },
   { to: '/runs', label: '历史记录', icon: History, end: false },
 ]
