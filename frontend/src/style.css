@@ -306,6 +306,26 @@ tr.clickable:hover { background: rgba(59, 130, 246, 0.08); }
 /* 分栏内卡片去掉默认下边距，左右两栏底部对齐 */
 .projects-layout .card { margin-bottom: 0; }
 
+/* 仪表盘面板：撑满页面，内部表格滚动 */
+.dash-panels {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.dash-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-bottom: 0;
+}
+.dash-panel .table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 /* 暗色细滚动条（与整体风格匹配） */
 .proj-list-scroll::-webkit-scrollbar,
 .table-wrap::-webkit-scrollbar {

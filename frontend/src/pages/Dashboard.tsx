@@ -96,7 +96,7 @@ export default function Dashboard() {
   ]
 
   return (
-    <div>
+    <div className="page-fill">
       <div className="page-head">
         <h1 style={{ margin: 0 }}>仪表盘</h1>
         <span className="muted">全局概览，每 3s 自动刷新</span>
@@ -110,31 +110,35 @@ export default function Dashboard() {
         <KpiCard label="运行中样例" value={runningRuns} />
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-        <div className="card">
+      <div className="dash-panels">
+        <div className="card dash-panel">
           <h3 style={{ margin: '0 0 8px' }}>最近批次</h3>
-          <Table
-            size="small"
-            columns={batchColumns}
-            dataSource={recentBatches}
-            rowKey="id"
-            pagination={false}
-            locale={{ emptyText: '还没有批次' }}
-            onRow={(b) => ({ onClick: () => navigate(`/batches/${b.id}`), style: { cursor: 'pointer' } })}
-          />
+          <div className="table-wrap">
+            <Table
+              size="small"
+              columns={batchColumns}
+              dataSource={recentBatches}
+              rowKey="id"
+              pagination={false}
+              locale={{ emptyText: '还没有批次' }}
+              onRow={(b) => ({ onClick: () => navigate(`/batches/${b.id}`), style: { cursor: 'pointer' } })}
+            />
+          </div>
         </div>
 
-        <div className="card">
+        <div className="card dash-panel">
           <h3 style={{ margin: '0 0 8px' }}>最近运行</h3>
-          <Table
-            size="small"
-            columns={runColumns}
-            dataSource={recentRuns}
-            rowKey="id"
-            pagination={false}
-            locale={{ emptyText: '还没有运行记录' }}
-            onRow={(r) => ({ onClick: () => navigate(`/runs/${r.id}`), style: { cursor: 'pointer' } })}
-          />
+          <div className="table-wrap">
+            <Table
+              size="small"
+              columns={runColumns}
+              dataSource={recentRuns}
+              rowKey="id"
+              pagination={false}
+              locale={{ emptyText: '还没有运行记录' }}
+              onRow={(r) => ({ onClick: () => navigate(`/runs/${r.id}`), style: { cursor: 'pointer' } })}
+            />
+          </div>
         </div>
       </div>
     </div>
