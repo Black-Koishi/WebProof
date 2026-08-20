@@ -124,7 +124,7 @@ export default function ProjectsPage() {
   ]
 
   return (
-    <div>
+    <div className="page-fill">
       <div className="page-head">
         <h1 style={{ margin: 0 }}>项目</h1>
         <Button type="primary" onClick={() => setShowForm(true)}>+ New Project</Button>
@@ -161,26 +161,28 @@ export default function ProjectsPage() {
         {/* 左侧：项目列表 */}
         <div className="card proj-list">
           <h3 style={{ margin: '0 0 8px', fontSize: 13 }}>项目（{projects.length}）</h3>
-          {projects.length === 0 && <div className="muted" style={{ fontSize: 12 }}>还没有项目，点上方 + New Project</div>}
-          {projects.map((p) => {
-            const rate = p.runs_total > 0 ? Math.round((p.runs_passed / p.runs_total) * 100) : null
-            return (
-              <div
-                key={p.id}
-                className={`proj-item ${p.id === selectedId ? 'active' : ''}`}
-                onClick={() => selectProject(p.id)}
-              >
-                <span className="grow" style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {p.name}
-                </span>
-                {rate == null ? (
-                  <span className="muted" style={{ fontSize: 12 }}>—</span>
-                ) : (
-                  <span style={{ fontSize: 13, fontWeight: 700, color: rateColor(rate) }}>{rate}%</span>
-                )}
-              </div>
-            )
-          })}
+          <div className="proj-list-scroll">
+            {projects.length === 0 && <div className="muted" style={{ fontSize: 12 }}>还没有项目，点上方 + New Project</div>}
+            {projects.map((p) => {
+              const rate = p.runs_total > 0 ? Math.round((p.runs_passed / p.runs_total) * 100) : null
+              return (
+                <div
+                  key={p.id}
+                  className={`proj-item ${p.id === selectedId ? 'active' : ''}`}
+                  onClick={() => selectProject(p.id)}
+                >
+                  <span className="grow" style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {p.name}
+                  </span>
+                  {rate == null ? (
+                    <span className="muted" style={{ fontSize: 12 }}>—</span>
+                  ) : (
+                    <span style={{ fontSize: 13, fontWeight: 700, color: rateColor(rate) }}>{rate}%</span>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         </div>
 
         {/* 右侧：选中项目详情 */}
@@ -215,25 +217,28 @@ export default function ProjectsPage() {
                 <Button onClick={() => setShowTestCaseForm(true)}>+ New Test</Button>
               </div>
 
-              <Table
-                columns={columns}
-                dataSource={selectedProject.test_cases}
-                rowKey="id"
-                size="middle"
-                pagination={false}
-                locale={{ emptyText: '还没有测试，点上方 + New Test 创建' }}
-                rowSelection={{
-                  selectedRowKeys: [...selected],
-                  onChange: (keys) => setSelected(new Set(keys as number[])),
-                }}
-                onRow={(tc) => ({
-                  onClick: (e) => {
-                    if ((e.target as HTMLElement).closest('.ant-table-selection-column')) return
-                    navigate(`/projects/${selectedProject.id}/tests/${tc.id}`)
-                  },
-                  style: { cursor: 'pointer' },
-                })}
-              />
+              <div className="table-wrap">
+                <Table
+                  columns={columns}
+                  dataSource={selectedProject.test_cases}
+                  rowKey="id"
+                  size="middle"
+                  pagination={false}
+                  sticky
+                  locale={{ emptyText: '还没有测试，点上方 + New Test 创建' }}
+                  rowSelection={{
+                    selectedRowKeys: [...selected],
+                    onChange: (keys) => setSelected(new Set(keys as number[])),
+                  }}
+                  onRow={(tc) => ({
+                    onClick: (e) => {
+                      if ((e.target as HTMLElement).closest('.ant-table-selection-column')) return
+                      navigate(`/projects/${selectedProject.id}/tests/${tc.id}`)
+                    },
+                    style: { cursor: 'pointer' },
+                  })}
+                />
+              </div>
             </>
           ) : (
             <div className="card muted">选择左侧项目查看详情</div>
