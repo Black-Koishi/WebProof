@@ -64,7 +64,7 @@ export default function Dashboard() {
     { title: '项目', dataIndex: 'project_name', width: 140, render: (p: string | undefined) => p ?? '—' },
     {
       title: '开始时间', dataIndex: 'started_at', width: 200,
-      sorter: (a, b) => a.started_at.localeCompare(b.started_at),
+      sorter: (a, b) => (a.started_at ?? '').localeCompare(b.started_at ?? ''),
       filterDropdown: ({ confirm, clearFilters }) => (
         <div style={{ padding: 8, background: '#1e293b', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
           <RangePicker
@@ -80,10 +80,11 @@ export default function Dashboard() {
       ),
       onFilter: (_, record) => {
         if (!timeRange) return true
+        if (!record.started_at) return false
         const t = dayjs(record.started_at)
         return t.isAfter(timeRange[0].startOf('day')) && t.isBefore(timeRange[1].endOf('day'))
       },
-      render: (t: string) => <span className="mono" style={{ fontSize: 11 }}>{t}</span>,
+      render: (t: string | null) => <span className="mono" style={{ fontSize: 11 }}>{t ?? '—'}</span>,
     },
     {
       title: '耗时', dataIndex: 'duration', width: 130,
