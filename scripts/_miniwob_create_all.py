@@ -11,11 +11,12 @@ HTML_DIR = Path(r"D:\projects\miniwob-plusplus\miniwob\html\miniwob")
 # 因此统一用动态 goal——agent 以页面顶部 #query 指令为准，以 reward 结算为完成信号。
 DYNAMIC_GOAL = (
     "完成页面上的任务：页面顶部会显示任务指令（英文句子，如 "
-    "\"Click on the 'submit' button.\"），请阅读指令并按它完成相应操作；"
-    "任务完成后页面会显示结算结果（Last reward），确认后结束。"
-    "硬性约定：页面结算区若显示 Last reward 为 -1（负分，如 -1.00），"
-    "表示任务已被判负、本轮未通过——必须立即 finish 并给 verdict=FAIL，"
-    "不要再继续任何操作。"
+    "\"Click on the 'submit' button.\"），请阅读指令并按它完成相应操作。"
+    "硬性约定（以页面结算区 Last reward 为准，一旦出现就立即结束，不要再继续操作）："
+    "若 Last reward 显示大于 0 的正数（如 0.98、1.00），说明任务已成功通过，"
+    "立即 finish 并给 verdict=PASS；"
+    "若 Last reward 显示 -1（负分，如 -1.00），说明任务已判负、本轮未通过，"
+    "立即 finish 并给 verdict=FAIL。"
 )
 
 
