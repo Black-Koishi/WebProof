@@ -2,17 +2,20 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Button, Popconfirm } from 'antd'
 import { api, BatchDetail } from '../api'
+import CasePanel from '../components/CasePanel'
+import Elapsed from '../components/Elapsed'
 import ProgressBar from '../components/ProgressBar'
 import StatusBadge from '../components/StatusBadge'
 
-const BATCH_STATUS_LABEL: Record<string, string> = {
-  running: '运行中',
-  passed: '通过',
-  partial: '部分通过',
-  cancelled: '已取消',
+const CASE_MARK: Record<string, { icon: string; cls: string }> = {
+  passed: { icon: '✓', cls: 'ok' },
+  failed: { icon: '✗', cls: 'bad' },
+  error: { icon: '✗', cls: 'bad' },
+  review: { icon: '?', cls: 'warn' },
+  running: { icon: '●', cls: 'running' },
 }
 
-/** 批次详情：sticky 进度头 + 子 run 列表 + 取消 / 重跑未通过 */
+/** 批次详情：左侧用例执行列表 + 右侧选中 Case 的实时/结果面板 */
 export default function BatchDetailPage() {
   const navigate = useNavigate()
   const { batchId } = useParams()
@@ -20,6 +23,8 @@ export default function BatchDetailPage() {
   const [batch, setBatch] = useState<BatchDetail | null>(null)
   const [error, setError] = useState('')
   const [cancelling, setCancelling] = useState(false)
+  const [selectedRunId, setSelectedRunId] = useState<number | null>(null)
+  const [userLocked, setUserLocked] = useState(false)
 
   useEffect(() => {
     let stopped = false
@@ -42,6 +47,15 @@ export default function BatchDetailPage() {
     }
   }, [bid])
 
+  // 默认选中：第一个 RUNNING；没有则选最近（最后一个）。用户手动点击后锁定，不被状态变化抢焦点。
+  useEffect(() => {
+    if (userLocked || !batch || batch.runs.length === 0) return
+    if (selectedRunId && batch.runs.some((r) => r.id === selectedRunId && r.status === 'running')) return
+    const running = batch.runs.find((r) => r.status === 'running')
+    const target = running ?? batch.runs[batch.runs.length - 1]
+    if (target && target.id !== selectedRunId) setSelectedRunId(target.id)
+  }, [batch, userLocked, selectedRunId])
+
   const cancel = async () => {
     setCancelling(true)
     try {
@@ -58,32 +72,32 @@ export default function BatchDetailPage() {
 
   const runs = batch.runs
   const done = runs.filter((r) => r.status !== 'running').length
-  const passed = runs.filter((r) => r.status === 'passed').length
   const isRunning = batch.status === 'running'
+  const dist = (s: string) => runs.filter((r) => r.status === s).length
   const notPassed = runs.filter((r) => r.status === 'failed' || r.status === 'review')
-  const canRerun = !isRunning && notPassed.length > 0
 
   return (
     <div>
       <div className="page-head" style={{ position: 'sticky', top: 0, background: 'var(--bg)', paddingTop: 12, zIndex: 10 }}>
-        <button className="secondary" onClick={() => navigate('/batches')}>← 批次</button>
+        <button className="secondary" onClick={() => navigate('/batches')}>← 运行中心</button>
         <h1 style={{ margin: 0, fontSize: 18 }}>{batch.name}</h1>
         <StatusBadge status={batch.status} />
-        <span className="muted" style={{ fontSize: 12 }}>
-          {BATCH_STATUS_LABEL[batch.status] ?? batch.status}
+        <span className="dist">
+          <b style={{ color: 'var(--green)' }}>{dist('passed')} PASS</b>
+          {' · '}<b style={{ color: 'var(--red)' }}>{dist('failed')} FAIL</b>
+          {' · '}<b style={{ color: 'var(--amber)' }}>{dist('review')} REVIEW</b>
+          {' · '}<b style={{ color: 'var(--blue)' }}>{dist('running')} RUNNING</b>
         </span>
-        <div className="row" style={{ flex: 1, gap: 8, minWidth: 180 }}>
+        <div className="row" style={{ flex: 1, gap: 8, minWidth: 160 }}>
           <ProgressBar value={done} max={runs.length} />
-          <span className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-            {done}/{runs.length}
-          </span>
+          <span className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{done} / {runs.length}</span>
         </div>
         {isRunning && (
           <Popconfirm title="确定取消该批次？正在运行的测试会立即中断。" onConfirm={cancel}>
             <Button danger loading={cancelling}>取消批次</Button>
           </Popconfirm>
         )}
-        {canRerun && (
+        {!isRunning && notPassed.length > 0 && (
           <Button type="primary" onClick={() => navigate(`/projects/${batch.project_id}?rerun=${batch.id}`)}>
             ↻ 重跑未通过 ({notPassed.length})
           </Button>
@@ -92,36 +106,40 @@ export default function BatchDetailPage() {
 
       <div className="muted" style={{ fontSize: 12, marginBottom: 12 }}>
         {batch.description && <div>描述：{batch.description}</div>}
-        <div>
-          并行度 {batch.concurrency} · 通过 {passed} · 创建 {batch.created_at}
-          {batch.finished_at ? ` · 完成 ${batch.finished_at}` : ''}
-        </div>
+        <div>并行度 {batch.concurrency} · {batch.project_name} · 创建 {batch.created_at}{batch.finished_at ? ` · 完成 ${batch.finished_at}` : ''}</div>
       </div>
 
-      <div className="card">
-        <h3 style={{ margin: '0 0 8px' }}>子 Run（{runs.length}）</h3>
-        <table>
-          <thead>
-            <tr>
-              <th style={{ width: 60 }}>Run</th>
-              <th>测试用例</th>
-              <th style={{ width: 110 }}>状态</th>
-              <th style={{ width: 90 }}>耗时</th>
-              <th>失败原因</th>
-            </tr>
-          </thead>
-          <tbody>
-            {runs.map((r) => (
-              <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
-                <td className="mono muted">#{r.id}</td>
-                <td>{r.test_case_name}</td>
-                <td><StatusBadge status={r.status} /></td>
-                <td className="muted">{r.duration != null ? `${r.duration}s` : '…'}</td>
-                <td className="muted" style={{ fontSize: 12 }}>{r.fail_reason || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="batch-layout">
+        <div className="card batch-cases">
+          <h3 style={{ margin: '0 0 8px', fontSize: 13 }}>Test Cases（{runs.length}）</h3>
+          {runs.map((r) => {
+            const mark = CASE_MARK[r.status] ?? { icon: '·', cls: '' }
+            const active = r.id === selectedRunId
+            return (
+              <div
+                key={r.id}
+                className={`batch-case ${active ? 'active' : ''}`}
+                onClick={() => { setSelectedRunId(r.id); setUserLocked(true) }}
+              >
+                <span className={`case-mark ${mark.cls}`}>{mark.icon}</span>
+                <span className="grow" style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {r.test_case_name}
+                </span>
+                {r.status === 'running'
+                  ? <Elapsed since={r.started_at ?? batch.created_at} />
+                  : <span className="muted" style={{ fontSize: 12 }}>{r.duration != null ? `${r.duration}s` : '—'}</span>}
+              </div>
+            )
+          })}
+        </div>
+
+        <div className="card batch-detail">
+          {selectedRunId != null ? (
+            <CasePanel key={selectedRunId} runId={selectedRunId} />
+          ) : (
+            <div className="muted">选择左侧用例查看执行详情</div>
+          )}
+        </div>
       </div>
     </div>
   )

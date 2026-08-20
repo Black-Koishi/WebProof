@@ -82,6 +82,7 @@ export interface RunStep {
 export interface Run {
   id: number
   test_case_id: number
+  batch_id?: number
   status: 'running' | 'passed' | 'failed' | 'error' | 'review'
   started_at: string
   finished_at: string | null

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AgentResult, api, Run } from '../api'
 import PlanProgress from '../components/PlanProgress'
 import Shot from '../components/Shot'
@@ -73,7 +73,13 @@ export default function RunDetailPage() {
   return (
     <div>
       <div className="row" style={{ marginBottom: 16 }}>
-        <button className="secondary" onClick={() => navigate(-1)}>← 返回</button>
+        {run.batch_id != null ? (
+          <Link to={`/batches/${run.batch_id}`} className="link" style={{ fontSize: 13 }}>
+            ← 返回 Batch #{run.batch_id}
+          </Link>
+        ) : (
+          <button className="secondary" onClick={() => navigate(-1)}>← 返回</button>
+        )}
         <span className="muted">Test Run #{run.id}</span>
         <span className={`badge ${run.status}`}>
           {isRunning && <span className="spinner" style={{ marginRight: 4 }} />}

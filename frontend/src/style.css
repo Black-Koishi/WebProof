@@ -250,3 +250,94 @@ tr.clickable:hover { background: rgba(59, 130, 246, 0.08); }
   font-size: 12px;
   white-space: nowrap;
 }
+
+/* ── 批次详情：左右分栏 ─────────────────────── */
+.batch-layout {
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.batch-cases { padding: 12px; }
+.batch-case {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.batch-case:hover { background: rgba(59, 130, 246, 0.08); }
+.batch-case.active {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: var(--blue);
+}
+.case-mark { width: 16px; text-align: center; font-size: 13px; font-weight: 700; }
+.case-mark.ok { color: var(--green); }
+.case-mark.bad { color: var(--red); }
+.case-mark.warn { color: var(--amber); }
+.case-mark.running { color: var(--blue); animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: 0.35; } }
+
+.batch-detail { min-height: 420px; }
+.dist { font-size: 12px; }
+
+/* ── Case 面板 ──────────────────────────────── */
+.agent-now {
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+
+/* ── Agent 时间线 ───────────────────────────── */
+.agent-timeline {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  background: #0b1220;
+}
+.tl-step {
+  padding: 6px 4px;
+  border-left: 2px solid var(--border);
+  margin-left: 10px;
+  padding-left: 10px;
+}
+.tl-step.failed { border-left-color: var(--red); }
+.tl-step.recover { border-left-color: var(--amber); }
+.tl-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.tl-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--blue);
+}
+.tl-icon.tl-bad { color: var(--red); }
+.tl-recover {
+  font-size: 11px;
+  color: var(--amber);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+.tl-think {
+  font-size: 12px;
+  color: var(--blue);
+  margin-top: 3px;
+}
