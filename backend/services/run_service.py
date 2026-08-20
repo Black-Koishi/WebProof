@@ -29,14 +29,15 @@ def recover_interrupted_runs() -> int:
 
 
 # ── Project ──────────────────────────────────────────
-def create_project(name: str, base_url: str = "http://localhost:8000") -> dict:
-    """创建项目（name + base_url），返回带 id 的字典。"""
+def create_project(name: str, base_url: str = "http://localhost:8000", description: str = "") -> dict:
+    """创建项目（name + description + base_url），返回带 id 的字典。"""
     def _insert(conn):
         """写入一行并返回自增 id。"""
-        cur = conn.execute("INSERT INTO projects (name, base_url) VALUES (?, ?)", (name, base_url))
+        cur = conn.execute("INSERT INTO projects (name, description, base_url) VALUES (?, ?, ?)",
+                           (name, description, base_url))
         return cur.lastrowid
     pid = db.write(_insert)
-    return {"id": pid, "name": name, "base_url": base_url}
+    return {"id": pid, "name": name, "description": description, "base_url": base_url}
 
 
 def list_projects() -> list[dict]:
@@ -179,8 +180,10 @@ def list_runs(test_case_id: Optional[int] = None) -> list[dict]:
         """查询 run 列表（倒序，可选按 test_case 过滤）。"""
         sql = (
             "SELECT r.id, r.test_case_id, r.status, r.started_at, r.finished_at, r.duration, "
-            "r.metrics_json, r.fail_reason, tc.name AS test_case_name "
+            "r.metrics_json, r.fail_reason, tc.name AS test_case_name, tc.goal AS goal, "
+            "p.name AS project_name "
             "FROM runs r JOIN test_cases tc ON tc.id = r.test_case_id "
+            "JOIN projects p ON p.id = tc.project_id "
         )
         params: tuple = ()
         if test_case_id is not None:
@@ -213,11 +216,14 @@ def get_project_overview(project_id: int) -> Optional[dict]:
             (project_id,),
         ).fetchall()
         d["test_cases"] = [dict(r) for r in tcs]
+        # 通过率按「每个测试用例的最终状态」算（最近一次 run），
+        # 而不是按全部 run 记录统计（同一用例的多次 run 会重复计数）
         stats = conn.execute(
             "SELECT "
             "COUNT(*) AS total, "
-            "SUM(CASE WHEN status = 'passed' THEN 1 ELSE 0 END) AS passed "
-            "FROM runs WHERE test_case_id IN (SELECT id FROM test_cases WHERE project_id = ?)",
+            "SUM(CASE WHEN (SELECT status FROM runs WHERE test_case_id = tc.id "
+            "              ORDER BY id DESC LIMIT 1) = 'passed' THEN 1 ELSE 0 END) AS passed "
+            "FROM test_cases tc WHERE tc.project_id = ?",
             (project_id,),
         ).fetchone()
         d["runs_total"] = stats["total"] or 0

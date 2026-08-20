@@ -1,19 +1,23 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Button, DatePicker, InputNumber, Space, Table } from 'antd'
+import type { ColumnsType } from 'antd/es/table'
+import dayjs, { Dayjs } from 'dayjs'
 import { api, ProjectOverview, Run } from '../api'
 import KpiCard from '../components/KpiCard'
 import StatusBadge from '../components/StatusBadge'
 
-const STATUS_OPTIONS = ['running', 'passed', 'failed', 'review', 'error']
+const { RangePicker } = DatePicker
 
-/** 运行中心（首页）：全局 KPI + 跨项目 run 表格（前端过滤） */
+/** 运行中心（首页）：全局 KPI + 跨项目 run 表格（antd：排序/筛选/分页） */
 export default function Dashboard() {
   const navigate = useNavigate()
   const [projects, setProjects] = useState<ProjectOverview[]>([])
   const [runs, setRuns] = useState<Run[]>([])
   const [error, setError] = useState('')
-  const [statusFilter, setStatusFilter] = useState<Set<string>>(new Set())
-  const [q, setQ] = useState('')
+  const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs] | null>(null)
+  const [durMin, setDurMin] = useState<number | null>(null)
+  const [durMax, setDurMax] = useState<number | null>(null)
 
   useEffect(() => {
     let stopped = false
@@ -44,18 +48,80 @@ export default function Dashboard() {
   const runningCount = runs.filter((r) => r.status === 'running').length
   const passRate = totalRuns > 0 ? `${Math.round((passedRuns / totalRuns) * 100)}%` : '—'
 
-  const toggleStatus = (s: string) => {
-    const next = new Set(statusFilter)
-    if (next.has(s)) next.delete(s)
-    else next.add(s)
-    setStatusFilter(next)
-  }
-
-  const filtered = runs.filter((r) => {
-    if (statusFilter.size && !statusFilter.has(r.status)) return false
-    if (q && !(r.test_case_name ?? '').toLowerCase().includes(q.toLowerCase())) return false
-    return true
-  })
+  const columns: ColumnsType<Run> = [
+    {
+      title: 'Run', dataIndex: 'id', width: 70,
+      render: (id: number) => <span className="mono muted">#{id}</span>,
+    },
+    {
+      title: '测试用例', dataIndex: 'test_case_name', width: 180,
+      render: (name: string | undefined, r) => name ?? `TestCase #${r.test_case_id}`,
+    },
+    {
+      title: '目标', dataIndex: 'goal', ellipsis: true,
+      render: (g: string | undefined) => <span className="muted" style={{ fontSize: 12 }}>{g ?? '—'}</span>,
+    },
+    { title: '项目', dataIndex: 'project_name', width: 140, render: (p: string | undefined) => p ?? '—' },
+    {
+      title: '开始时间', dataIndex: 'started_at', width: 200,
+      sorter: (a, b) => a.started_at.localeCompare(b.started_at),
+      filterDropdown: ({ confirm, clearFilters }) => (
+        <div style={{ padding: 8, background: '#1e293b', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <RangePicker
+            showTime
+            value={timeRange}
+            onChange={(v) => setTimeRange((v as [Dayjs, Dayjs] | null) ?? null)}
+          />
+          <Space>
+            <Button size="small" type="primary" onClick={() => confirm()}>确定</Button>
+            <Button size="small" onClick={() => { setTimeRange(null); clearFilters?.() }}>重置</Button>
+          </Space>
+        </div>
+      ),
+      onFilter: (_, record) => {
+        if (!timeRange) return true
+        const t = dayjs(record.started_at)
+        return t.isAfter(timeRange[0].startOf('day')) && t.isBefore(timeRange[1].endOf('day'))
+      },
+      render: (t: string) => <span className="mono" style={{ fontSize: 11 }}>{t}</span>,
+    },
+    {
+      title: '耗时', dataIndex: 'duration', width: 130,
+      sorter: (a, b) => (a.duration ?? 0) - (b.duration ?? 0),
+      filterDropdown: ({ confirm, clearFilters }) => (
+        <div style={{ padding: 8, background: '#1e293b', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <Space>
+            <InputNumber placeholder="最短 s" size="small" value={durMin} onChange={(v) => setDurMin(v)} />
+            <span className="muted">~</span>
+            <InputNumber placeholder="最长 s" size="small" value={durMax} onChange={(v) => setDurMax(v)} />
+          </Space>
+          <Space>
+            <Button size="small" type="primary" onClick={() => confirm()}>确定</Button>
+            <Button size="small" onClick={() => { setDurMin(null); setDurMax(null); clearFilters?.() }}>重置</Button>
+          </Space>
+        </div>
+      ),
+      onFilter: (_, record) => {
+        const d = record.duration ?? 0
+        if (durMin != null && d < durMin) return false
+        if (durMax != null && d > durMax) return false
+        return true
+      },
+      render: (d: number | null) => <span className="muted">{d != null ? `${d}s` : '…'}</span>,
+    },
+    {
+      title: '状态', dataIndex: 'status', width: 110,
+      filters: [
+        { text: '运行中', value: 'running' },
+        { text: '通过', value: 'passed' },
+        { text: '失败', value: 'failed' },
+        { text: '待复核', value: 'review' },
+        { text: '错误', value: 'error' },
+      ],
+      onFilter: (value, record) => record.status === value,
+      render: (s: string) => <StatusBadge status={s} />,
+    },
+  ]
 
   return (
     <div>
@@ -73,54 +139,14 @@ export default function Dashboard() {
         <KpiCard label="全局通过率" value={passRate} />
       </div>
 
-      <div className="card">
-        <div className="row" style={{ marginBottom: 12 }}>
-          <input
-            className="grow"
-            placeholder="搜索用例名…"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-          <div className="row" style={{ gap: 6 }}>
-            {STATUS_OPTIONS.map((s) => (
-              <button
-                key={s}
-                className={statusFilter.has(s) ? 'filter-chip active' : 'filter-chip'}
-                onClick={() => toggleStatus(s)}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
-          <span className="muted" style={{ fontSize: 12 }}>{filtered.length} 条</span>
-        </div>
-
-        <table>
-          <thead>
-            <tr>
-              <th style={{ width: 60 }}>Run</th>
-              <th>测试用例</th>
-              <th style={{ width: 110 }}>状态</th>
-              <th style={{ width: 90 }}>耗时</th>
-              <th style={{ width: 170 }}>开始时间</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map((r) => (
-              <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
-                <td className="mono muted">#{r.id}</td>
-                <td>{r.test_case_name ?? `TestCase #${r.test_case_id}`}</td>
-                <td><StatusBadge status={r.status} /></td>
-                <td className="muted">{r.duration != null ? `${r.duration}s` : '…'}</td>
-                <td className="muted mono" style={{ fontSize: 11 }}>{r.started_at}</td>
-              </tr>
-            ))}
-            {filtered.length === 0 && (
-              <tr><td colSpan={5} className="muted" style={{ textAlign: 'center' }}>无匹配的 run</td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      <Table
+        columns={columns}
+        dataSource={runs}
+        rowKey="id"
+        size="middle"
+        pagination={{ pageSize: 15, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
+        onRow={(r) => ({ onClick: () => navigate(`/runs/${r.id}`), style: { cursor: 'pointer' } })}
+      />
     </div>
   )
 }

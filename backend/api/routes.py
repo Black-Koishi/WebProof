@@ -54,6 +54,7 @@ app.mount("/screenshots", StaticFiles(directory=str(_SHOTS_DIR)), name="screensh
 class ProjectIn(BaseModel):
     """新建项目的请求体。"""
     name: str = Field(min_length=1)
+    description: str = ""
     base_url: str = "http://localhost:8000"  # 被测网站地址（PRD：用户给出网站地址）
 
 
@@ -61,7 +62,7 @@ class TestCaseIn(BaseModel):
     """新建测试用例的请求体（含护栏参数）。"""
     project_id: int
     name: str = Field(min_length=1)
-    start_url: str = Field(min_length=1)
+    start_url: str = ""  # 允许留空：空 = 直接测网站根地址
     goal: str = Field(min_length=1)
     assertions: list[dict] = []
     max_steps: int = Field(default=25, ge=1, le=100)
@@ -83,7 +84,8 @@ def health() -> dict:
 @app.post("/projects", status_code=201)
 def create_project(body: ProjectIn) -> dict:
     """POST /projects：创建项目。"""
-    return run_service.create_project(body.name, base_url=body.base_url)
+    return run_service.create_project(body.name, base_url=body.base_url,
+                                      description=body.description)
 
 
 @app.get("/projects")

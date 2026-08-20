@@ -18,6 +18,7 @@ SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
+    description TEXT DEFAULT '',
     base_url TEXT DEFAULT 'http://localhost:8000',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
@@ -85,6 +86,8 @@ def init_db() -> None:
                 conn.execute(
                     "ALTER TABLE projects ADD COLUMN base_url TEXT DEFAULT 'http://localhost:8000'"
                 )
+            if "description" not in cols:
+                conn.execute("ALTER TABLE projects ADD COLUMN description TEXT DEFAULT ''")
             # migration：老库 run_steps 补 state_json 列（每步语义状态）
             step_cols = [r[1] for r in conn.execute("PRAGMA table_info(run_steps)")]
             if "state_json" not in step_cols:

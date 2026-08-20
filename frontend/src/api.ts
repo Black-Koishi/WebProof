@@ -14,6 +14,7 @@ export interface TestCase {
 export interface Project {
   id: number
   name: string
+  description: string
   base_url: string
 }
 
@@ -92,6 +93,8 @@ export interface Run {
   steps: RunStep[]
   recovery: { seq: number; reason: string; recovered_action: string | null }[]
   test_case_name?: string
+  project_name?: string
+  goal?: string
 }
 
 export interface TestCaseDetail extends TestCase {
@@ -109,8 +112,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   listProjects: () => request<Project[]>('/projects'),
-  createProject: (name: string, baseUrl: string) =>
-    request<Project>('/projects', { method: 'POST', body: JSON.stringify({ name, base_url: baseUrl }) }),
+  createProject: (name: string, baseUrl: string, description: string) =>
+    request<Project>('/projects', { method: 'POST', body: JSON.stringify({ name, base_url: baseUrl, description }) }),
   getProjectOverview: (id: number) => request<ProjectOverview>(`/projects/${id}`),
   listTestCases: () => request<TestCase[]>('/test-cases'),
   getTestCase: (id: number) => request<TestCaseDetail>(`/test-cases/${id}`),
