@@ -154,13 +154,17 @@ def decide(
             f"\n\n初始状态（第一次观察，判断变化以此锚点为准，勿凭记忆）：\n{initial_summary}"
             if initial_summary else ""
         )
+        # 缓存友好顺序：固定内容（目标/成功条件/初始锚点）前置，变化内容
+        # （快照/历史/进展/提示）后置——同一 run 内每次决策的 prompt 前缀尽量一致，
+        # 最大化 LLM 前缀缓存命中。后续加字段请保持此约束：固定内容不要插到快照之后。
         response = get_llm().invoke([
             SystemMessage(content=SYSTEM_PROMPT),
             HumanMessage(
-                content=f"测试目标：{goal}\n\n当前页面快照：\n"
+                content=f"测试目标：{goal}"
+                        f"{assertions_text}{initial_text}"
+                        f"\n\n当前页面快照：\n"
                         f"{snapshot_view.model_dump_json(ensure_ascii=False)}"
-                        f"{history_text}{plan_text}{page_hint}{assertions_text}"
-                        f"{nav_hint}{initial_text}{hint_text}"
+                        f"{history_text}{plan_text}{page_hint}{nav_hint}{hint_text}"
             ),
         ])
         return Action(**_parse_json_response(response.content.strip()))
