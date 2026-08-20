@@ -40,9 +40,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 截图静态目录（Run Detail 页 <img> 加载执行证据）
+# 截图静态目录（Run Detail 页 <img> 加载执行证据）。
+# routes.py 在 backend/api/ 下，parents[2] 才是项目根（分层后多了一层）；
+# run_executor 以相对路径把截图写到项目根/screenshots。
 from pathlib import Path
-_SHOTS_DIR = Path(__file__).resolve().parents[1] / "screenshots"
+_SHOTS_DIR = Path(__file__).resolve().parents[2] / "screenshots"
 _SHOTS_DIR.mkdir(exist_ok=True)
 app.mount("/screenshots", StaticFiles(directory=str(_SHOTS_DIR)), name="screenshots")
 
