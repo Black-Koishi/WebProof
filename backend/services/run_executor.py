@@ -25,13 +25,17 @@ def start_run_thread(run_id: int, tc: dict) -> threading.Thread:
     return t
 
 
-def execute_run(run_id: int, tc: dict) -> None:
-    """后台执行：QARuntime 跑测试目标；每步经 on_step 实时落库（前端实时可见）。"""
+def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = None) -> None:
+    """后台执行：QARuntime 跑测试目标；每步经 on_step 实时落库（前端实时可见）。
+
+    cancel_event：批次取消事件——触发时护栏立即中断，run 置 error。
+    """
     assertions = [Assertion(**a) for a in tc["assertions"]]
     # 被测网站地址来自 Project（PRD：用户给出网站地址），任意网站可测
     base_url = tc.get("base_url") or "http://localhost:8000"
-    adapter = BrowserAdapter(headless=True, base_url=base_url)
+    adapter = None
     try:
+        adapter = BrowserAdapter(headless=True, base_url=base_url)
         runtime = QARuntime(
             adapter=adapter,
             decide_fn=make_decide(use_llm=True),  # LLM 优先，失败回退规则 stub
@@ -41,6 +45,7 @@ def execute_run(run_id: int, tc: dict) -> None:
             screenshot_dir="screenshots",
             screenshot_prefix=f"run_{run_id}",
             on_step=make_step_persister(run_id),  # 实时落库：轨迹/语义状态逐步可见
+            cancel_check=(lambda: cancel_event.is_set()) if cancel_event else None,
         )
         state = runtime.run(
             goal=tc["goal"],
@@ -122,8 +127,25 @@ def execute_run(run_id: int, tc: dict) -> None:
             )
         db.write(_mark_error)
     finally:
-        adapter.close()
+        if adapter is not None:
+            try:
+                adapter.close()
+            except Exception:
+                pass
         _running_runs.pop(run_id, None)
+
+
+def execute_run_in_batch(tc: dict, batch_id: int, cancel_event) -> None:
+    """批次内的一个 run：创建 run 记录（挂 batch_id）→ 执行（含取消检查）。"""
+    def _insert(conn):
+        cur = conn.execute(
+            "INSERT INTO runs (test_case_id, batch_id, status, started_at) "
+            "VALUES (?, ?, 'running', ?)",
+            (tc["id"], batch_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        return cur.lastrowid
+    run_id = db.write(_insert)
+    execute_run(run_id, tc, cancel_event=cancel_event)
 
 
 def make_step_persister(run_id: int):

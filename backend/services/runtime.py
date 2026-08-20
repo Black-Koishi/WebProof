@@ -53,6 +53,7 @@ class QARuntime(FinalGateMixin):
         screenshot_prefix: str = "run",
         on_step: Optional[StepCallback] = None,
         vision_evaluator=None,
+        cancel_check=None,
     ):
         """初始化运行时：装配 adapter/决策函数/护栏参数/回调，并构建 LangGraph 图。"""
         self.adapter = adapter
@@ -65,6 +66,8 @@ class QARuntime(FinalGateMixin):
         self.screenshot_prefix = screenshot_prefix
         # 每步回调：实时落库（前端实时展示执行过程）
         self.on_step = on_step
+        # 取消检查：批次取消时返回 True → 护栏立即中断（run 置 error）
+        self.cancel_check = cancel_check
         # 视觉裁决器：默认按 env 配置（VISION_*）；None 表示关闭/未配置
         if vision_evaluator is False:
             self.vision_evaluator = None
@@ -121,7 +124,9 @@ class QARuntime(FinalGateMixin):
         # 护栏检查：任一触顶 → 无法得出结论 → 自动 REVIEW + 保存现场
         # 注意：LangGraph 1.x 节点内 mutate 不写回，必须显式返回 updates
         for guard_hit, reason in self._guards(state):
-            self._stop(state, "review", reason)
+            # cancelled 触顶 → error（批次主动取消）；其他触顶 → review
+            status = "error" if guard_hit == "cancelled" else "review"
+            self._stop(state, status, reason)
             self._save_scene(state, guard_hit)
             return {"test_status": state.test_status, "fail_reason": state.fail_reason,
                     "screenshots": list(state.screenshots)}
@@ -198,6 +203,8 @@ class QARuntime(FinalGateMixin):
     def _guards(self, state: AgentState):
         """护栏检查：返回触顶的 (tag, 原因) 列表。"""
         hits = []
+        if self.cancel_check is not None and self.cancel_check():
+            hits.append(("cancelled", "批次已取消，执行中断"))
         if state.steps_taken >= self.max_steps:
             hits.append(("max_steps", f"max_steps 触顶（{self.max_steps}），Agent 未得出明确结论"))
         if state.llm_calls >= MAX_LLM_CALLS:

@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS test_cases (
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     test_case_id INTEGER NOT NULL,
+    batch_id INTEGER,                     -- 所属批次（NULL=历史单测/无批次）
     status TEXT DEFAULT 'running',      -- running / passed / failed / error
     started_at TEXT,
     finished_at TEXT,
@@ -48,6 +49,19 @@ CREATE TABLE IF NOT EXISTS runs (
     screenshots_json TEXT,              -- 截图路径列表
     assertions_json TEXT,               -- 断言结果 [(kind, target, ok)]
     FOREIGN KEY(test_case_id) REFERENCES test_cases(id)
+);
+
+CREATE TABLE IF NOT EXISTS test_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    test_case_ids TEXT NOT NULL,          -- JSON 数组，如 "[12, 34, 56]"
+    concurrency INTEGER DEFAULT 1,        -- 并行度（用户自定，>5 仅提示不强制）
+    status TEXT DEFAULT 'running',        -- running / passed / partial / cancelled
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    finished_at TEXT,
+    FOREIGN KEY(project_id) REFERENCES projects(id)
 );
 
 CREATE TABLE IF NOT EXISTS run_steps (
@@ -94,6 +108,10 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE run_steps ADD COLUMN state_json TEXT DEFAULT ''")
             if "target_element_id" not in step_cols:
                 conn.execute("ALTER TABLE run_steps ADD COLUMN target_element_id INTEGER")
+            # migration：runs 补 batch_id 列（批次功能）
+            run_cols = [r[1] for r in conn.execute("PRAGMA table_info(runs)")]
+            if "batch_id" not in run_cols:
+                conn.execute("ALTER TABLE runs ADD COLUMN batch_id INTEGER")
             conn.commit()
 
 

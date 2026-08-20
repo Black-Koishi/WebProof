@@ -17,10 +17,16 @@ def recover_interrupted_runs() -> int:
     被杀时留下的执行中断（后台线程随进程死亡，无人更新状态）——标记为 error，
     避免「执行中」状态永久悬挂。返回回收数量。"""
     def _update(conn):
-        """把 running 状态的 run 批量标记为 error，返回影响行数。"""
+        """把 running 状态的 run 与批次标记中断（调度线程随进程死亡）。"""
         cur = conn.execute(
             "UPDATE runs SET status = 'error', finished_at = ?, "
             "fail_reason = '执行中断：服务重启，后台执行线程已终止' "
+            "WHERE status = 'running'",
+            (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),),
+        )
+        # 批次同理：running 的批次（调度线程随进程死亡）→ cancelled
+        conn.execute(
+            "UPDATE test_batches SET status = 'cancelled', finished_at = ? "
             "WHERE status = 'running'",
             (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),),
         )
@@ -174,21 +180,42 @@ def get_run(run_id: int) -> Optional[dict]:
     return db.query(_query)
 
 
-def list_runs(test_case_id: Optional[int] = None) -> list[dict]:
-    """Run 列表（倒序）：id / status / test_case 名 / duration / metrics。"""
+def list_runs(
+    test_case_id: Optional[int] = None,
+    project_id: Optional[int] = None,
+    status: Optional[str] = None,
+    batch_id: Optional[int] = None,
+    q: Optional[str] = None,
+) -> list[dict]:
+    """Run 列表（倒序）：可选按 test_case / 项目 / 状态 / 批次 / 用例名搜索过滤。"""
     def _query(conn):
-        """查询 run 列表（倒序，可选按 test_case 过滤）。"""
+        """查询 run 列表（倒序，多条件过滤）。"""
         sql = (
-            "SELECT r.id, r.test_case_id, r.status, r.started_at, r.finished_at, r.duration, "
-            "r.metrics_json, r.fail_reason, tc.name AS test_case_name, tc.goal AS goal, "
-            "p.name AS project_name "
+            "SELECT r.id, r.test_case_id, r.batch_id, r.status, r.started_at, r.finished_at, "
+            "r.duration, r.metrics_json, r.fail_reason, tc.name AS test_case_name, "
+            "tc.goal AS goal, p.name AS project_name "
             "FROM runs r JOIN test_cases tc ON tc.id = r.test_case_id "
             "JOIN projects p ON p.id = tc.project_id "
         )
-        params: tuple = ()
+        conds: list[str] = []
+        params: list = []
         if test_case_id is not None:
-            sql += " WHERE r.test_case_id = ? "
-            params = (test_case_id,)
+            conds.append("r.test_case_id = ?")
+            params.append(test_case_id)
+        if project_id is not None:
+            conds.append("p.id = ?")
+            params.append(project_id)
+        if status is not None:
+            conds.append("r.status = ?")
+            params.append(status)
+        if batch_id is not None:
+            conds.append("r.batch_id = ?")
+            params.append(batch_id)
+        if q:
+            conds.append("tc.name LIKE ?")
+            params.append(f"%{q}%")
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
         sql += " ORDER BY r.id DESC"
         rows = conn.execute(sql, params).fetchall()
         out = []
@@ -230,3 +257,88 @@ def get_project_overview(project_id: int) -> Optional[dict]:
         d["runs_passed"] = stats["passed"] or 0
         return d
     return db.query(_query)
+
+
+# ── Batch ────────────────────────────────────────────
+def create_batch(
+    project_id: int,
+    name: str,
+    test_case_ids: list[int],
+    concurrency: int = 1,
+    description: str = "",
+) -> dict:
+    """创建批次（项目内选中用例）并启动并行调度；用例必须都属于该项目（不跨项目）。"""
+    tcs = []
+    for tid in test_case_ids:
+        tc = get_test_case(tid)
+        if tc is None:
+            raise ValueError(f"test_case {tid} not found")
+        if tc["project_id"] != project_id:
+            raise ValueError(f"test_case {tid} 不属于项目 {project_id}，测试不能跨项目")
+        tcs.append(tc)
+    if not tcs:
+        raise ValueError("批次至少需要一个测试用例")
+
+    def _insert(conn):
+        cur = conn.execute(
+            "INSERT INTO test_batches (project_id, name, description, test_case_ids, concurrency) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (project_id, name, description,
+             json.dumps(test_case_ids, ensure_ascii=False), concurrency),
+        )
+        return cur.lastrowid
+    bid = db.write(_insert)
+
+    from backend.services.batch_executor import start_batch
+    start_batch(bid, tcs, concurrency)
+    return {"id": bid, "project_id": project_id, "name": name, "status": "running"}
+
+
+def list_batches(project_id: Optional[int] = None) -> list[dict]:
+    """批次列表（倒序，可选按项目过滤）。"""
+    def _query(conn):
+        sql = ("SELECT b.*, p.name AS project_name FROM test_batches b "
+               "JOIN projects p ON p.id = b.project_id")
+        params: tuple = ()
+        if project_id is not None:
+            sql += " WHERE b.project_id = ?"
+            params = (project_id,)
+        sql += " ORDER BY b.id DESC"
+        rows = conn.execute(sql, params).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["test_case_ids"] = json.loads(d.pop("test_case_ids") or "[]")
+            out.append(d)
+        return out
+    return db.query(_query)
+
+
+def get_batch(batch_id: int) -> Optional[dict]:
+    """批次详情：批次元数据 + 子 runs（用例名/状态/耗时）。"""
+    def _query(conn):
+        row = conn.execute(
+            "SELECT b.*, p.name AS project_name FROM test_batches b "
+            "JOIN projects p ON p.id = b.project_id WHERE b.id = ?",
+            (batch_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        d["test_case_ids"] = json.loads(d.pop("test_case_ids") or "[]")
+        runs = conn.execute(
+            "SELECT r.id, r.test_case_id, r.status, r.started_at, r.finished_at, r.duration, "
+            "r.fail_reason, tc.name AS test_case_name "
+            "FROM runs r JOIN test_cases tc ON tc.id = r.test_case_id "
+            "WHERE r.batch_id = ? ORDER BY r.id",
+            (batch_id,),
+        ).fetchall()
+        d["runs"] = [dict(r) for r in runs]
+        return d
+    return db.query(_query)
+
+
+def cancel_batch(batch_id: int) -> bool:
+    """取消批次：立即中断 running 的 run（置 error），pending 不再派发。"""
+    from backend.services.batch_executor import cancel_batch as _cancel
+    return _cancel(batch_id)

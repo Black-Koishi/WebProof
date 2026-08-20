@@ -4,6 +4,8 @@ const STATUS: Record<string, { label: string; className: string }> = {
   failed: { label: '失败', className: 'failed' },
   error: { label: '错误', className: 'error' },
   review: { label: '待复核', className: 'review' },
+  partial: { label: '部分通过', className: 'review' },
+  cancelled: { label: '已取消', className: 'cancelled' },
 }
 
 /** 统一状态徽标：running/passed/failed/error/review 五态，中文显示 */

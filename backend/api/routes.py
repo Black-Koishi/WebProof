@@ -140,9 +140,18 @@ def start_run(body: RunIn) -> dict:
 
 
 @app.get("/runs")
-def list_runs(test_case_id: Optional[int] = None) -> list[dict]:
-    """GET /runs：run 列表（可按 test_case 过滤）。"""
-    return run_service.list_runs(test_case_id=test_case_id)
+def list_runs(
+    test_case_id: Optional[int] = None,
+    project_id: Optional[int] = None,
+    status: Optional[str] = None,
+    batch_id: Optional[int] = None,
+    q: Optional[str] = None,
+) -> list[dict]:
+    """GET /runs：run 列表（可按 test_case/项目/状态/批次/名称过滤）。"""
+    return run_service.list_runs(
+        test_case_id=test_case_id, project_id=project_id,
+        status=status, batch_id=batch_id, q=q,
+    )
 
 
 @app.get("/runs/{run_id}")
@@ -152,3 +161,45 @@ def get_run(run_id: int) -> dict:
     if run is None:
         raise HTTPException(404, f"run {run_id} not found")
     return run
+
+
+# ── Batch ────────────────────────────────────────────
+class BatchIn(BaseModel):
+    """创建批次的请求体。"""
+    project_id: int
+    name: str = Field(min_length=1)
+    description: str = ""
+    test_case_ids: list[int] = Field(min_length=1)
+    concurrency: int = Field(default=1, ge=1)
+
+
+@app.post("/batches", status_code=201)
+def create_batch(body: BatchIn) -> dict:
+    """POST /batches：创建批次并启动并行调度。"""
+    try:
+        return run_service.create_batch(**body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/batches")
+def list_batches(project_id: Optional[int] = None) -> list[dict]:
+    """GET /batches：批次列表（可按项目过滤）。"""
+    return run_service.list_batches(project_id=project_id)
+
+
+@app.get("/batches/{batch_id}")
+def get_batch(batch_id: int) -> dict:
+    """GET /batches/{id}：批次详情（含子 runs）。"""
+    b = run_service.get_batch(batch_id)
+    if b is None:
+        raise HTTPException(404, f"batch {batch_id} not found")
+    return b
+
+
+@app.post("/batches/{batch_id}/cancel")
+def cancel_batch(batch_id: int) -> dict:
+    """POST /batches/{id}/cancel：取消批次（立即中断）。"""
+    if not run_service.cancel_batch(batch_id):
+        raise HTTPException(404, f"batch {batch_id} not found or not running")
+    return {"id": batch_id, "status": "cancelling"}

@@ -101,6 +101,34 @@ export interface TestCaseDetail extends TestCase {
   assertions: AssertionInput[]
 }
 
+export interface Batch {
+  id: number
+  project_id: number
+  name: string
+  description: string
+  test_case_ids: number[]
+  concurrency: number
+  status: 'running' | 'passed' | 'partial' | 'cancelled'
+  created_at: string
+  finished_at: string | null
+  project_name?: string
+}
+
+export interface BatchRun {
+  id: number
+  test_case_id: number
+  status: string
+  started_at: string | null
+  finished_at: string | null
+  duration: number | null
+  fail_reason: string
+  test_case_name: string
+}
+
+export interface BatchDetail extends Batch {
+  runs: BatchRun[]
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(API_BASE + path, {
     headers: { 'Content-Type': 'application/json' },
@@ -134,6 +162,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ test_case_id: testCaseId }),
     }),
+  listBatches: (projectId?: number) =>
+    request<Batch[]>(`/batches${projectId != null ? `?project_id=${projectId}` : ''}`),
+  getBatch: (id: number) => request<BatchDetail>(`/batches/${id}`),
+  createBatch: (body: {
+    project_id: number
+    name: string
+    description: string
+    test_case_ids: number[]
+    concurrency: number
+  }) => request<Batch>('/batches', { method: 'POST', body: JSON.stringify(body) }),
+  cancelBatch: (id: number) =>
+    request<{ id: number; status: string }>(`/batches/${id}/cancel`, { method: 'POST' }),
 }
 
 export function screenshotUrl(path: string): string {

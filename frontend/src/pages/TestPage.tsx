@@ -27,8 +27,15 @@ export default function TestPage() {
   const runTest = async () => {
     setStarting(true)
     try {
-      const run = await api.startRun(tid)
-      navigate(`/runs/${run.id}`)
+      // 单次测试 = 自动创建一个含 1 条用例的批次（模型统一）
+      const b = await api.createBatch({
+        project_id: pid,
+        name: `单测-${test?.name ?? tid}-${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`,
+        description: '',
+        test_case_ids: [tid],
+        concurrency: 1,
+      })
+      navigate(`/batches/${b.id}`)
     } catch (e) {
       setError(String(e))
       setStarting(false)

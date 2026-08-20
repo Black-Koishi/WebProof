@@ -6,6 +6,7 @@ import ProjectPage from './pages/ProjectPage'
 import TestPage from './pages/TestPage'
 import RunDetailPage from './pages/RunDetailPage'
 import BatchesPage from './pages/BatchesPage'
+import BatchDetailPage from './pages/BatchDetailPage'
 
 export default function App() {
   return (
@@ -17,6 +18,7 @@ export default function App() {
         <Route path="/projects/:projectId/tests/:testId" element={<TestPage />} />
         <Route path="/runs/:runId" element={<RunDetailPage />} />
         <Route path="/batches" element={<BatchesPage />} />
+        <Route path="/batches/:batchId" element={<BatchDetailPage />} />
         <Route path="*" element={<Dashboard />} />
       </Route>
     </Routes>
