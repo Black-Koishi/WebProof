@@ -114,7 +114,7 @@ export default function ProjectsPage() {
       render: (g: string) => <span className="muted" style={{ fontSize: 12 }}>{g}</span>,
     },
     {
-      title: 'start_url', dataIndex: 'start_url', width: 240, ellipsis: true,
+      title: 'start_url', dataIndex: 'start_url', width: 150, ellipsis: true,
       render: (u: string) => <span className="muted mono" style={{ fontSize: 12 }}>{u || '（根）'}</span>,
     },
     {
