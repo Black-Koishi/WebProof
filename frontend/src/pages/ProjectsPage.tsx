@@ -106,7 +106,7 @@ export default function ProjectsPage() {
       render: (id: number) => <span className="mono muted">#{id}</span>,
     },
     {
-      title: '名称', dataIndex: 'name', width: 170,
+      title: '名称', dataIndex: 'name', width: 120, ellipsis: true,
       render: (n: string) => <span>{n}</span>,
     },
     {
