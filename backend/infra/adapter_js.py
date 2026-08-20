@@ -54,6 +54,22 @@ _ENUM_JS = """
 () => {
   const sel = '__SEL__';
   const out = [];
+  // 图标按钮识别：元素无文字时，取 CSS content/background-image 的图片文件名
+  // 作为标识（如 left-arrow.png -> "left-arrow"，send.png -> "send"）。
+  // 纯图标按钮（返回/发送/搜索等）在 DOM 里是空 span，没有这个 fallback
+  // Agent 看到的是一堆无法区分的空元素。
+  const iconName = (el) => {
+    try {
+      const cs = getComputedStyle(el);
+      for (const v of [cs.content, cs.backgroundImage]) {
+        const m = /url\\(["']?([^"')]+)["']?\\)/.exec(v || '');
+        if (m && m[1] && m[1] !== 'none') {
+          return m[1].split('/').pop().replace(/\\.(png|jpe?g|gif|svg|webp|ico)$/i, '');
+        }
+      }
+    } catch (e) {}
+    return '';
+  };
   window.__agentCollect(sel).forEach((el, i) => {
     const r = el.getBoundingClientRect();
     const visible = !!(r.width || r.height || el.getClientRects().length);
@@ -65,7 +81,8 @@ _ENUM_JS = """
       role: el.getAttribute('role') || el.tagName.toLowerCase(),
       text: (el.getAttribute('aria-label') || el.getAttribute('alt') || el.value ||
              el.getAttribute('placeholder') ||
-             (el.innerText || '').trim() || (el.textContent || '').trim()).slice(0, 80),
+             (el.innerText || '').trim() || (el.textContent || '').trim() ||
+             iconName(el)).slice(0, 80),
       placeholder: el.getAttribute('placeholder') || '',
       visible: visible,
       enabled: !el.disabled,
