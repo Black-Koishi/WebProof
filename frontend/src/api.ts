@@ -14,6 +14,16 @@ export interface TestCase {
   revision: number
 }
 
+export interface GlobalStats {
+  projects: number
+  test_cases: number
+  batches: number
+  runs: number
+  running_batches: number
+  running_runs: number
+  case_status: Record<string, number>
+}
+
 export interface TestCaseRevision {
   id: number
   revision: number
@@ -202,6 +212,7 @@ export const api = {
     }),
   listBatches: (projectId?: number) =>
     request<Batch[]>(`/batches${projectId != null ? `?project_id=${projectId}` : ''}`),
+  getStats: () => request<GlobalStats>('/stats'),
   getBatch: (id: number) => request<BatchDetail>(`/batches/${id}`),
   createBatch: (body: {
     project_id: number

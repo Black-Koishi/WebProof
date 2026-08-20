@@ -297,6 +297,35 @@ def list_runs(
     return db.query(_query)
 
 
+def get_global_stats() -> dict:
+    """全局统计：项目/用例/批次/run 计数 + 运行中 + 用例最终状态分布。"""
+    def _query(conn):
+        one = lambda sql, *p: conn.execute(sql, p).fetchone()[0]
+        n_projects = one("SELECT COUNT(*) FROM projects")
+        n_cases = one("SELECT COUNT(*) FROM test_cases")
+        n_batches = one("SELECT COUNT(*) FROM test_batches")
+        n_runs = one("SELECT COUNT(*) FROM runs")
+        running_batches = one("SELECT COUNT(*) FROM test_batches WHERE status = 'running'")
+        running_runs = one("SELECT COUNT(*) FROM runs WHERE status = 'running'")
+        # 用例最终状态分布（最近一次 run；没跑过 = untested）
+        rows = conn.execute(
+            "SELECT COALESCE((SELECT status FROM runs WHERE test_case_id = tc.id "
+            "  ORDER BY id DESC LIMIT 1), 'untested') AS latest, COUNT(*) AS n "
+            "FROM test_cases tc GROUP BY latest"
+        ).fetchall()
+        case_status = {r["latest"]: r["n"] for r in rows}
+        return {
+            "projects": n_projects,
+            "test_cases": n_cases,
+            "batches": n_batches,
+            "runs": n_runs,
+            "running_batches": running_batches,
+            "running_runs": running_runs,
+            "case_status": case_status,
+        }
+    return db.query(_query)
+
+
 def get_project_overview(project_id: int) -> Optional[dict]:
     """项目概览（PRD 首页/项目页）：base_url + test cases（带最近 run 状态）+ 统计。"""
     def _query(conn):

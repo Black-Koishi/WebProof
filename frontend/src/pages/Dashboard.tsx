@@ -2,16 +2,24 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Table } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
-import { Activity, FolderKanban, ListChecks } from 'lucide-react'
-import { api, Batch, ProjectOverview, Run } from '../api'
+import { FolderKanban, History, Layers, ListChecks } from 'lucide-react'
+import { api, Batch, GlobalStats, Run } from '../api'
 import Elapsed from '../components/Elapsed'
 import KpiCard from '../components/KpiCard'
 import StatusBadge from '../components/StatusBadge'
 
+const STATUS_META: Record<string, { label: string; color: string }> = {
+  passed: { label: '通过', color: 'var(--green)' },
+  failed: { label: '失败', color: 'var(--red)' },
+  review: { label: '待复核', color: 'var(--amber)' },
+  error: { label: '错误', color: '#b91c1c' },
+  untested: { label: '未跑', color: '#475569' },
+}
+
 /** 仪表盘（首页）：全局 KPI + 最近活动（批次 & run 动态） */
 export default function Dashboard() {
   const navigate = useNavigate()
-  const [projects, setProjects] = useState<ProjectOverview[]>([])
+  const [stats, setStats] = useState<GlobalStats | null>(null)
   const [allRuns, setAllRuns] = useState<Run[]>([])
   const [allBatches, setAllBatches] = useState<Batch[]>([])
   const [error, setError] = useState('')
@@ -20,14 +28,13 @@ export default function Dashboard() {
     let stopped = false
     const load = async () => {
       try {
-        const list = await api.listProjects()
-        const overs = await Promise.all(list.map((p) => api.getProjectOverview(p.id).catch(() => null)))
-        const rs = await api.listRuns()
+        const s = await api.getStats()
         const bs = await api.listBatches()
+        const rs = await api.listRuns()
         if (!stopped) {
-          setProjects(overs.filter((o): o is ProjectOverview => o != null))
-          setAllRuns(rs)
+          setStats(s)
           setAllBatches(bs)
+          setAllRuns(rs)
         }
       } catch (e) {
         if (!stopped) setError(String(e))
@@ -41,10 +48,10 @@ export default function Dashboard() {
     }
   }, [])
 
-  const runningBatches = allBatches.filter((b) => b.status === 'running').length
-  const runningRuns = allRuns.filter((r) => r.status === 'running').length
-  const recentBatches = allBatches.slice(0, 6)
-  const recentRuns = allRuns.slice(0, 12)
+  const recentBatches = allBatches.slice(0, 8)
+  const recentRuns = allRuns.slice(0, 14)
+  const caseStatus = stats?.case_status ?? {}
+  const totalCases = Object.values(caseStatus).reduce((s, n) => s + n, 0)
 
   const batchColumns: ColumnsType<Batch> = [
     {
@@ -104,11 +111,42 @@ export default function Dashboard() {
 
       {error && <div className="card" style={{ color: 'var(--red)' }}>{error}</div>}
 
-      <div className="kpi-row">
-        <KpiCard label="项目" value={projects.length} icon={FolderKanban} onClick={() => navigate('/projects')} />
-        <KpiCard label="运行中批次" value={runningBatches} icon={ListChecks} />
-        <KpiCard label="运行中样例" value={runningRuns} icon={Activity} />
-      </div>
+      {stats && (
+        <>
+          <div className="running-banner">
+            <span className="spinner" />
+            <b>运行中</b>
+            <span>{stats.running_batches} 批次 · {stats.running_runs} 样例</span>
+            <span className="muted" style={{ fontSize: 12 }}>每 3s 刷新</span>
+          </div>
+
+          <div className="kpi-row">
+            <KpiCard label="项目" value={stats.projects} icon={FolderKanban} onClick={() => navigate('/projects')} />
+            <KpiCard label="测试用例" value={stats.test_cases} icon={Layers} />
+            <KpiCard label="批次" value={stats.batches} icon={ListChecks} onClick={() => navigate('/batches')} />
+            <KpiCard label="运行" value={stats.runs} icon={History} onClick={() => navigate('/runs')} />
+          </div>
+
+          <div className="dist-card">
+            <div className="stacked">
+              {Object.entries(STATUS_META).map(([key, meta]) => {
+                const n = caseStatus[key] ?? 0
+                return n > 0 && totalCases > 0
+                  ? <div key={key} style={{ width: `${(n / totalCases) * 100}%`, background: meta.color }} />
+                  : null
+              })}
+            </div>
+            <div className="dist-legend">
+              {Object.entries(STATUS_META).map(([key, meta]) => (
+                <span key={key}>
+                  <span className="dist-dot" style={{ background: meta.color }} />
+                  {meta.label} {caseStatus[key] ?? 0}
+                </span>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
 
       <div className="dash-panels">
         <div className="card dash-panel">

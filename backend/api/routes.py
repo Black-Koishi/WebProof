@@ -86,6 +86,12 @@ def health() -> dict:
     return {"status": "ok"}
 
 
+@app.get("/api/stats")
+def get_stats() -> dict:
+    """GET /stats：全局统计（仪表盘）。"""
+    return run_service.get_global_stats()
+
+
 @app.post("/api/projects", status_code=201)
 def create_project(body: ProjectIn) -> dict:
     """POST /projects：创建项目。"""
