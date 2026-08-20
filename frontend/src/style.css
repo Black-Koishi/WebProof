@@ -303,6 +303,27 @@ tr.clickable:hover { background: rgba(59, 130, 246, 0.08); }
   min-height: 0;
   overflow-y: auto;
 }
+/* 分栏内卡片去掉默认下边距，左右两栏底部对齐 */
+.projects-layout .card { margin-bottom: 0; }
+
+/* 暗色细滚动条（与整体风格匹配） */
+.proj-list-scroll::-webkit-scrollbar,
+.table-wrap::-webkit-scrollbar {
+  width: 8px;
+}
+.proj-list-scroll::-webkit-scrollbar-thumb,
+.table-wrap::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 4px;
+}
+.proj-list-scroll::-webkit-scrollbar-thumb:hover,
+.table-wrap::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+.proj-list-scroll::-webkit-scrollbar-track,
+.table-wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
 
 /* ── 批次详情：左右分栏 ─────────────────────── */
 .batch-layout {
