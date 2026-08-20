@@ -49,6 +49,11 @@ _SHOTS_DIR = Path(__file__).resolve().parents[2] / "screenshots"
 _SHOTS_DIR.mkdir(exist_ok=True)
 app.mount("/screenshots", StaticFiles(directory=str(_SHOTS_DIR)), name="screenshots")
 
+# 前端构建产物静态托管（生产式部署：不再依赖 Vite dev server）
+_FE_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if (_FE_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=str(_FE_DIST / "assets")), name="assets")
+
 
 # ── 请求模型 ─────────────────────────────────────────
 class ProjectIn(BaseModel):
@@ -75,26 +80,26 @@ class RunIn(BaseModel):
 
 
 # ── Project ──────────────────────────────────────────
-@app.get("/health")
+@app.get("/api/health")
 def health() -> dict:
     """健康检查。"""
     return {"status": "ok"}
 
 
-@app.post("/projects", status_code=201)
+@app.post("/api/projects", status_code=201)
 def create_project(body: ProjectIn) -> dict:
     """POST /projects：创建项目。"""
     return run_service.create_project(body.name, base_url=body.base_url,
                                       description=body.description)
 
 
-@app.get("/projects")
+@app.get("/api/projects")
 def list_projects() -> list[dict]:
     """GET /projects：列出所有项目。"""
     return run_service.list_projects()
 
 
-@app.get("/projects/{project_id}")
+@app.get("/api/projects/{project_id}")
 def get_project_overview(project_id: int) -> dict:
     """GET /projects/{id}：项目概览。"""
     d = run_service.get_project_overview(project_id)
@@ -104,7 +109,7 @@ def get_project_overview(project_id: int) -> dict:
 
 
 # ── Test Case ────────────────────────────────────────
-@app.post("/test-cases", status_code=201)
+@app.post("/api/test-cases", status_code=201)
 def create_test_case(body: TestCaseIn) -> dict:
     """POST /test-cases：创建测试用例。"""
     # 校验 project 存在
@@ -114,13 +119,13 @@ def create_test_case(body: TestCaseIn) -> dict:
     return run_service.create_test_case(**body.model_dump())
 
 
-@app.get("/test-cases")
+@app.get("/api/test-cases")
 def list_test_cases() -> list[dict]:
     """GET /test-cases：列出所有测试用例。"""
     return run_service.list_test_cases()
 
 
-@app.get("/test-cases/{test_case_id}")
+@app.get("/api/test-cases/{test_case_id}")
 def get_test_case(test_case_id: int) -> dict:
     """GET /test-cases/{id}：单个测试用例。"""
     tc = run_service.get_test_case(test_case_id)
@@ -129,7 +134,7 @@ def get_test_case(test_case_id: int) -> dict:
     return tc
 
 
-@app.put("/test-cases/{test_case_id}")
+@app.put("/api/test-cases/{test_case_id}")
 def update_test_case(test_case_id: int, body: TestCaseIn) -> dict:
     """PUT /test-cases/{id}：编辑测试用例（自动产生新版本，只影响未来运行）。"""
     try:
@@ -138,14 +143,14 @@ def update_test_case(test_case_id: int, body: TestCaseIn) -> dict:
         raise HTTPException(404, str(e))
 
 
-@app.get("/test-cases/{test_case_id}/revisions")
+@app.get("/api/test-cases/{test_case_id}/revisions")
 def list_test_case_revisions(test_case_id: int) -> list[dict]:
     """GET /test-cases/{id}/revisions：版本历史。"""
     return run_service.list_test_case_revisions(test_case_id)
 
 
 # ── Run ──────────────────────────────────────────────
-@app.post("/runs", status_code=201)
+@app.post("/api/runs", status_code=201)
 def start_run(body: RunIn) -> dict:
     """POST /runs：触发一次 run（后台执行）。"""
     try:
@@ -154,7 +159,7 @@ def start_run(body: RunIn) -> dict:
         raise HTTPException(404, str(e))
 
 
-@app.get("/runs")
+@app.get("/api/runs")
 def list_runs(
     test_case_id: Optional[int] = None,
     project_id: Optional[int] = None,
@@ -169,7 +174,7 @@ def list_runs(
     )
 
 
-@app.get("/runs/{run_id}")
+@app.get("/api/runs/{run_id}")
 def get_run(run_id: int) -> dict:
     """GET /runs/{id}：run 详情（含全部步骤）。"""
     run = run_service.get_run(run_id)
@@ -189,7 +194,7 @@ class BatchIn(BaseModel):
     run_configs: Optional[dict] = None  # 逐用例执行配置覆盖 {"tc_id": {"timeout":..., "max_steps":...}}
 
 
-@app.post("/batches", status_code=201)
+@app.post("/api/batches", status_code=201)
 def create_batch(body: BatchIn) -> dict:
     """POST /batches：创建批次并启动并行调度。"""
     try:
@@ -198,13 +203,13 @@ def create_batch(body: BatchIn) -> dict:
         raise HTTPException(400, str(e))
 
 
-@app.get("/batches")
+@app.get("/api/batches")
 def list_batches(project_id: Optional[int] = None) -> list[dict]:
     """GET /batches：批次列表（可按项目过滤）。"""
     return run_service.list_batches(project_id=project_id)
 
 
-@app.get("/batches/{batch_id}")
+@app.get("/api/batches/{batch_id}")
 def get_batch(batch_id: int) -> dict:
     """GET /batches/{id}：批次详情（含子 runs）。"""
     b = run_service.get_batch(batch_id)
@@ -213,9 +218,25 @@ def get_batch(batch_id: int) -> dict:
     return b
 
 
-@app.post("/batches/{batch_id}/cancel")
+@app.post("/api/batches/{batch_id}/cancel")
 def cancel_batch(batch_id: int) -> dict:
     """POST /batches/{id}/cancel：取消批次（立即中断）。"""
     if not run_service.cancel_batch(batch_id):
         raise HTTPException(404, f"batch {batch_id} not found or not running")
     return {"id": batch_id, "status": "cancelling"}
+
+
+# ── 前端 SPA 托管（构建产物，替代 Vite dev server）─────
+# 必须放在所有 API 路由之后：API（/api/*）优先匹配，其余路径回退到
+# 前端静态文件或 index.html（BrowserRouter 深链接刷新依赖此回退）。
+from fastapi.responses import FileResponse
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def spa_fallback(full_path: str):
+    """SPA 回退：存在的静态文件直接返回，其余返回 index.html 交给前端路由。"""
+    if full_path:
+        file = _FE_DIST / full_path
+        if file.is_file():
+            return FileResponse(file)
+    return FileResponse(_FE_DIST / "index.html")

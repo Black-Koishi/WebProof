@@ -1,5 +1,7 @@
 // API 客户端：类型 + 请求封装（base 由 vite define 注入）
-export const API_BASE: string = (globalThis as any).__API_BASE__ ?? 'http://localhost:8010'
+// 后端地址；API 全部挂在 /api 前缀下，截图等静态资源挂在根路径
+const BACKEND_BASE: string = (globalThis as any).__API_BASE__ ?? 'http://localhost:8010'
+export const API_BASE: string = `${BACKEND_BASE}/api`
 
 export interface TestCase {
   id: number
@@ -212,5 +214,5 @@ export const api = {
 }
 
 export function screenshotUrl(path: string): string {
-  return `${API_BASE}/${path}`
+  return `${BACKEND_BASE}/${path}`
 }
