@@ -80,6 +80,8 @@ th { color: var(--muted); font-weight: 600; }
 .ant-table-thead > tr > th { font-weight: 600 !important; }
 .ant-table-thead > tr > th,
 .ant-table-tbody > tr > td { padding: 12px 16px !important; }
+/* 测量行必须不占位（否则会在表头与第一行之间留 24px 空隙） */
+.ant-table-measure-row { display: none !important; }
 .ant-table-tbody > tr.ant-table-row:hover > td { background: rgba(99, 102, 241, 0.06) !important; }
 
 .badge {
