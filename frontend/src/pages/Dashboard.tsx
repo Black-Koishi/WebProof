@@ -55,15 +55,19 @@ export default function Dashboard() {
       render: (n: string) => <span>{n}</span>,
     },
     {
-      title: '信息', dataIndex: 'test_case_ids', width: 200,
-      render: (ids: number[], b) => (
-        <span className="muted" style={{ fontSize: 11 }}>
-          {ids.length} 用例 · 并行 {b.concurrency} · {b.project_name}
-        </span>
-      ),
+      title: '项目', dataIndex: 'project_name', width: 110,
+      render: (p: string | undefined) => <span className="muted" style={{ fontSize: 12 }}>{p ?? '—'}</span>,
     },
     {
-      title: '状态', dataIndex: 'status', width: 130, align: 'right',
+      title: '用例数', dataIndex: 'test_case_ids', width: 70,
+      render: (ids: number[]) => <span className="muted">{ids.length}</span>,
+    },
+    {
+      title: '并行度', dataIndex: 'concurrency', width: 70,
+      render: (c: number) => <span className="muted">{c}</span>,
+    },
+    {
+      title: '状态', dataIndex: 'status', width: 130, align: 'center',
       render: (s: string, b) => (s === 'running' ? <Elapsed since={b.created_at} /> : <StatusBadge status={s} />),
     },
   ]
@@ -78,13 +82,15 @@ export default function Dashboard() {
       render: (n: string | undefined, r) => <span>{n ?? `#${r.test_case_id}`}</span>,
     },
     {
-      title: '信息', dataIndex: 'project_name', width: 200,
-      render: (p: string | undefined, r) => (
-        <span className="muted" style={{ fontSize: 11 }}>{p} · {r.started_at}</span>
-      ),
+      title: '项目', dataIndex: 'project_name', width: 110,
+      render: (p: string | undefined) => <span className="muted" style={{ fontSize: 12 }}>{p ?? '—'}</span>,
     },
     {
-      title: '状态', dataIndex: 'status', width: 130, align: 'right',
+      title: '开始时间', dataIndex: 'started_at', width: 150,
+      render: (t: string | null) => <span className="mono muted" style={{ fontSize: 11 }}>{t ?? '—'}</span>,
+    },
+    {
+      title: '状态', dataIndex: 'status', width: 130, align: 'center',
       render: (s: string, r) => (s === 'running' ? <Elapsed since={r.started_at} /> : <StatusBadge status={s} />),
     },
   ]
