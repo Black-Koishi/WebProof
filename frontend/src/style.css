@@ -401,6 +401,18 @@ tr.clickable:hover { background: rgba(59, 130, 246, 0.08); }
   overflow-y: auto;
 }
 
+/* 仪表盘监测行 */
+.monitor-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  margin-bottom: 4px;
+}
+.monitor-row:hover { background: rgba(99, 102, 241, 0.08); }
+
 /* 暗色细滚动条（与整体风格匹配） */
 .proj-list-scroll::-webkit-scrollbar,
 .table-wrap::-webkit-scrollbar {
