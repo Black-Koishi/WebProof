@@ -318,13 +318,19 @@ def get_project_overview(project_id: int) -> Optional[dict]:
         stats = conn.execute(
             "SELECT "
             "COUNT(*) AS total, "
-            "SUM(CASE WHEN (SELECT status FROM runs WHERE test_case_id = tc.id "
-            "              ORDER BY id DESC LIMIT 1) = 'passed' THEN 1 ELSE 0 END) AS passed "
-            "FROM test_cases tc WHERE tc.project_id = ?",
+            "SUM(CASE WHEN latest = 'passed' THEN 1 ELSE 0 END) AS passed, "
+            "SUM(CASE WHEN latest = 'failed' THEN 1 ELSE 0 END) AS failed, "
+            "SUM(CASE WHEN latest = 'review' THEN 1 ELSE 0 END) AS review, "
+            "SUM(CASE WHEN latest = 'error' THEN 1 ELSE 0 END) AS error "
+            "FROM (SELECT (SELECT status FROM runs WHERE test_case_id = tc.id "
+            "              ORDER BY id DESC LIMIT 1) AS latest "
+            "      FROM test_cases tc WHERE tc.project_id = ?)",
             (project_id,),
         ).fetchone()
         d["runs_total"] = stats["total"] or 0
         d["runs_passed"] = stats["passed"] or 0
+        d["runs_failed"] = stats["failed"] or 0
+        d["runs_review"] = stats["review"] or 0
         return d
     return db.query(_query)
 

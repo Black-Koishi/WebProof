@@ -45,6 +45,8 @@ export interface ProjectOverview extends Project {
   }[]
   runs_total: number
   runs_passed: number
+  runs_failed: number
+  runs_review: number
 }
 
 export interface AssertionInput {

@@ -72,7 +72,7 @@ export default function TestPage() {
   return (
     <div>
       <div className="page-head">
-        <button className="secondary" onClick={() => navigate(`/projects/${pid}`)}>← 项目</button>
+        <button className="secondary" onClick={() => navigate(`/projects?project=${pid}`)}>← 项目</button>
         <h1 style={{ margin: 0 }}>#{test.id} {test.name}</h1>
         <span className="muted" style={{ fontSize: 12 }}>v{test.revision}</span>
         <Button onClick={() => setEditing(true)}>编辑</Button>

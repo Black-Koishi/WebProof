@@ -98,7 +98,7 @@ export default function BatchDetailPage() {
           </Popconfirm>
         )}
         {!isRunning && notPassed.length > 0 && (
-          <Button type="primary" onClick={() => navigate(`/projects/${batch.project_id}?rerun=${batch.id}`)}>
+          <Button type="primary" onClick={() => navigate(`/projects?project=${batch.project_id}&rerun=${batch.id}`)}>
             ↻ 重跑未通过 ({notPassed.length})
           </Button>
         )}

@@ -253,6 +253,31 @@ tr.clickable:hover { background: rgba(59, 130, 246, 0.08); }
   white-space: nowrap;
 }
 
+/* ── 项目模块：左右分栏 ─────────────────────── */
+.projects-layout {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.proj-list { padding: 12px; }
+.proj-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  margin-bottom: 2px;
+}
+.proj-item:hover { background: rgba(59, 130, 246, 0.08); }
+.proj-item.active {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: var(--blue);
+}
+.proj-detail { min-width: 0; }
+
 /* ── 批次详情：左右分栏 ─────────────────────── */
 .batch-layout {
   display: grid;
