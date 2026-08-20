@@ -47,50 +47,50 @@ export default function Dashboard() {
 
   const batchColumns: ColumnsType<Batch> = [
     {
-      title: 'ID', dataIndex: 'id', width: 56,
+      title: 'ID', dataIndex: 'id', width: 48,
       render: (id: number) => <span className="mono muted">#{id}</span>,
     },
     {
-      title: '名称', dataIndex: 'name', ellipsis: true,
+      title: '名称', dataIndex: 'name', width: 130, ellipsis: true,
       render: (n: string) => <span>{n}</span>,
     },
     {
-      title: '项目', dataIndex: 'project_name', width: 110,
+      title: '项目', dataIndex: 'project_name', width: 90,
       render: (p: string | undefined) => <span className="muted" style={{ fontSize: 12 }}>{p ?? '—'}</span>,
     },
     {
-      title: '用例数', dataIndex: 'test_case_ids', width: 70,
+      title: '用例数', dataIndex: 'test_case_ids', width: 60,
       render: (ids: number[]) => <span className="muted">{ids.length}</span>,
     },
     {
-      title: '并行度', dataIndex: 'concurrency', width: 70,
+      title: '并行度', dataIndex: 'concurrency', width: 60,
       render: (c: number) => <span className="muted">{c}</span>,
     },
     {
-      title: '状态', dataIndex: 'status', width: 130, align: 'center',
+      title: '状态', dataIndex: 'status', width: 120, align: 'center',
       render: (s: string, b) => (s === 'running' ? <Elapsed since={b.created_at} /> : <StatusBadge status={s} />),
     },
   ]
 
   const runColumns: ColumnsType<Run> = [
     {
-      title: 'Run', dataIndex: 'id', width: 56,
+      title: 'Run', dataIndex: 'id', width: 48,
       render: (id: number) => <span className="mono muted">#{id}</span>,
     },
     {
-      title: '测试用例', dataIndex: 'test_case_name', ellipsis: true,
+      title: '测试用例', dataIndex: 'test_case_name', width: 130, ellipsis: true,
       render: (n: string | undefined, r) => <span>{n ?? `#${r.test_case_id}`}</span>,
     },
     {
-      title: '项目', dataIndex: 'project_name', width: 110,
+      title: '项目', dataIndex: 'project_name', width: 90,
       render: (p: string | undefined) => <span className="muted" style={{ fontSize: 12 }}>{p ?? '—'}</span>,
     },
     {
-      title: '开始时间', dataIndex: 'started_at', width: 150,
+      title: '开始时间', dataIndex: 'started_at', width: 140,
       render: (t: string | null) => <span className="mono muted" style={{ fontSize: 11 }}>{t ?? '—'}</span>,
     },
     {
-      title: '状态', dataIndex: 'status', width: 130, align: 'center',
+      title: '状态', dataIndex: 'status', width: 120, align: 'center',
       render: (s: string, r) => (s === 'running' ? <Elapsed since={r.started_at} /> : <StatusBadge status={s} />),
     },
   ]
