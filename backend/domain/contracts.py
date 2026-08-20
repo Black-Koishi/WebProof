@@ -8,6 +8,7 @@ from pydantic import BaseModel, model_validator
 
 
 class PageElement(BaseModel):
+    """单个交互元素：index 是本次快照内的位置序号（瞬态，只对本次观察有效）。"""
     index: int
     tag: str
     type: str = ""
@@ -24,6 +25,7 @@ class PageElement(BaseModel):
 
 
 class PageSnapshot(BaseModel):
+    """一次观察的页面快照：元素列表 + 正文 + 弹窗 + 页面概览。"""
     url: str
     title: str
     elements: list[PageElement]
@@ -94,6 +96,7 @@ class Action(BaseModel):
 
     @model_validator(mode="after")
     def check_verdict(self):
+        """校验：finish 必须带 verdict，非 finish 动作 verdict 必须为 None。"""
         if self.action == "finish":
             if self.verdict not in ("PASS", "FAIL", "REVIEW"):
                 raise ValueError("finish 必须带 verdict（PASS/FAIL/REVIEW）")

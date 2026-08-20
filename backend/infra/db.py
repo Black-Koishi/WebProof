@@ -68,12 +68,14 @@ CREATE TABLE IF NOT EXISTS run_steps (
 
 
 def get_db_connection() -> sqlite3.Connection:
+    """创建 SQLite 连接（Row 工厂 + 30s 超时）。"""
     conn = sqlite3.connect(str(DB_PATH), timeout=30)
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def init_db() -> None:
+    """建表 + 执行增量 migration（幂等）。"""
     with _write_lock:
         with get_db_connection() as conn:
             conn.executescript(SCHEMA_SQL)

@@ -54,6 +54,7 @@ class QARuntime(FinalGateMixin):
         on_step: Optional[StepCallback] = None,
         vision_evaluator=None,
     ):
+        """初始化运行时：装配 adapter/决策函数/护栏参数/回调，并构建 LangGraph 图。"""
         self.adapter = adapter
         self.decide_fn = decide_fn
         self.max_steps = max_steps
@@ -76,6 +77,7 @@ class QARuntime(FinalGateMixin):
 
     # ── 图构建（Observe→Decide→Act→Evaluate 循环图）──
     def _build_graph(self) -> StateGraph:
+        """构建 observe→decide→act→evaluate 循环状态图并编译。"""
         g = StateGraph(AgentState)
         g.add_node("observe", self._observe)
         g.add_node("decide", self._decide)
@@ -102,6 +104,7 @@ class QARuntime(FinalGateMixin):
         assertions: Optional[list[Assertion]] = None,
         start_url: str = "/",
     ) -> AgentState:
+        """测试入口：导航到目标页后跑状态机循环，返回最终 AgentState。"""
         state = AgentState(goal=goal, assertions=assertions or [])
         try:
             self.adapter.navigate(start_url)
@@ -114,6 +117,7 @@ class QARuntime(FinalGateMixin):
 
     # ── 节点：观察（含护栏 → 自动 REVIEW）─────────────
     def _observe(self, state: AgentState) -> dict:
+        """观察节点：护栏检查→枚举页面快照→计算差分/停滞→生成初始锚点。"""
         # 护栏检查：任一触顶 → 无法得出结论 → 自动 REVIEW + 保存现场
         # 注意：LangGraph 1.x 节点内 mutate 不写回，必须显式返回 updates
         for guard_hit, reason in self._guards(state):
@@ -181,6 +185,7 @@ class QARuntime(FinalGateMixin):
 
     @staticmethod
     def _fingerprint(snap: PageSnapshot) -> str:
+        """计算页面归一化指纹（URL+元素+正文+弹窗），用于停滞检测。"""
         import hashlib
         parts = [snap.url]
         for el in snap.elements[:200]:
@@ -206,6 +211,7 @@ class QARuntime(FinalGateMixin):
 
     # ── 节点：决策（语义理解贯穿：更新状态理解与进展）────
     def _decide(self, state: AgentState) -> dict:
+        """决策节点：调 decide_fn 产出下一步 Action，回写语义状态与进展。"""
         act = self.decide_fn(state.page_snapshot, state.goal, state)
         # decide_fn 可能直接 mutate state（如 llm_calls += 1），
         # LangGraph 不写回 mutate，这里显式回写计数
@@ -232,6 +238,7 @@ class QARuntime(FinalGateMixin):
 
     # ── 节点：执行（含两层失败恢复，见设计文档 §5）──────
     def _act(self, state: AgentState) -> dict:
+        """执行节点：分发动作到 adapter；失败则回观察重新决策（不盲重试）。"""
         act = state.current_action
         if act is None:
             # 决策失败 → 路由回 observe 重新观察（护栏兜底）
@@ -349,6 +356,7 @@ class QARuntime(FinalGateMixin):
 
     # ── 节点：评估（final gate：硬断言否决 + Agent 语义结论）──
     def _evaluate(self, state: AgentState) -> dict:
+        """评估节点：跑 final gate（硬断言否决+语义结论+视觉融合）。"""
         self._final_gate(state)
         return {
             "test_status": state.test_status,
@@ -363,9 +371,11 @@ class QARuntime(FinalGateMixin):
 
     # ── 条件路由 ──────────────────────────────────────
     def _route_after_observe(self, state: AgentState) -> str:
+        """观察后路由：状态非 running 则结束，否则进入决策。"""
         return "end" if state.test_status != "running" else "decide"
 
     def _route_after_act(self, state: AgentState) -> str:
+        """执行后路由：finish 进评估，失败回观察，否则继续循环。"""
         if state.test_status != "running":
             return "end"
         if state.current_action is not None and state.current_action.action == "finish":
@@ -374,6 +384,7 @@ class QARuntime(FinalGateMixin):
 
     # ── 执行层（动作分发，Playwright 只做确定性执行）──
     def _execute(self, act: Action, state: AgentState, step: RunStep) -> None:
+        """动作分发：把 Action 映射到 adapter 的确定性执行方法。"""
         a = self.adapter
         if act.action == "navigate":
             a.navigate(act.text or "/")

@@ -19,6 +19,7 @@ init_db()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """应用生命周期：服务真正启动时回收僵尸 run（import 不触发副作用）。"""
     # 服务真正启动时才回收僵尸 run（上个进程被杀留下的 running 状态）。
     # 放在 lifespan 而非模块顶层：import 模块不应有破坏性副作用（否则
     # 任何 import backend.api 都会把正在执行的 run 误标为 error）。
@@ -51,11 +52,13 @@ app.mount("/screenshots", StaticFiles(directory=str(_SHOTS_DIR)), name="screensh
 
 # ── 请求模型 ─────────────────────────────────────────
 class ProjectIn(BaseModel):
+    """新建项目的请求体。"""
     name: str = Field(min_length=1)
     base_url: str = "http://localhost:8000"  # 被测网站地址（PRD：用户给出网站地址）
 
 
 class TestCaseIn(BaseModel):
+    """新建测试用例的请求体（含护栏参数）。"""
     project_id: int
     name: str = Field(min_length=1)
     start_url: str = Field(min_length=1)
@@ -66,27 +69,32 @@ class TestCaseIn(BaseModel):
 
 
 class RunIn(BaseModel):
+    """触发一次 run 的请求体。"""
     test_case_id: int
 
 
 # ── Project ──────────────────────────────────────────
 @app.get("/health")
 def health() -> dict:
+    """健康检查。"""
     return {"status": "ok"}
 
 
 @app.post("/projects", status_code=201)
 def create_project(body: ProjectIn) -> dict:
+    """POST /projects：创建项目。"""
     return run_service.create_project(body.name, base_url=body.base_url)
 
 
 @app.get("/projects")
 def list_projects() -> list[dict]:
+    """GET /projects：列出所有项目。"""
     return run_service.list_projects()
 
 
 @app.get("/projects/{project_id}")
 def get_project_overview(project_id: int) -> dict:
+    """GET /projects/{id}：项目概览。"""
     d = run_service.get_project_overview(project_id)
     if d is None:
         raise HTTPException(404, f"project {project_id} not found")
@@ -96,6 +104,7 @@ def get_project_overview(project_id: int) -> dict:
 # ── Test Case ────────────────────────────────────────
 @app.post("/test-cases", status_code=201)
 def create_test_case(body: TestCaseIn) -> dict:
+    """POST /test-cases：创建测试用例。"""
     # 校验 project 存在
     projects = run_service.list_projects()
     if not any(p["id"] == body.project_id for p in projects):
@@ -105,11 +114,13 @@ def create_test_case(body: TestCaseIn) -> dict:
 
 @app.get("/test-cases")
 def list_test_cases() -> list[dict]:
+    """GET /test-cases：列出所有测试用例。"""
     return run_service.list_test_cases()
 
 
 @app.get("/test-cases/{test_case_id}")
 def get_test_case(test_case_id: int) -> dict:
+    """GET /test-cases/{id}：单个测试用例。"""
     tc = run_service.get_test_case(test_case_id)
     if tc is None:
         raise HTTPException(404, f"test_case {test_case_id} not found")
@@ -119,6 +130,7 @@ def get_test_case(test_case_id: int) -> dict:
 # ── Run ──────────────────────────────────────────────
 @app.post("/runs", status_code=201)
 def start_run(body: RunIn) -> dict:
+    """POST /runs：触发一次 run（后台执行）。"""
     try:
         return run_service.start_run(body.test_case_id)
     except ValueError as e:
@@ -127,11 +139,13 @@ def start_run(body: RunIn) -> dict:
 
 @app.get("/runs")
 def list_runs(test_case_id: Optional[int] = None) -> list[dict]:
+    """GET /runs：run 列表（可按 test_case 过滤）。"""
     return run_service.list_runs(test_case_id=test_case_id)
 
 
 @app.get("/runs/{run_id}")
 def get_run(run_id: int) -> dict:
+    """GET /runs/{id}：run 详情（含全部步骤）。"""
     run = run_service.get_run(run_id)
     if run is None:
         raise HTTPException(404, f"run {run_id} not found")

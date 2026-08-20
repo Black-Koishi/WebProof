@@ -13,6 +13,7 @@ class FinalGateMixin:
     #   硬断言任一失败 → FAIL（LLM 不可推翻）
     #   硬断言无失败   → Agent verdict: PASS→passed / FAIL→failed / REVIEW→review
     def _final_gate(self, state: AgentState) -> None:
+        """final gate：硬断言否决→证据溯源→视觉融合→定最终状态。"""
         a = self.adapter
         results: list[tuple] = []
         for asrt in state.assertions:
@@ -132,6 +133,7 @@ class FinalGateMixin:
 
     # ── 现场保存（触顶/异常时留证：截图 + 失败原因）────
     def _save_scene(self, state: AgentState, tag: str) -> None:
+        """触顶/异常时保存现场截图留证。"""
         try:
             path = f"screenshots/run_fail_{tag}.png"
             self.adapter.screenshot(path)
@@ -141,5 +143,6 @@ class FinalGateMixin:
 
     @staticmethod
     def _stop(state: AgentState, status: str, reason: str) -> None:
+        """设置最终状态与失败原因。"""
         state.test_status = status
         state.fail_reason = reason

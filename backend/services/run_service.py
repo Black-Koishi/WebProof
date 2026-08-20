@@ -17,6 +17,7 @@ def recover_interrupted_runs() -> int:
     被杀时留下的执行中断（后台线程随进程死亡，无人更新状态）——标记为 error，
     避免「执行中」状态永久悬挂。返回回收数量。"""
     def _update(conn):
+        """把 running 状态的 run 批量标记为 error，返回影响行数。"""
         cur = conn.execute(
             "UPDATE runs SET status = 'error', finished_at = ?, "
             "fail_reason = '执行中断：服务重启，后台执行线程已终止' "
@@ -29,7 +30,9 @@ def recover_interrupted_runs() -> int:
 
 # ── Project ──────────────────────────────────────────
 def create_project(name: str, base_url: str = "http://localhost:8000") -> dict:
+    """创建项目（name + base_url），返回带 id 的字典。"""
     def _insert(conn):
+        """写入一行并返回自增 id。"""
         cur = conn.execute("INSERT INTO projects (name, base_url) VALUES (?, ?)", (name, base_url))
         return cur.lastrowid
     pid = db.write(_insert)
@@ -37,14 +40,18 @@ def create_project(name: str, base_url: str = "http://localhost:8000") -> dict:
 
 
 def list_projects() -> list[dict]:
+    """列出所有项目。"""
     def _query(conn):
+        """在连接上执行查询并返回结果。"""
         return [dict(r) for r in conn.execute("SELECT * FROM projects ORDER BY id")]
     return db.query(_query)
 
 
 # ── Test Case ────────────────────────────────────────
 def list_test_cases() -> list[dict]:
+    """列出所有测试用例（不含 assertions 明细）。"""
     def _query(conn):
+        """查询全部测试用例并返回列表。"""
         rows = conn.execute(
             "SELECT id, project_id, name, start_url, goal, max_steps, timeout "
             "FROM test_cases ORDER BY id"
@@ -62,7 +69,9 @@ def create_test_case(
     max_steps: int = 25,
     timeout: int = 120,
 ) -> dict:
+    """创建测试用例（goal/start_url/断言/护栏参数），返回带 id 的字典。"""
     def _insert(conn):
+        """写入测试用例一行并返回自增 id。"""
         cur = conn.execute(
             "INSERT INTO test_cases (project_id, name, start_url, goal, assertions_json, max_steps, timeout) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -77,7 +86,9 @@ def create_test_case(
 
 
 def get_test_case(test_case_id: int) -> Optional[dict]:
+    """读取单个测试用例（含 base_url 与解析后的 assertions）。"""
     def _query(conn):
+        """查询单个测试用例（连表取 base_url）并解析 assertions。"""
         row = conn.execute(
             "SELECT tc.*, p.base_url AS base_url "
             "FROM test_cases tc JOIN projects p ON p.id = tc.project_id "
@@ -100,6 +111,7 @@ def start_run(test_case_id: int) -> dict:
         raise ValueError(f"test_case {test_case_id} not found")
 
     def _insert(conn):
+        """写入 run 一行（running 状态）并返回自增 id。"""
         cur = conn.execute(
             "INSERT INTO runs (test_case_id, status, started_at) VALUES (?, 'running', ?)",
             (test_case_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
@@ -114,6 +126,7 @@ def start_run(test_case_id: int) -> dict:
 def get_run(run_id: int) -> Optional[dict]:
     """Run 详情：run 元数据 + 全部 steps（Run Detail 页即报告页）。"""
     def _query(conn):
+        """查询 run 详情（元数据 + 全部 steps + recovery 推导）。"""
         row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
         if row is None:
             return None
@@ -163,6 +176,7 @@ def get_run(run_id: int) -> Optional[dict]:
 def list_runs(test_case_id: Optional[int] = None) -> list[dict]:
     """Run 列表（倒序）：id / status / test_case 名 / duration / metrics。"""
     def _query(conn):
+        """查询 run 列表（倒序，可选按 test_case 过滤）。"""
         sql = (
             "SELECT r.id, r.test_case_id, r.status, r.started_at, r.finished_at, r.duration, "
             "r.metrics_json, r.fail_reason, tc.name AS test_case_name "
@@ -186,6 +200,7 @@ def list_runs(test_case_id: Optional[int] = None) -> list[dict]:
 def get_project_overview(project_id: int) -> Optional[dict]:
     """项目概览（PRD 首页/项目页）：base_url + test cases（带最近 run 状态）+ 统计。"""
     def _query(conn):
+        """查询项目概览（base_url + test cases 最新状态 + 通过统计）。"""
         p = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
         if p is None:
             return None

@@ -58,6 +58,7 @@ def execute_run(run_id: int, tc: dict) -> None:
             pass
 
         def _persist(conn):
+            """把最终结果写回 runs 表（含证据引用解析）。"""
             # 只更新 runs 元数据（steps 已由 on_step 实时落库）
             metrics = {"actions": state.steps_taken, "llm_calls": state.llm_calls,
                        "retries": state.retry_count}
@@ -114,6 +115,7 @@ def execute_run(run_id: int, tc: dict) -> None:
     except Exception as e:
         # 线程内未捕获异常 → run 置 error 并记录原因
         def _mark_error(conn):
+            """异常时把 run 标记为 error。"""
             conn.execute(
                 "UPDATE runs SET status = 'error', finished_at = ?, fail_reason = ? WHERE id = ?",
                 (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), f"{type(e).__name__}: {e}", run_id),
@@ -130,7 +132,9 @@ def make_step_persister(run_id: int):
     这样前端 2s 轮询时能逐步看到：执行轨迹、每步的「当前判断」与子目标进展。
     """
     def persist(step, state) -> None:
+        """on_step 回调：每步实时落库。"""
         def _write(conn):
+            """写入 run_steps 一行 + 刷新 runs 指标。"""
             conn.execute(
                 "INSERT INTO run_steps (run_id, seq, action, element_id, target_element_id, "
                 "text, url, status, reason, screenshot_path, state_json) "

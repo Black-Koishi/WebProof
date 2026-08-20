@@ -13,6 +13,7 @@ class BrowserAdapter:
     """对浏览器的统一封装：observe / 动作 / 确定性断言。"""
 
     def __init__(self, headless: bool = True, base_url: str = "http://localhost:8000"):
+        """初始化 Playwright：注入枚举脚本、挂弹窗/新标签处理。"""
         self.base_url = base_url
         self._pw = sync_playwright().start()
         self._browser = self._pw.chromium.launch(headless=headless)
@@ -29,6 +30,7 @@ class BrowserAdapter:
         self._context.on("page", self._on_new_page)
 
     def _on_dialog(self, dialog) -> None:
+        """弹窗处理器：按策略接受/取消，记录到 pending_dialogs。"""
         try:
             msg = str(dialog.message)
         except Exception:
@@ -309,6 +311,7 @@ class BrowserAdapter:
         """拖拽：真实鼠标序列（mousedown → 分步 move → mouseup），
         触发浏览器原生 drag 事件与 jQuery UI 类鼠标拖拽。"""
         def center(element_id):
+            """取元素中心坐标（供拖拽起止点使用）。"""
             frame, local_id = self._frame_for(element_id)
             return frame.evaluate("""(id) => {
                 const els = window.__agentCollect('__SEL__');
@@ -360,6 +363,7 @@ class BrowserAdapter:
         self.page.wait_for_timeout(ms)
 
     def screenshot(self, path: str) -> str:
+        """截图保存到指定路径并返回路径。"""
         self.page.screenshot(path=path)
         return path
 
@@ -369,6 +373,7 @@ class BrowserAdapter:
         return base64.b64encode(self.page.screenshot(type="png")).decode()
 
     def get_url(self) -> str:
+        """返回当前页面 URL。"""
         return self.page.url
 
     def _settle(self) -> None:
@@ -390,9 +395,11 @@ class BrowserAdapter:
 
     # ── 确定性断言（供 Evaluator 使用，不经过 LLM）──
     def assert_url_contains(self, part: str) -> bool:
+        """断言：URL 包含指定片段。"""
         return part in self.page.url
 
     def assert_text_visible(self, text: str) -> bool:
+        """断言：指定文本可见（5s 超时）。"""
         try:
             self.page.get_by_text(text, exact=False).first.wait_for(state="visible", timeout=5000)
             return True
@@ -400,6 +407,7 @@ class BrowserAdapter:
             return False
 
     def assert_element_visible(self, role: str, name: str) -> bool:
+        """断言：指定 role/name 的元素可见。"""
         try:
             self.page.get_by_role(role, name=name).first.wait_for(state="visible", timeout=5000)
             return True
@@ -407,6 +415,7 @@ class BrowserAdapter:
             return False
 
     def close(self) -> None:
+        """关闭浏览器并停止 Playwright。"""
         try:
             self._browser.close()
         finally:

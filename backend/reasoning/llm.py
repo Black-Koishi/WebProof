@@ -176,10 +176,12 @@ _vision_cache: dict = {}
 
 
 def vision_enabled() -> bool:
+    """视觉裁决是否启用（已配置 VISION_API_KEY + VISION_MODEL）。"""
     return bool(os.getenv("VISION_API_KEY") and os.getenv("VISION_MODEL"))
 
 
 def get_vision_llm():
+    """按环境变量创建（并缓存）视觉 LLM 实例。"""
     model = os.getenv("VISION_MODEL", "")
     base_url = os.getenv("VISION_BASE_URL", "") or None
     api_key = os.getenv("VISION_API_KEY", "")

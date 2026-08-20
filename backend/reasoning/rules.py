@@ -29,6 +29,7 @@ def make_login_rule():
         return None
 
     def decide(snap, goal, state):
+        """登录流程状态机：email → password → signin → finish。"""
         n = phase["n"]
         if n == 0:
             idx = find(snap, "email", ("input",)) or find(snap, "Enter your email", ("input",))
@@ -66,6 +67,7 @@ def make_cart_rule():
     phase = {"n": 0}
 
     def find(snap, text_part, tags=None):
+        """按文本/占位符匹配目标元素。"""
         for el in snap.elements:
             if tags and el.tag not in tags:
                 continue
@@ -75,6 +77,7 @@ def make_cart_rule():
         return None
 
     def decide(snap, goal, state):
+        """购物车流程状态机：加购 → 结算 → 下单 → finish。"""
         n = phase["n"]
         if n == 0:
             idx = find(snap, "Add to cart", ("button",))
@@ -118,6 +121,7 @@ def make_decide(use_llm: bool = True, fault_inject: bool = False, rule=None) -> 
     faulted = {"done": False}
 
     def decide(snap, goal, state):
+        """决策：LLM 优先，失败回退规则 stub（含故障注入）。"""
         # 故障注入：对 LLM/规则路径均生效
         if fault_inject and not faulted["done"]:
             faulted["done"] = True
