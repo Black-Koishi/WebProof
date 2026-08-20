@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.browser_adapter import BrowserAdapter
+from backend.infra.browser_adapter import BrowserAdapter
 
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:5173"
 API = "http://localhost:8010"

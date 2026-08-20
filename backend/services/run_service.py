@@ -8,8 +8,8 @@ import json
 from datetime import datetime
 from typing import Optional
 
-from backend import db
-from backend.run_executor import start_run_thread
+from backend.infra import db
+from backend.services.run_executor import start_run_thread
 
 
 def recover_interrupted_runs() -> int:

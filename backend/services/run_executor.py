@@ -8,11 +8,11 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from backend import db
-from backend.browser_adapter import BrowserAdapter
-from backend.contracts import Assertion
-from backend.rules import make_decide
-from backend.runtime import QARuntime
+from backend.infra import db
+from backend.infra.browser_adapter import BrowserAdapter
+from backend.domain.contracts import Assertion
+from backend.reasoning.rules import make_decide
+from backend.services.runtime import QARuntime
 
 _running_runs: dict[int, threading.Thread] = {}
 

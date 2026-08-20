@@ -8,7 +8,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = Path(os.getenv("WEB_TEST_AGENT_DB", str(ROOT / "web_test_agent.db")))
 
 # 写操作全局互斥（SQLite 单写者）

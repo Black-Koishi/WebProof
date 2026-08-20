@@ -3,7 +3,7 @@
 以 mixin 形式提供：QARuntime 继承 FinalGateMixin，self 引用（adapter / vision_evaluator）
 保持不变——拆分是纯代码移动、零行为变化。
 """
-from backend.state import AgentState, PlanStep
+from backend.domain.state import AgentState, PlanStep
 
 
 class FinalGateMixin:

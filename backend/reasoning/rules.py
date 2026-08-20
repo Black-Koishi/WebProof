@@ -5,8 +5,8 @@
 - LLM 决策失败（网络/解析/校验）时回退规则 stub，保证闭环不依赖 LLM
 - fault_inject：把第一次决策替换为「点击不存在的元素」，用于验证失败恢复
 """
-from backend.contracts import Action
-from backend.runtime import DecideFn
+from backend.domain.contracts import Action
+from backend.domain.state import DecideFn
 
 
 def make_login_rule():
@@ -123,7 +123,7 @@ def make_decide(use_llm: bool = True, fault_inject: bool = False, rule=None) -> 
             faulted["done"] = True
             return Action(action="click", element_id=999, reason="[故障注入]故意选不存在的元素")
         if use_llm:
-            from backend.llm import decide as llm_decide
+            from backend.reasoning.llm import decide as llm_decide
             state.llm_calls += 1
             # 导航检测：上次动作后页面 URL 变化 → 显式提示「导航已发生」
             nav_hint = ""

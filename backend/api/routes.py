@@ -11,8 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend import run_service
-from backend.db import init_db
+from backend.services import run_service
+from backend.infra.db import init_db
 
 init_db()
 

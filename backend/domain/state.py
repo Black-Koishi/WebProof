@@ -6,9 +6,15 @@ state.py 管「单次 run 的运行状态」（逐步记录 + LangGraph 状态�
 """
 import time
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
-from backend.contracts import Action, Assertion, PageSnapshot, PlanStep
+from backend.domain.contracts import Action, Assertion, PageSnapshot, PlanStep
+
+# 决策函数签名：PageSnapshot + goal + 运行状态 → 下一步 Action（None = 决策失败）
+DecideFn = Callable[[PageSnapshot, str, "AgentState"], Optional[Action]]
+
+# 每步回调：实时落库（前端轮询可见），签名 on_step(step, state)
+StepCallback = Callable[["RunStep", "AgentState"], None]
 
 
 @dataclass

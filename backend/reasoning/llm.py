@@ -8,8 +8,8 @@ from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
-from backend.contracts import Action, PageSnapshot
-from backend.prompts import SYSTEM_PROMPT, VISION_PROMPT
+from backend.domain.contracts import Action, PageSnapshot
+from backend.reasoning.prompts import SYSTEM_PROMPT, VISION_PROMPT
 
 load_dotenv()
 

@@ -14,8 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.browser_adapter import BrowserAdapter
-from backend.contracts import Action
+from backend.infra.browser_adapter import BrowserAdapter
+from backend.domain.contracts import Action
 
 
 def rule_decide(snapshot, step):
@@ -55,7 +55,7 @@ def main() -> int:
             print(f"-- observe（{snap.url}）：{len(snap.elements)} 个元素")
 
             if use_llm:
-                from backend.llm import decide as llm_decide
+                from backend.reasoning.llm import decide as llm_decide
                 act = llm_decide(snap, "登录 demo 网站")
                 if act is None:
                     act = rule_decide(snap, step)

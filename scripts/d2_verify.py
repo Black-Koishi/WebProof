@@ -15,10 +15,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.browser_adapter import BrowserAdapter
-from backend.contracts import Assertion
-from backend.rules import make_decide
-from backend.runtime import QARuntime
+from backend.infra.browser_adapter import BrowserAdapter
+from backend.domain.contracts import Assertion
+from backend.reasoning.rules import make_decide
+from backend.services.runtime import QARuntime
 
 
 def main() -> int:

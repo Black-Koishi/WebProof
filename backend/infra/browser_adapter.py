@@ -5,8 +5,8 @@
 """
 from playwright.sync_api import sync_playwright
 
-from backend.adapter_js import _ENUM_JS, _INIT_JS, _SEL
-from backend.contracts import PageSnapshot
+from backend.infra.adapter_js import _ENUM_JS, _INIT_JS, _SEL
+from backend.domain.contracts import PageSnapshot
 
 
 class BrowserAdapter:

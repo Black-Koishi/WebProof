@@ -20,26 +20,20 @@ final gate 判定表：
     硬断言任一失败 → FAIL（LLM 不可推翻）
     硬断言无失败   → 采用 Agent 语义结论：PASS / FAIL / REVIEW
 """
-from typing import Callable, Optional
+from typing import Optional
 
 from langgraph.graph import END, START, StateGraph
 
-from backend.browser_adapter import BrowserAdapter
-from backend.contracts import Action, Assertion, PageSnapshot
-from backend.evaluation import FinalGateMixin
-from backend.state import AgentState, RunStep
+from backend.infra.browser_adapter import BrowserAdapter
+from backend.domain.contracts import Action, Assertion, PageSnapshot
+from backend.services.evaluation import FinalGateMixin
+from backend.domain.state import AgentState, DecideFn, RunStep, StepCallback
 
 # ── 护栏 ──────────────────────────────────────────────
 MAX_STEPS = 25
 MAX_RETRIES_PER_STEP = 3
 MAX_LLM_CALLS = 30
 TIMEOUT_SECONDS = 120
-
-# 决策函数签名：PageSnapshot + goal + 运行状态 → 下一步 Action（None = 决策失败）
-DecideFn = Callable[[PageSnapshot, str, "AgentState"], Optional[Action]]
-
-# 每步回调：实时落库（前端轮询可见），签名 on_step(step, state)
-StepCallback = Callable[["RunStep", "AgentState"], None]
 
 # 单次 run 的节点调用上限（循环步数 × 每步节点数，留裕量）
 RECURSION_LIMIT = 300
@@ -76,7 +70,7 @@ class QARuntime(FinalGateMixin):
         elif vision_evaluator is not None:
             self.vision_evaluator = vision_evaluator
         else:
-            from backend.llm import evaluate_visual, vision_enabled
+            from backend.reasoning.llm import evaluate_visual, vision_enabled
             self.vision_evaluator = evaluate_visual if vision_enabled() else None
         self.graph = self._build_graph()
 
