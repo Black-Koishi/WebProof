@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, Batch } from '../api'
+import Elapsed from '../components/Elapsed'
 import StatusBadge from '../components/StatusBadge'
 
-/** 批次列表页 */
+/** 运行中心：以批次为主导的列表（running 的显示实时已运行时长） */
 export default function BatchesPage() {
   const navigate = useNavigate()
   const [batches, setBatches] = useState<Batch[]>([])
@@ -30,8 +31,8 @@ export default function BatchesPage() {
   return (
     <div>
       <div className="page-head">
-        <h1 style={{ margin: 0 }}>批次</h1>
-        <span className="muted">批量测试任务（并行执行），每 3s 自动刷新</span>
+        <h1 style={{ margin: 0 }}>运行中心</h1>
+        <span className="muted">以批次为主导（并行执行），每 3s 自动刷新</span>
       </div>
 
       {error && <div className="card" style={{ color: 'var(--red)' }}>{error}</div>}
@@ -65,7 +66,7 @@ export default function BatchesPage() {
                 <td className="muted">{b.project_name ?? `#${b.project_id}`}</td>
                 <td className="muted">{b.test_case_ids.length}</td>
                 <td className="muted">{b.concurrency}</td>
-                <td><StatusBadge status={b.status} /></td>
+                <td>{b.status === 'running' ? <Elapsed since={b.created_at} /> : <StatusBadge status={b.status} />}</td>
                 <td className="muted mono" style={{ fontSize: 11 }}>{b.created_at}</td>
               </tr>
             ))}

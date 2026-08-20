@@ -1,10 +1,11 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import { FolderKanban, LayoutDashboard, ListChecks } from 'lucide-react'
+import { FolderKanban, History, LayoutDashboard, ListChecks } from 'lucide-react'
 
 const NAV = [
-  { to: '/', label: '运行中心', icon: LayoutDashboard, end: true },
+  { to: '/', label: '仪表盘', icon: LayoutDashboard, end: true },
+  { to: '/batches', label: '运行中心', icon: ListChecks, end: false },
   { to: '/projects', label: '项目', icon: FolderKanban, end: false },
-  { to: '/batches', label: '批次', icon: ListChecks, end: false },
+  { to: '/runs', label: '历史记录', icon: History, end: false },
 ]
 
 /** 全局布局：左侧导航 + 右侧主区（路由内容经 Outlet 渲染） */

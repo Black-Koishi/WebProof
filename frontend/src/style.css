@@ -243,3 +243,10 @@ tr.clickable:hover { background: rgba(59, 130, 246, 0.08); }
   cursor: pointer;
 }
 .filter-chip.active { background: var(--blue); color: #fff; }
+
+/* 实时运行时长 */
+.running-text {
+  color: #93c5fd;
+  font-size: 12px;
+  white-space: nowrap;
+}
