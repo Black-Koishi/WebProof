@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { api, ProjectOverview } from '../api'
+import ProgressBar from '../components/ProgressBar'
 
-interface Props {
-  onOpenProject: (projectId: number) => void
-}
-
-export default function ProjectsPage({ onOpenProject }: Props) {
+export default function ProjectsPage() {
+  const navigate = useNavigate()
   const [projects, setProjects] = useState<ProjectOverview[]>([])
   const [error, setError] = useState('')
   const [showForm, setShowForm] = useState(false)
@@ -16,10 +15,8 @@ export default function ProjectsPage({ onOpenProject }: Props) {
   const refresh = async () => {
     try {
       const list = await api.listProjects()
-      const overviews = await Promise.all(
-        list.map((p) => api.getProjectOverview(p.id).catch(() => null)),
-      )
-      setProjects(overviews.filter((o): o is ProjectOverview => o != null))
+      const overs = await Promise.all(list.map((p) => api.getProjectOverview(p.id).catch(() => null)))
+      setProjects(overs.filter((o): o is ProjectOverview => o != null))
     } catch (e) {
       setError(String(e))
     }
@@ -27,7 +24,7 @@ export default function ProjectsPage({ onOpenProject }: Props) {
 
   useEffect(() => {
     refresh()
-    const timer = setInterval(refresh, 5000) // 实时刷新：各项目通过的 run 统计随执行推进
+    const timer = setInterval(refresh, 5000)
     return () => clearInterval(timer)
   }, [])
 
@@ -35,11 +32,10 @@ export default function ProjectsPage({ onOpenProject }: Props) {
     if (!name.trim()) return
     setSaving(true)
     try {
-      const p = await api.createProject(name.trim(), baseUrl.trim())
-      const ov = await api.getProjectOverview(p.id)
-      setProjects((prev) => [...prev, ov])
+      await api.createProject(name.trim(), baseUrl.trim())
       setName('')
       setShowForm(false)
+      refresh()
     } catch (e) {
       setError(String(e))
     } finally {
@@ -49,9 +45,14 @@ export default function ProjectsPage({ onOpenProject }: Props) {
 
   return (
     <div>
+      <div className="page-head">
+        <h1 style={{ margin: 0 }}>项目</h1>
+        {!showForm && <button onClick={() => setShowForm(true)}>+ New Project</button>}
+      </div>
+
       {error && <div className="card" style={{ color: 'var(--red)' }}>{error}</div>}
 
-      {showForm ? (
+      {showForm && (
         <div className="card">
           <h3 style={{ margin: '0 0 12px' }}>新建 Project（被测试的网站）</h3>
           <div className="row">
@@ -73,24 +74,37 @@ export default function ProjectsPage({ onOpenProject }: Props) {
             <button className="secondary" onClick={() => setShowForm(false)}>取消</button>
           </div>
         </div>
-      ) : (
-        <button onClick={() => setShowForm(true)} style={{ marginBottom: 16 }}>+ New Project</button>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 16 }}>
-        {projects.length === 0 && <div className="card muted">还没有项目，新建一个开始测试</div>}
-        {projects.map((p) => (
-          <div key={p.id} className="card" style={{ cursor: 'pointer' }} onClick={() => onOpenProject(p.id)}>
-            <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 6 }}>{p.name}</div>
-            <div className="muted mono" style={{ fontSize: 12 }}>{p.base_url}</div>
-            <div className="muted" style={{ fontSize: 13, marginTop: 8 }}>
-              {p.test_cases.length} Test Cases
-            </div>
-            <div style={{ fontSize: 13, marginTop: 2, color: 'var(--green)' }}>
-              Latest: {p.runs_passed} / {p.runs_total} Passed
-            </div>
-          </div>
-        ))}
+      <div className="card">
+        {projects.length === 0 && <div className="muted">还没有项目，点上方 + New Project 创建</div>}
+        <table>
+          <thead>
+            <tr>
+              <th>项目</th>
+              <th>网站地址</th>
+              <th style={{ width: 70 }}>用例数</th>
+              <th style={{ width: 240 }}>通过率</th>
+            </tr>
+          </thead>
+          <tbody>
+            {projects.map((p) => (
+              <tr key={p.id} className="clickable" onClick={() => navigate(`/projects/${p.id}`)}>
+                <td><a className="link">{p.name}</a></td>
+                <td className="muted mono" style={{ fontSize: 12 }}>{p.base_url}</td>
+                <td className="muted">{p.test_cases.length}</td>
+                <td>
+                  <div className="row" style={{ gap: 8 }}>
+                    <ProgressBar value={p.runs_passed} max={p.runs_total} />
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      {p.runs_passed}/{p.runs_total}
+                    </span>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   )

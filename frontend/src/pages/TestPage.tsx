@@ -1,34 +1,34 @@
 import { useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
 import { api, Run, TestCaseDetail } from '../api'
+import StatusBadge from '../components/StatusBadge'
 
-interface Props {
-  testId: number
-  onBack: () => void
-  onOpenRun: (runId: number) => void
-}
-
-export default function TestPage({ testId, onBack, onOpenRun }: Props) {
+export default function TestPage() {
+  const navigate = useNavigate()
+  const { projectId, testId } = useParams()
+  const pid = Number(projectId)
+  const tid = Number(testId)
   const [test, setTest] = useState<TestCaseDetail | null>(null)
   const [history, setHistory] = useState<Run[]>([])
   const [error, setError] = useState('')
   const [starting, setStarting] = useState(false)
 
   const refresh = () => {
-    api.getTestCase(testId).then(setTest).catch((e) => setError(String(e)))
-    api.listRuns(testId).then(setHistory).catch(() => {})
+    api.getTestCase(tid).then(setTest).catch((e) => setError(String(e)))
+    api.listRuns(tid).then(setHistory).catch(() => {})
   }
 
   useEffect(() => {
     refresh()
-    const timer = setInterval(refresh, 5000) // History 每 5s 刷新
+    const timer = setInterval(refresh, 5000)
     return () => clearInterval(timer)
-  }, [testId])
+  }, [tid])
 
   const runTest = async () => {
     setStarting(true)
     try {
-      const run = await api.startRun(testId)
-      onOpenRun(run.id)
+      const run = await api.startRun(tid)
+      navigate(`/runs/${run.id}`)
     } catch (e) {
       setError(String(e))
       setStarting(false)
@@ -41,9 +41,9 @@ export default function TestPage({ testId, onBack, onOpenRun }: Props) {
 
   return (
     <div>
-      <div className="row" style={{ marginBottom: 16 }}>
-        <button className="secondary" onClick={onBack}>← 返回项目</button>
-        <h2 style={{ margin: 0 }}>#{test.id} {test.name}</h2>
+      <div className="page-head">
+        <button className="secondary" onClick={() => navigate(`/projects/${pid}`)}>← 项目</button>
+        <h1 style={{ margin: 0 }}>#{test.id} {test.name}</h1>
         <button onClick={runTest} disabled={starting || hasRunning}>
           {starting ? '启动中…' : '▶ Run Test'}
         </button>
@@ -59,6 +59,7 @@ export default function TestPage({ testId, onBack, onOpenRun }: Props) {
 
       <div className="card">
         <h3 style={{ margin: '0 0 8px' }}>成功条件（Assertions）</h3>
+        {test.assertions.length === 0 && <div className="muted">未配置（结果由 AI 语义判断决定）</div>}
         <ul style={{ margin: 0, paddingLeft: 20 }}>
           {test.assertions.map((a, i) => (
             <li key={i} className="mono" style={{ marginBottom: 4 }}>
@@ -72,20 +73,21 @@ export default function TestPage({ testId, onBack, onOpenRun }: Props) {
         <h3 style={{ margin: '0 0 8px' }}>History</h3>
         {history.length === 0 && <div className="muted">还没有执行记录，点上方 Run Test</div>}
         <table>
+          <thead>
+            <tr>
+              <th style={{ width: 60 }}>Run</th>
+              <th style={{ width: 110 }}>状态</th>
+              <th style={{ width: 90 }}>耗时</th>
+              <th>开始时间</th>
+            </tr>
+          </thead>
           <tbody>
             {history.map((r) => (
-              <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => onOpenRun(r.id)}>
-                <td>
-                  <a className="link">#{r.id}</a>
-                </td>
-                <td>
-                  <span className={`badge ${r.status}`}>
-                    {r.status === 'running' && <span className="spinner" style={{ marginRight: 4 }} />}
-                    {r.status}
-                  </span>
-                </td>
+              <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
+                <td className="mono muted">#{r.id}</td>
+                <td><StatusBadge status={r.status} /></td>
                 <td className="muted">{r.duration != null ? `${r.duration}s` : '…'}</td>
-                <td className="muted">{r.started_at}</td>
+                <td className="muted mono" style={{ fontSize: 12 }}>{r.started_at}</td>
               </tr>
             ))}
           </tbody>

@@ -158,3 +158,87 @@ th { color: var(--muted); font-weight: 500; }
 @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
 
 a.link { color: var(--blue); cursor: pointer; text-decoration: underline; }
+
+/* ── 布局骨架 ─────────────────────────────── */
+.app-shell { display: flex; min-height: 100vh; }
+
+.sidebar {
+  width: 200px;
+  flex-shrink: 0;
+  background: #0b1220;
+  border-right: 1px solid var(--border);
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.sidebar-logo { font-size: 16px; font-weight: 700; padding: 4px 8px; }
+.sidebar-nav { display: flex; flex-direction: column; gap: 4px; }
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 14px;
+  transition: background 0.15s, color 0.15s;
+}
+.nav-item:hover { background: var(--card); color: var(--text); }
+.nav-item.active { background: var(--card); color: var(--text); border-left: 3px solid var(--blue); }
+
+.main-area { flex: 1; padding: 24px 32px; min-width: 0; }
+
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.page-head h1 { font-size: 20px; }
+
+/* ── KPI ────────────────────────────────────── */
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.kpi-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+}
+.kpi-value { font-size: 26px; font-weight: 700; }
+.kpi-label { color: var(--muted); font-size: 12px; margin-top: 4px; }
+
+/* ── 进度条 ─────────────────────────────────── */
+.progress {
+  flex: 1;
+  height: 8px;
+  background: #0f172a;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.progress-fill { height: 100%; border-radius: 999px; transition: width 0.3s; }
+.progress-fill.green { background: var(--green); }
+.progress-fill.blue { background: var(--blue); }
+.progress-fill.red { background: var(--red); }
+
+/* ── 表格交互 ───────────────────────────────── */
+tr.clickable { cursor: pointer; }
+tr.clickable:hover { background: rgba(59, 130, 246, 0.08); }
+
+/* ── 过滤 chip ──────────────────────────────── */
+.filter-chip {
+  background: var(--border);
+  color: var(--text);
+  border: none;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.filter-chip.active { background: var(--blue); color: #fff; }

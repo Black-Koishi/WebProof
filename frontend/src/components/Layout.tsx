@@ -1,0 +1,35 @@
+import { NavLink, Outlet } from 'react-router-dom'
+import { FolderKanban, LayoutDashboard, ListChecks } from 'lucide-react'
+
+const NAV = [
+  { to: '/', label: '运行中心', icon: LayoutDashboard, end: true },
+  { to: '/projects', label: '项目', icon: FolderKanban, end: false },
+  { to: '/batches', label: '批次', icon: ListChecks, end: false },
+]
+
+/** 全局布局：左侧导航 + 右侧主区（路由内容经 Outlet 渲染） */
+export default function Layout() {
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="sidebar-logo">AI Web QA</div>
+        <nav className="sidebar-nav">
+          {NAV.map((n) => (
+            <NavLink
+              key={n.to}
+              to={n.to}
+              end={n.end}
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+            >
+              <n.icon size={16} />
+              <span>{n.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+      </aside>
+      <div className="main-area">
+        <Outlet />
+      </div>
+    </div>
+  )
+}

@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
 import { AgentResult, api, Run } from '../api'
 import PlanProgress from '../components/PlanProgress'
 import Shot from '../components/Shot'
 import StepTimeline from '../components/StepTimeline'
 import VerdictCard from '../components/VerdictCard'
-
-interface Props {
-  runId: number
-  onBack: () => void
-}
 
 const STATUS_LABEL: Record<string, string> = {
   running: '执行中',
@@ -18,7 +14,10 @@ const STATUS_LABEL: Record<string, string> = {
   review: '待复核',
 }
 
-export default function RunDetailPage({ runId, onBack }: Props) {
+export default function RunDetailPage() {
+  const navigate = useNavigate()
+  const { runId } = useParams()
+  const rid = Number(runId)
   const [run, setRun] = useState<Run | null>(null)
   const [error, setError] = useState('')
 
@@ -29,7 +28,7 @@ export default function RunDetailPage({ runId, onBack }: Props) {
 
     const poll = async () => {
       try {
-        const data = await api.getRun(runId)
+        const data = await api.getRun(rid)
         if (stopped) return
         setRun(data)
         if (data.status !== 'running') clearInterval(timer)
@@ -44,7 +43,7 @@ export default function RunDetailPage({ runId, onBack }: Props) {
       stopped = true
       clearInterval(timer)
     }
-  }, [runId])
+  }, [rid])
 
   if (error) return <div className="card" style={{ color: 'var(--red)' }}>{error}</div>
   if (!run) return <div className="card muted">加载中…</div>
@@ -74,7 +73,7 @@ export default function RunDetailPage({ runId, onBack }: Props) {
   return (
     <div>
       <div className="row" style={{ marginBottom: 16 }}>
-        <button className="secondary" onClick={onBack}>← 返回</button>
+        <button className="secondary" onClick={() => navigate(-1)}>← 返回</button>
         <span className="muted">Test Run #{run.id}</span>
         <span className={`badge ${run.status}`}>
           {isRunning && <span className="spinner" style={{ marginRight: 4 }} />}
