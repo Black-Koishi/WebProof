@@ -99,6 +99,7 @@ export default function SettingsPage() {
             onTest={() => test('vision')}
             testing={testing === 'vision'}
             result={testResult.vision}
+            withProtocol
           />
         )}
       </section>
@@ -127,8 +128,6 @@ function ModelFields({ value, keyHint, showKey, setShowKey, onChange, onTest, te
 }) {
   return (
     <div className="model-form">
-      <label className="field"><span>模型名称</span><Input value={value.model_name} onChange={(event) => onChange({ model_name: event.target.value })} /></label>
-      <label className="field"><span>API 地址</span><Input value={value.base_url} onChange={(event) => onChange({ base_url: event.target.value })} placeholder="如 https://api.deepseek.com 或 Anthropic 类接口地址" /></label>
       {withProtocol && (
         <label className="field"><span>接口类型</span>
           <Select
@@ -142,6 +141,8 @@ function ModelFields({ value, keyHint, showKey, setShowKey, onChange, onTest, te
           />
         </label>
       )}
+      <label className="field"><span>模型名称</span><Input value={value.model_name} onChange={(event) => onChange({ model_name: event.target.value })} /></label>
+      <label className="field"><span>API 地址</span><Input value={value.base_url} onChange={(event) => onChange({ base_url: event.target.value })} placeholder="如 https://api.deepseek.com 或 Anthropic 类接口地址" /></label>
       <label className="field api-key-field"><span>API 密钥</span><div className="secret-input"><Input type={showKey ? 'text' : 'password'} value={value.api_key} placeholder={keyHint || '输入 API 密钥'} onChange={(event) => onChange({ api_key: event.target.value })} status={result && !result.ok ? 'error' : undefined} /><button type="button" className="icon-button" onClick={() => setShowKey(!showKey)}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>{result && !result.ok && <small className="field-error">{result.message}</small>}</label>
       <div className="model-test-row"><button type="button" className="button secondary" disabled={testing || !value.model_name} onClick={onTest}><PlugZap size={14} /> {testing ? '连接中…' : '测试连接'}</button>{result?.ok && <span className="test-ok"><CheckCircle2 size={14} /> {result.message}</span>}</div>
     </div>

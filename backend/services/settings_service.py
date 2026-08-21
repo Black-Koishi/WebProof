@@ -144,7 +144,7 @@ def build_client(kind: str, *, protocol: str = "openai", model_name: str, base_u
     base_url = (base_url or "").strip()
     if protocol not in ("openai", "anthropic"):
         protocol = "anthropic" if _is_anthropic(base_url) else "openai"
-    if kind == "agent" and protocol == "anthropic":
+    if protocol == "anthropic":
         from langchain_anthropic import ChatAnthropic
         return ChatAnthropic(
             model=model_name,

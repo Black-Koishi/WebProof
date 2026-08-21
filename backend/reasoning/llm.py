@@ -201,20 +201,18 @@ def vision_enabled() -> bool:
 
 
 def get_vision_llm():
-    """按本地设置创建（并缓存）视觉 LLM 实例。"""
-    from backend.services.settings_service import get_effective_config
+    """按本地设置创建（并缓存）视觉 LLM 实例（协议同样支持 Anthropic 类接口）。"""
+    from backend.services.settings_service import build_client, get_effective_config
     cfg = get_effective_config("vision")
     model = cfg.get("model_name") or ""
     base_url = cfg.get("base_url") or None
     api_key = cfg.get("api_key") or ""
-    key = (model, base_url, api_key)
+    protocol = cfg.get("protocol", "openai")
+    key = (model, base_url, api_key, protocol)
     if key not in _vision_cache:
-        _vision_cache[key] = ChatOpenAI(
-            model=model,
-            api_key=api_key,
-            base_url=base_url,
-            request_timeout=60.0,
-            max_retries=0,
+        _vision_cache[key] = build_client(
+            "vision", protocol=protocol,
+            model_name=model, base_url=base_url or "", api_key=api_key,
         )
     return _vision_cache[key]
 
