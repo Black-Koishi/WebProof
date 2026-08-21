@@ -160,7 +160,7 @@ export default function RunDetailPage({ context }: { context: 'project' | 'cente
             </div>
 
             <div className="run-column panel judgment-column">
-              <div className="column-title"><span>{isActive ? 'AI 当前判断' : run.status === 'review' ? '人工复核' : '最终判断'}{run.status === 'running' && run.phase === 'verifying' && <span className="final-review-hint"><span className="spinner" />正在做最终审核…</span>}</span><JudgmentStatus run={run} active={isActive} /></div>
+              <div className="column-title">{isActive ? 'AI 当前判断' : run.status === 'review' ? '人工复核' : '最终判断'} <JudgmentStatus run={run} active={isActive} /></div>
               {isActive ? (
                 <div className="judgment-body">
                   <div className="judgment-summary is-running">{step?.semantic?.state_summary || step?.reason || (run.phase === 'queued' ? '等待执行资源' : '正在分析当前页面')}</div>
@@ -274,7 +274,9 @@ function JudgmentStatus({ run, active }: { run: Run; active: boolean }) {
   let label: string
   let tone: 'running' | 'passed' | 'failed' | 'review' | 'error' | 'neutral'
   if (active) {
-    label = PHASE_LABEL[run.phase] ?? run.phase
+    // verifying = 步骤已全部结束，正在做独立最终审核（语义/视觉判断）
+    const finalGating = run.phase === 'verifying'
+    label = finalGating ? '正在做最终审核…' : PHASE_LABEL[run.phase] ?? run.phase
     tone = run.phase === 'recovering' ? 'review' : run.phase === 'queued' ? 'neutral' : 'running'
   } else if (run.manual_review) {
     label = run.manual_review.verdict === 'passed' ? '人工确认通过' : '人工判定失败'
@@ -283,7 +285,7 @@ function JudgmentStatus({ run, active }: { run: Run; active: boolean }) {
     label = { passed: '通过', failed: '失败', error: '错误', cancelled: '已取消', review: '待复核', queued: '等待中', running: '执行中' }[run.status]
     tone = { passed: 'passed', failed: 'failed', error: 'error', cancelled: 'neutral', review: 'review', queued: 'neutral', running: 'running' }[run.status] as typeof tone
   }
-  return <span className={`run-judgment-status is-${tone}`}><i aria-hidden="true" />{label}</span>
+  return <span className={`run-judgment-status is-${tone}`}>{run.phase === 'verifying' && run.status === 'running' ? <span className="spinner" /> : <i aria-hidden="true" />}{label}</span>
 }
 
 function actionLabel(action: string): string {
