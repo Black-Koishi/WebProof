@@ -123,6 +123,8 @@ VISUAL_DECISION_PROMPT = """你是 Web 测试 Agent 的视觉决策适配器。�
 优先使用有编号 DOM 元素动作；Canvas、拖拽路径、颜色/形状/位置任务可使用坐标动作：
 - click_at：必须携带当前 observation_id，以及 0..1 的 x/y 视口归一化坐标。
 - drag_path：必须携带当前 observation_id，path 包含 2..20 个 0..1 归一化坐标点。
+- 绝对禁止直接返回像素坐标（例如 x=12、y=304）。若目标像素位置为 (px, py)，
+  必须按快照 viewport 计算 x=px/width、y=py/height；最终 x/y 每个值都必须在 0..1 内。
 页面变化后坐标会失效，因此每轮只能引用当前 observation_id。finish 只提交 completion_claim，不给最终 verdict。
 只返回符合 Action schema 的结构化结果。"""
 

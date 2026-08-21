@@ -194,6 +194,57 @@ class IndependentFinalGateTest(unittest.TestCase):
         self.assertNotIn("agent_verdict", captured)
         self.assertEqual(state.plan_progress[0].status, "in_progress")
         self.assertEqual(state.judgment["semantic"]["reason"], "页面明确显示保存成功")
+        self.assertEqual(state.judgment["review_reason"]["code"], "INCOMPLETE_STEPS")
+        self.assertIn("保存记录", state.judgment["review_reason"]["summary"])
+        self.assertIn("机器判断测试已通过", state.fail_reason)
+
+    def test_failed_result_with_completed_check_step_is_not_a_plan_conflict(self):
+        gate = self.Gate()
+        gate.adapter = self.Adapter()
+        gate.semantic_evaluator = lambda **kwargs: SemanticJudgment(
+            verdict="FAIL",
+            confidence=0.96,
+            reason="页面显示最后得分为 -1，测试目标没有完成",
+            fact_ids=[kwargs["facts"][0].fact_id],
+        )
+        gate.vision_evaluator = None
+        state = self.state()
+        state.agent_verdict = "FAIL"
+        state.completion_claim = "blocked"
+        state.plan_progress = [
+            PlanStep(step="检查最终得分", status="completed", evidence="最后得分为 -1")
+        ]
+
+        gate._final_gate(state)
+
+        self.assertEqual(state.test_status, "failed")
+        self.assertEqual(state.failure_code, "GOAL_NOT_MET")
+        self.assertEqual(state.fail_reason, "页面显示最后得分为 -1，测试目标没有完成")
+        self.assertNotIn("review_reason", state.judgment)
+
+    def test_action_success_claim_conflicting_with_semantic_fail_explains_both_sides(self):
+        gate = self.Gate()
+        gate.adapter = self.Adapter()
+        gate.semantic_evaluator = lambda **kwargs: SemanticJudgment(
+            verdict="FAIL",
+            confidence=0.91,
+            reason="页面仍显示未保存",
+            fact_ids=[kwargs["facts"][0].fact_id],
+        )
+        gate.vision_evaluator = None
+        state = self.state()
+        state.agent_verdict = "PASS"
+        state.completion_claim = "achieved"
+        state.plan_progress = [PlanStep(step="保存记录", status="completed", evidence="点击了保存")]
+
+        gate._final_gate(state)
+
+        self.assertEqual(state.test_status, "review")
+        self.assertEqual(state.judgment["review_reason"]["code"], "ACTION_JUDGMENT_CONFLICT")
+        self.assertEqual(state.judgment["review_reason"]["machine_verdict"], "FAIL")
+        self.assertEqual(state.judgment["review_reason"]["machine_reason"], "页面仍显示未保存")
+        self.assertIn("执行过程认为测试目标已经完成", state.fail_reason)
+        self.assertIn("机器判断为失败", state.fail_reason)
 
     def test_visual_judge_does_not_receive_text_judgment(self):
         captured = {}
@@ -234,6 +285,29 @@ class IndependentFinalGateTest(unittest.TestCase):
 
         self.assertEqual(state.test_status, "review")
         self.assertEqual(state.failure_code, "INSUFFICIENT_EVIDENCE")
+
+    def test_recovered_decision_timeout_stays_review_even_if_later_judge_is_confident(self):
+        gate = self.Gate()
+        gate.adapter = self.Adapter()
+        gate.semantic_evaluator = lambda **kwargs: SemanticJudgment(
+            verdict="PASS",
+            confidence=0.93,
+            reason="页面看起来已经完成",
+            fact_ids=[kwargs["facts"][0].fact_id],
+        )
+        gate.vision_evaluator = None
+        state = self.state()
+        state.plan_progress = [PlanStep(step="保存记录", status="completed", evidence="保存成功")]
+        state.completion_claim = "uncertain"
+        state.decision_model_failures = 1
+        state.decision_model_error = "视觉模型请求超时，系统已停止继续操作并保留现场，等待人工复核。"
+
+        gate._final_gate(state)
+
+        self.assertEqual(state.test_status, "review")
+        self.assertEqual(state.failure_code, "MODEL_ERROR")
+        self.assertEqual(state.fail_reason, state.decision_model_error)
+        self.assertEqual(state.judgment["decision_model_error"], state.decision_model_error)
 
 
 if __name__ == "__main__":

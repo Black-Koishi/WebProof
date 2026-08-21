@@ -123,11 +123,53 @@ class FinalGateMixin:
         state.visual_verdict = visual.model_dump() if visual is not None else None
 
         plan_conflict = False
+        review_reason = None
         if semantic is not None and state.plan_progress:
             if semantic.verdict == "PASS":
-                plan_conflict = any(item.status != "completed" for item in state.plan_progress)
+                incomplete_steps = [item for item in state.plan_progress if item.status != "completed"]
+                plan_conflict = bool(incomplete_steps)
+                if plan_conflict:
+                    status_labels = {
+                        "pending": "未开始",
+                        "in_progress": "进行中",
+                        "failed": "未完成",
+                    }
+                    details = [
+                        f"{item.step}（{status_labels.get(item.status, item.status)}）"
+                        for item in incomplete_steps
+                    ]
+                    summary = (
+                        "机器判断测试已通过，但执行记录中仍有未完成步骤："
+                        f"{'、'.join(details)}。请确认这些步骤是否属于测试目标的必要部分。"
+                    )
+                    review_reason = {
+                        "code": "INCOMPLETE_STEPS",
+                        "summary": summary,
+                        "machine_verdict": semantic.verdict,
+                        "machine_reason": semantic.reason,
+                        "confidence": semantic.confidence,
+                        "details": details,
+                    }
             else:
-                plan_conflict = all(item.status == "completed" for item in state.plan_progress)
+                # 完成“检查结果”之类的步骤并不等于任务目标已完成。只有执行过程
+                # 明确声称目标已完成、而独立机器判断为失败时，双方才真正冲突。
+                completion_claim = state.completion_claim
+                if not completion_claim and state.agent_verdict:
+                    completion_claim = "achieved" if state.agent_verdict == "PASS" else "blocked"
+                plan_conflict = completion_claim == "achieved"
+                if plan_conflict:
+                    summary = (
+                        "执行过程认为测试目标已经完成，但机器判断为失败："
+                        f"{semantic.reason}。请根据页面证据确认最终结果。"
+                    )
+                    review_reason = {
+                        "code": "ACTION_JUDGMENT_CONFLICT",
+                        "summary": summary,
+                        "machine_verdict": semantic.verdict,
+                        "machine_reason": semantic.reason,
+                        "confidence": semantic.confidence,
+                        "details": ["执行过程：目标已完成", "机器判断：测试失败"],
+                    }
 
         outcome = VerdictEngine().fuse(
             deterministic_passed=not failed,
@@ -137,17 +179,32 @@ class FinalGateMixin:
             visual_available=can_call_visual,
             visual=visual,
             plan_conflict=plan_conflict,
-            model_error=semantic_error or visual_error,
+            model_error=semantic_error or visual_error or bool(state.decision_model_error),
         )
         if failed:
             outcome.reason = (
                 f"确定性校验失败：{len(failed)}/{len(results)} 未通过 "
                 f"({[x.kind + ':' + x.target for x in failed]})"
             )
+        elif state.decision_model_error:
+            outcome.reason = state.decision_model_error
+        elif (
+            plan_conflict
+            and review_reason is not None
+            and not (semantic_error or visual_error)
+            and evidence_valid
+            and semantic is not None
+            and semantic.confidence >= VerdictEngine().confidence_threshold
+        ):
+            outcome.reason = review_reason["summary"]
         state.failure_code = outcome.failure_code or ""
         state.judgment = outcome.model_dump(mode="json")
         state.judgment["facts"] = [fact.model_dump(mode="json") for fact in resolution.facts]
         state.judgment["invalid_evidence"] = resolution.invalid_references
+        if state.decision_model_error:
+            state.judgment["decision_model_error"] = state.decision_model_error
+        if outcome.reason == (review_reason or {}).get("summary"):
+            state.judgment["review_reason"] = review_reason
         self._stop(state, outcome.status, outcome.reason)
 
     def _verify_evidence_refs(self, state: AgentState) -> tuple[bool, str]:

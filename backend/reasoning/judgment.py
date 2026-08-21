@@ -67,7 +67,7 @@ class VerdictEngine:
             return VerdictOutcome(
                 status="review",
                 failure_code="MODEL_ERROR" if model_error else "INSUFFICIENT_EVIDENCE",
-                reason="裁决模型调用失败" if model_error else "缺少独立语义裁决",
+                reason="机器判断时模型调用失败" if model_error else "机器没有生成最终判断",
                 semantic=semantic,
                 visual=visual,
             )
@@ -83,7 +83,7 @@ class VerdictEngine:
             return VerdictOutcome(
                 status="review",
                 failure_code="INSUFFICIENT_EVIDENCE",
-                reason=f"语义裁决置信度 {semantic.confidence:.2f} 低于阈值 {self.confidence_threshold:.2f}",
+                reason=f"机器判断置信度 {semantic.confidence:.2f} 低于自动结案要求 {self.confidence_threshold:.2f}",
                 semantic=semantic,
                 visual=visual,
             )
@@ -91,7 +91,7 @@ class VerdictEngine:
             return VerdictOutcome(
                 status="review",
                 failure_code="INSUFFICIENT_EVIDENCE",
-                reason="行动计划仍有未完成项，与裁决结论冲突",
+                reason="机器判断与执行记录不一致，需要人工确认",
                 semantic=semantic,
                 visual=visual,
             )
@@ -107,7 +107,7 @@ class VerdictEngine:
                 return VerdictOutcome(
                     status="review",
                     failure_code="INSUFFICIENT_EVIDENCE",
-                    reason="缺少可信的独立视觉裁决",
+                    reason="缺少可信的视觉检查结果",
                     semantic=semantic,
                     visual=visual,
                 )
@@ -115,7 +115,7 @@ class VerdictEngine:
                 return VerdictOutcome(
                     status="review",
                     failure_code="INSUFFICIENT_EVIDENCE",
-                    reason=f"语义裁决 {semantic.verdict} 与视觉裁决 {visual.verdict} 冲突",
+                    reason=f"页面信息判断 {semantic.verdict} 与视觉检查 {visual.verdict} 不一致",
                     semantic=semantic,
                     visual=visual,
                 )

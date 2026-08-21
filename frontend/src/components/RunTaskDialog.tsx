@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Alert, Input, InputNumber, Modal } from 'antd'
+import { Alert, Input, InputNumber, Modal, Pagination } from 'antd'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ApiError, api } from '../api'
 
@@ -23,11 +23,17 @@ export default function RunTaskDialog({ projectId, tests, defaultName, onCreated
   const [name, setName] = useState(defaultName ?? (single ? tests[0]?.name ?? '' : `回归测试 ${new Date().toLocaleDateString('zh-CN')}`))
   const [description, setDescription] = useState('')
   const [concurrency, setConcurrency] = useState(Math.min(3, Math.max(1, tests.length)))
+  const [showCaseOptions, setShowCaseOptions] = useState(false)
+  const [casePage, setCasePage] = useState(1)
   const [limits, setLimits] = useState<Record<number, { max_steps: number; timeout: number }>>(
     () => Object.fromEntries(tests.map((test) => [test.id, { max_steps: test.max_steps, timeout: test.timeout }])),
   )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const casePageSize = typeof window !== 'undefined' && window.innerHeight >= 860 ? 7 : 5
+  const casePageCount = Math.max(1, Math.ceil(tests.length / casePageSize))
+  const currentCasePage = Math.min(casePage, casePageCount)
+  const visibleTests = tests.slice((currentCasePage - 1) * casePageSize, currentCasePage * casePageSize)
 
   const body = useMemo(() => ({
     project_id: projectId,
@@ -75,6 +81,7 @@ export default function RunTaskDialog({ projectId, tests, defaultName, onCreated
       open
       title={single ? '运行测试' : `运行 ${tests.length} 个测试`}
       width={single ? 620 : 760}
+      className="run-task-dialog"
       onCancel={onCancel}
       onOk={create}
       okText={saving ? '启动中…' : '开始运行'}
@@ -87,23 +94,29 @@ export default function RunTaskDialog({ projectId, tests, defaultName, onCreated
           <div className="form-grid task-meta-grid">
             <label className="field"><span>运行名称</span><Input value={name} onChange={(event) => setName(event.target.value)} /></label>
             <label className="field concurrency-field"><span>并行度</span><InputNumber min={1} max={20} value={concurrency} onChange={(value) => setConcurrency(value ?? 1)} /></label>
-            <label className="field full"><span>描述</span><Input value={description} onChange={(event) => setDescription(event.target.value)} /></label>
+            <label className="field full"><span>描述</span><Input.TextArea value={description} autoSize={{ minRows: 2, maxRows: 4 }} onChange={(event) => setDescription(event.target.value)} /></label>
           </div>
         )}
-        <div className="run-case-list">
-          <div className="run-case-head"><span>测试列表</span><span>运行限制</span></div>
-          {tests.map((test) => {
-            const limit = limits[test.id]
-            return (
-              <div className="run-case-row" key={test.id}>
-                <div><strong>{test.name}</strong><small>#{test.id}</small></div>
-                <div className="inline-limits">
-                  <label><InputNumber min={1} max={100} value={limit.max_steps} onChange={(value) => updateLimit(test.id, { max_steps: value ?? test.max_steps })} /><span>步</span></label>
-                  <label><InputNumber min={60} max={3600} step={60} value={limit.timeout} onChange={(value) => updateLimit(test.id, { timeout: value ?? test.timeout })} /><span>秒</span></label>
+        <div className={`run-case-options${showCaseOptions ? ' is-open' : ''}`}>
+          <button type="button" className="run-case-toggle" aria-expanded={showCaseOptions} onClick={() => setShowCaseOptions((value) => !value)}>
+            <span>逐项调整运行限制 <small>可选</small></span><b>{showCaseOptions ? '收起' : `展开 · ${tests.length} 个测试`}</b>
+          </button>
+          {showCaseOptions && <div className="run-case-list">
+            <div className="run-case-head"><span>测试列表</span><span>运行限制</span></div>
+            {visibleTests.map((test) => {
+              const limit = limits[test.id]
+              return (
+                <div className="run-case-row" key={test.id}>
+                  <div><strong>{test.name}</strong><small>#{test.id}</small></div>
+                  <div className="inline-limits">
+                    <label><InputNumber min={1} max={100} value={limit.max_steps} onChange={(value) => updateLimit(test.id, { max_steps: value ?? test.max_steps })} /><span>步</span></label>
+                    <label><InputNumber min={60} max={3600} step={60} value={limit.timeout} onChange={(value) => updateLimit(test.id, { timeout: value ?? test.timeout })} /><span>秒</span></label>
+                  </div>
                 </div>
-              </div>
-            )
-          })}
+              )
+            })}
+            {tests.length > casePageSize && <Pagination className="run-case-pagination" current={currentCasePage} pageSize={casePageSize} total={tests.length} hideOnSinglePage showSizeChanger={false} onChange={setCasePage} />}
+          </div>}
         </div>
       </div>
     </Modal>

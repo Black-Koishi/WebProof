@@ -23,6 +23,7 @@ export interface ProjectSummary {
   passed_count: number
   failed_count: number
   review_count: number
+  error_count: number
   untested_count: number
   running_count: number
   latest_run_at: string | null
@@ -55,6 +56,7 @@ export interface ProjectOverview {
   runs_passed: number
   runs_failed: number
   runs_review: number
+  runs_error: number
   latest_run_at: string | null
 }
 
@@ -117,6 +119,20 @@ export interface RunTask {
   result_counts: TaskResultCounts
 }
 
+export interface RunTaskPage {
+  items: RunTask[]
+  page: number
+  page_size: number
+  total: number
+  pages: number
+  summary: {
+    total: number
+    running: number
+    attention: number
+    today: number
+  }
+}
+
 export interface RunTaskChild {
   id: number
   test_case_id: number
@@ -136,6 +152,13 @@ export interface RunTaskChild {
 export interface RunTaskDetail extends RunTask {
   runs: RunTaskChild[]
   run_configs?: Record<string, { timeout: number; max_steps: number }>
+}
+
+export interface RunTaskDetailPage extends RunTaskDetail {
+  runs_page: number
+  runs_page_size: number
+  runs_total: number
+  runs_pages: number
 }
 
 export interface PlanStep {
@@ -213,7 +236,7 @@ export interface Run {
   metrics: {
     actions?: number; llm_calls?: number; dom_calls?: number; visual_calls?: number
     input_tokens?: number; output_tokens?: number; model_latency_ms?: number
-    decision_mode?: string; retries?: number
+    decision_mode?: string; decision_model_failures?: number; retries?: number
   }
   fail_reason: string
   failure_code?: string
@@ -225,6 +248,15 @@ export interface Run {
     visual?: { verdict: 'PASS' | 'FAIL'; confidence: number; reason: string; evidence: string[] } | null
     facts?: { fact_id: string; source_type: string; value: string; claim: string; state?: Record<string, unknown> }[]
     invalid_evidence?: string[]
+    decision_model_error?: string
+    review_reason?: {
+      code?: 'INCOMPLETE_STEPS' | 'ACTION_JUDGMENT_CONFLICT' | string
+      summary: string
+      machine_verdict?: 'PASS' | 'FAIL' | null
+      machine_reason?: string
+      confidence?: number | null
+      details?: string[]
+    } | null
   }
   oracle?: { available?: boolean; done?: boolean | null; reward?: number | null }
   screenshots: string[]
@@ -261,11 +293,20 @@ export interface RunListItem {
   goal: string
 }
 
+export interface RunListPage {
+  items: RunListItem[]
+  page: number
+  page_size: number
+  total: number
+  pages: number
+  latest: RunListItem | null
+}
+
 export interface DashboardData {
   period: '24h' | '7d' | '30d'
   task_count: number
   completed_test_count: number
-  results: { passed: number; failed: number; review: number; pass_rate: number | null }
+  results: { passed: number; failed: number; review: number; error: number; pass_rate: number | null }
   active_tasks: RunTask[]
   attention: RunListItem[]
   recent_tasks: RunTask[]
@@ -348,15 +389,32 @@ export const api = {
     if (params.q) search.set('q', params.q)
     return request<RunTask[]>(`/run-tasks${search.size ? `?${search}` : ''}`)
   },
+  listRunTasksPage: (params: { page: number; pageSize: number; projectId?: number; status?: string; q?: string }) => {
+    const search = new URLSearchParams({ page: String(params.page), page_size: String(params.pageSize) })
+    if (params.projectId != null) search.set('project_id', String(params.projectId))
+    if (params.status) search.set('status', params.status)
+    if (params.q) search.set('q', params.q)
+    return request<RunTaskPage>(`/run-tasks?${search}`)
+  },
   createRunTask: (body: {
     project_id: number; name: string; description: string; concurrency: number
     test_cases: { test_case_id: number; max_steps?: number; timeout?: number }[]
   }) => request<{ ref: string; id: number; kind: string; primary_run_id: number | null }>('/run-tasks', json('POST', body)),
   getRunTask: (ref: string) => request<RunTaskDetail>(`/run-tasks/${ref}`),
+  getRunTaskPage: (ref: string, params: { page: number; pageSize: number; status?: string }) => {
+    const search = new URLSearchParams({ page: String(params.page), page_size: String(params.pageSize) })
+    if (params.status && params.status !== 'all') search.set('status', params.status)
+    return request<RunTaskDetailPage>(`/run-tasks/${ref}?${search}`)
+  },
   cancelRunTask: (ref: string) => request<{ ref: string; status: string }>(`/run-tasks/${ref}/cancel`, json('POST')),
 
   listRuns: (testCaseId?: number) =>
     request<RunListItem[]>(`/runs${testCaseId != null ? `?test_case_id=${testCaseId}` : ''}`),
+  listRunsPage: (params: { page: number; pageSize: number; testCaseId?: number }) => {
+    const search = new URLSearchParams({ page: String(params.page), page_size: String(params.pageSize) })
+    if (params.testCaseId != null) search.set('test_case_id', String(params.testCaseId))
+    return request<RunListPage>(`/runs?${search}`)
+  },
   getRun: (id: number) => request<Run>(`/runs/${id}`),
   reviewRun: (id: number, verdict: 'passed' | 'failed', note: string) =>
     request<Run>(`/runs/${id}/review`, json('POST', { verdict, note })),

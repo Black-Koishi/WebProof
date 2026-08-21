@@ -150,6 +150,18 @@ class DecisionSeamTest(unittest.TestCase):
             self.calls += 1
             return self.action
 
+    class FailingAdapter:
+        def __init__(self, error):
+            self.error = error
+            self.calls = 0
+
+        def decide(self, _context):
+            self.calls += 1
+            try:
+                raise self.error
+            except Exception as exc:
+                raise RuntimeError(f"视觉模型决策失败：{type(exc).__name__}: {exc}") from exc
+
     def test_hybrid_seam_uses_visual_only_when_router_requests_it(self):
         dom = self.StubAdapter(Action(action="wait", text="100"))
         visual = self.StubAdapter(Action(action="click_at", observation_id=1, x=0.4, y=0.5))
@@ -210,3 +222,34 @@ class DecisionSeamTest(unittest.TestCase):
             action = decide(snap, state.goal, state)
 
         self.assertIsNone(action)
+
+    def test_visual_timeout_stops_uncertain_instead_of_crashing_run(self):
+        dom = self.StubAdapter(Action(action="wait", text="100"))
+        visual = self.FailingAdapter(TimeoutError("Request timed out"))
+        seam = HybridDecisionAdapter(dom=dom, visual=visual)
+        state = AgentState(goal="预订最短航班", stall_count=2)
+        snap = PageSnapshot(
+            url="http://example.test/flights",
+            title="Flights",
+            body_text="Last reward: -",
+            observation_id=12,
+            elements=[],
+        )
+
+        action = seam.decide(snap, state.goal, state)
+
+        self.assertEqual(action.action, "finish")
+        self.assertEqual(action.completion_claim, "uncertain")
+        self.assertIn("视觉模型请求超时", action.reason)
+        self.assertEqual(state.visual_calls, 1)
+        self.assertEqual(state.decision_model_failures, 1)
+        self.assertIn("视觉模型请求超时", state.decision_model_error)
+
+    def test_non_transient_visual_error_is_not_hidden(self):
+        dom = self.StubAdapter(Action(action="wait", text="100"))
+        visual = self.FailingAdapter(ValueError("invalid api key"))
+        seam = HybridDecisionAdapter(dom=dom, visual=visual)
+        state = AgentState(goal="预订最短航班", stall_count=2)
+
+        with self.assertRaisesRegex(RuntimeError, "invalid api key"):
+            seam.decide(snapshot(), state.goal, state)

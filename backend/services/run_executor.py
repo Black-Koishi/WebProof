@@ -89,6 +89,7 @@ def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = 
                 "output_tokens": state.output_tokens,
                 "model_latency_ms": state.model_latency_ms,
                 "decision_mode": state.decision_mode,
+                "decision_model_failures": state.decision_model_failures,
                 "retries": state.retry_count,
             }
             # 证据引用解析：把引用的真实内容（元素文本/URL/标题）附带落库，供前端展示
@@ -268,6 +269,7 @@ def make_step_persister(run_id: int):
                     "output_tokens": state.output_tokens,
                     "model_latency_ms": state.model_latency_ms,
                     "decision_mode": state.decision_mode,
+                    "decision_model_failures": state.decision_model_failures,
                     "retries": state.retry_count,
                 }), run_id),
             )

@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -263,13 +263,29 @@ def create_run_task(body: RunTaskIn) -> dict:
 
 @app.get("/api/run-tasks")
 def list_run_tasks(project_id: Optional[int] = None, status: Optional[str] = None,
-                   q: Optional[str] = None) -> list[dict]:
+                   q: Optional[str] = None,
+                   page: Optional[int] = Query(default=None, ge=1),
+                   page_size: Optional[int] = Query(default=None, ge=1, le=100)) -> object:
+    if page is not None or page_size is not None:
+        return run_service.list_run_tasks_page(
+            project_id=project_id, status=status, q=q,
+            page=page or 1, page_size=page_size or 20,
+        )
     return run_service.list_run_tasks(project_id=project_id, status=status, q=q)
 
 
 @app.get("/api/run-tasks/{task_ref}")
-def get_run_task(task_ref: str) -> dict:
-    result = run_service.get_run_task(task_ref)
+def get_run_task(task_ref: str,
+                 page: Optional[int] = Query(default=None, ge=1),
+                 page_size: Optional[int] = Query(default=None, ge=1, le=100),
+                 status: Optional[str] = None) -> dict:
+    result = (
+        run_service.get_run_task_page(
+            task_ref, page=page or 1, page_size=page_size or 20, status=status
+        )
+        if page is not None or page_size is not None or status is not None
+        else run_service.get_run_task(task_ref)
+    )
     if result is None:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": "运行任务不存在"})
     return result
@@ -294,7 +310,14 @@ def start_run(body: RunIn) -> dict:
 @app.get("/api/runs")
 def list_runs(test_case_id: Optional[int] = None, project_id: Optional[int] = None,
               status: Optional[str] = None, batch_id: Optional[int] = None,
-              q: Optional[str] = None) -> list[dict]:
+              q: Optional[str] = None,
+              page: Optional[int] = Query(default=None, ge=1),
+              page_size: Optional[int] = Query(default=None, ge=1, le=100)) -> object:
+    if page is not None or page_size is not None:
+        return run_service.list_runs_page(
+            test_case_id, project_id, status, batch_id, q,
+            page=page or 1, page_size=page_size or 20,
+        )
     return run_service.list_runs(test_case_id, project_id, status, batch_id, q)
 
 

@@ -5,7 +5,6 @@ import Layout from './components/Layout'
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const ProjectsPage = lazy(() => import('./pages/ProjectsPage'))
 const ProjectDetailPage = lazy(() => import('./pages/ProjectDetailPage'))
-const TestPage = lazy(() => import('./pages/TestPage'))
 const RunCenterPage = lazy(() => import('./pages/RunCenterPage'))
 const RunTaskPage = lazy(() => import('./pages/RunTaskPage'))
 const RunDetailPage = lazy(() => import('./pages/RunDetailPage'))
@@ -24,7 +23,7 @@ export default function App() {
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="projects" element={<ProjectsPage />} />
           <Route path="projects/:projectId" element={<ProjectDetailPage />} />
-          <Route path="projects/:projectId/tests/:testId" element={<TestPage />} />
+          <Route path="projects/:projectId/tests/:testId" element={<ProjectDetailPage />} />
           <Route path="projects/:projectId/tests/:testId/runs/:runId" element={<RunDetailPage context="project" />} />
           <Route path="projects/:projectId/tasks/:taskRef" element={<RunTaskPage context="project" />} />
           <Route path="projects/:projectId/tasks/:taskRef/runs/:runId" element={<RunDetailPage context="project" />} />

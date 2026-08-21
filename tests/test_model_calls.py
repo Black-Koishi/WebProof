@@ -192,6 +192,59 @@ class StructuredModelCallTest(unittest.TestCase):
         self.assertEqual(model.structured_calls, 2)
         self.assertEqual(model.repair_calls, 0)
 
+    def test_direct_validation_error_from_provider_parser_is_repaired(self):
+        invalid_payload = {
+            "action": "click_at",
+            "observation_id": 13,
+            "x": 12,
+            "y": 304,
+            "reason": "点击截图中的按钮",
+        }
+        direct_error = None
+        try:
+            Action.model_validate(invalid_payload)
+        except Exception as exc:
+            direct_error = exc
+        repaired = {
+            "parsed": Action(
+                action="click_at",
+                observation_id=13,
+                x=0.01,
+                y=0.42,
+                reason="点击截图中的按钮",
+            ),
+            "raw": RawMessage(input_tokens=5, output_tokens=3),
+            "parsing_error": None,
+        }
+        model = FakeLLM([direct_error, repaired])
+
+        result = invoke_structured(model, Action, ["prompt"], sleep_fn=lambda _: None)
+
+        self.assertEqual(result.value.x, 0.01)
+        self.assertEqual(result.value.y, 0.42)
+        self.assertEqual(model.structured_calls, 2)
+        repair_text = str(getattr(model.structured_messages[1][-1], "content", ""))
+        self.assertIn("less than or equal to 1", repair_text)
+
+    def test_direct_validation_error_during_repair_becomes_typed_error(self):
+        invalid_payload = {
+            "action": "click_at",
+            "observation_id": 13,
+            "x": 12,
+            "y": 304,
+        }
+        direct_error = None
+        try:
+            Action.model_validate(invalid_payload)
+        except Exception as exc:
+            direct_error = exc
+        model = FakeLLM([direct_error, direct_error])
+
+        with self.assertRaises(StructuredOutputError):
+            invoke_structured(model, Action, ["prompt"], sleep_fn=lambda _: None)
+
+        self.assertEqual(model.structured_calls, 2)
+
     def test_unsupported_json_schema_falls_back_and_caches_compatible_method(self):
         unsupported = RuntimeError("400: This response_format type is unavailable now")
         unsupported.status_code = 400

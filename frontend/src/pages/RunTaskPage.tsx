@@ -5,11 +5,11 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, RunTaskDetail } from '../api'
 import { BackButton, Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
 import RunTaskDialog, { RunnableTest } from '../components/RunTaskDialog'
-import StatusBadge from '../components/StatusBadge'
+import StatusIndicator from '../components/StatusIndicator'
 import { ASSERTION_LABEL, formatDuration, relativeTime } from '../utils'
 
 type Context = 'project' | 'center'
-type ResultFilter = 'all' | 'passed' | 'failed' | 'review'
+type ResultFilter = 'all' | 'passed' | 'failed' | 'review' | 'error'
 
 export default function RunTaskPage({ context }: { context: Context }) {
   const navigate = useNavigate()
@@ -75,6 +75,8 @@ export default function RunTaskPage({ context }: { context: Context }) {
   if (!task && !error) return <div className="panel loading-panel">加载中…</div>
   const fallback = context === 'project' && task ? `/projects/${task.project_id}` : '/run-center'
   const counts = task?.result_counts
+  const resultTotal = (counts?.passed ?? 0) + (counts?.failed ?? 0) + (counts?.review ?? 0) + (counts?.error ?? 0)
+  const passRate = resultTotal ? Math.round((counts?.passed ?? 0) / resultTotal * 100) : null
   const unpassed = (counts?.failed ?? 0) + (counts?.review ?? 0) + (counts?.error ?? 0)
 
   return (
@@ -87,10 +89,20 @@ export default function RunTaskPage({ context }: { context: Context }) {
       {task && task.kind !== 'single' && (
         <>
           <header className="task-header">
-            <div><div className="title-row"><h1>{task.name}</h1><StatusBadge status={task.status} /></div><p>{task.display_id} · {task.test_count} 个测试 · {task.status === 'running' ? `开始于 ${relativeTime(task.created_at)}` : `用时 ${formatDuration(task.duration)}`}</p></div>
-            <div className="task-inline-progress">
-              <div className="distribution-head"><span>{task.status === 'running' ? '整体进度' : '运行结果'}</span><div><b className="passed">{counts?.passed ?? 0} 通过</b><b className="failed">{counts?.failed ?? 0} 失败</b><b className="review">{counts?.review ?? 0} 待复核</b></div></div>
-              <div className="distribution-track"><span className="passed" style={{ width: `${(counts?.passed ?? 0) / Math.max(1, task.test_count) * 100}%` }} /><span className="failed" style={{ width: `${((counts?.failed ?? 0) + (counts?.error ?? 0)) / Math.max(1, task.test_count) * 100}%` }} /><span className="review" style={{ width: `${(counts?.review ?? 0) / Math.max(1, task.test_count) * 100}%` }} /></div>
+            <div><div className="title-row"><h1>{task.name}</h1><StatusIndicator status={task.status} /></div><p>{task.display_id} · {task.test_count} 个测试 · {task.status === 'running' ? `开始于 ${relativeTime(task.created_at)}` : `用时 ${formatDuration(task.duration)}`}</p></div>
+            <div className="dashboard-result-card run-task-result-card" aria-label={`通过 ${counts?.passed ?? 0}，失败 ${counts?.failed ?? 0}，待复核 ${counts?.review ?? 0}，错误 ${counts?.error ?? 0}`}>
+              <div className="dashboard-stat-row">
+                <div className="result-stat is-passed"><i className="result-stat-dot" aria-hidden="true" /><span>通过</span><strong>{counts?.passed ?? 0}</strong><small>{passRate == null ? '—' : `${passRate}%`}</small></div>
+                <div className="result-stat is-failed"><i className="result-stat-dot" aria-hidden="true" /><span>失败</span><strong>{counts?.failed ?? 0}</strong></div>
+                <div className="result-stat is-review"><i className="result-stat-dot" aria-hidden="true" /><span>待复核</span><strong>{counts?.review ?? 0}</strong></div>
+                <div className="result-stat is-error"><i className="result-stat-dot" aria-hidden="true" /><span>错误</span><strong>{counts?.error ?? 0}</strong></div>
+              </div>
+              <div className="result-stack" aria-hidden="true">
+                <i className="passed" style={{ width: `${resultTotal ? (counts?.passed ?? 0) / resultTotal * 100 : 0}%` }} />
+                <i className="failed" style={{ width: `${resultTotal ? (counts?.failed ?? 0) / resultTotal * 100 : 0}%` }} />
+                <i className="review" style={{ width: `${resultTotal ? (counts?.review ?? 0) / resultTotal * 100 : 0}%` }} />
+                <i className="error" style={{ width: `${resultTotal ? (counts?.error ?? 0) / resultTotal * 100 : 0}%` }} />
+              </div>
             </div>
             <div className="header-actions">
               {task.status === 'running' ? <button type="button" className="button solid-danger" onClick={cancel}><Square size={13} /> 取消运行</button>
@@ -101,15 +113,14 @@ export default function RunTaskPage({ context }: { context: Context }) {
           <section className="panel list-panel">
             <div className="list-toolbar">
               <div className="section-title">测试用例 <span>{task.test_count}</span></div>
-              <div className="task-result-counts"><span className="passed">{counts?.passed ?? 0} 通过</span><span className="failed">{counts?.failed ?? 0} 失败</span><span className="review">{counts?.review ?? 0} 待复核</span></div>
-              {task.status !== 'running' && <div className="filter-pills">{(['all', 'passed', 'failed', 'review'] as ResultFilter[]).map((value) => <button type="button" key={value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>{value === 'all' ? '全部' : value === 'passed' ? '通过' : value === 'failed' ? '失败' : '待复核'}</button>)}</div>}
+              {task.status !== 'running' && <div className="filter-pills">{(['all', 'passed', 'failed', 'review', 'error'] as ResultFilter[]).map((value) => <button type="button" key={value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>{value === 'all' ? '全部' : value === 'passed' ? '通过' : value === 'failed' ? '失败' : value === 'review' ? '待复核' : '错误'}</button>)}</div>}
             </div>
             {visibleRuns.length ? <div className="data-table-wrap"><table className="data-table task-results-table"><thead><tr><th>测试用例</th><th>确定性校验</th><th>执行进度</th><th>结果</th><th>耗时</th><th className="align-right">操作</th></tr></thead><tbody>{visibleRuns.map((run) => (
               <tr key={run.id} onClick={() => navigate(childPath(run.id))}>
                 <td><strong className="test-name">{run.test_case_name}</strong><small>#{run.test_case_id}{run.started_at ? ` · ${run.tc_snapshot?.max_steps ?? '—'} 步上限` : ' · 未开始'}</small></td>
                 <td>{run.assertions.length ? <div className="assertion-summary">{run.assertions.slice(0, 2).map((item, index) => <span key={index}>{ASSERTION_LABEL[item.kind]} {item.target}</span>)}</div> : <span className="muted">—</span>}</td>
                 <td><div className="progress-cell"><div className="progress-track"><span style={{ width: `${['passed', 'failed', 'review', 'error', 'cancelled'].includes(run.status) ? 100 : run.status === 'running' ? 55 : 0}%` }} /></div><small>{run.status === 'queued' ? '等待' : run.status === 'running' ? '执行中' : '完成'}</small></div></td>
-                <td><StatusBadge status={run.status} /></td><td>{formatDuration(run.duration)}</td>
+                <td><StatusIndicator status={run.status} /></td><td>{formatDuration(run.duration)}</td>
                 <td className="align-right" onClick={(event) => event.stopPropagation()}><Dropdown trigger={['click']} menu={{ items: [{ key: 'open', label: run.status === 'review' ? '查看证据' : '查看详情', onClick: () => navigate(childPath(run.id)) }, ...(run.status !== 'running' && run.status !== 'queued' ? [{ key: 'rerun', label: '重新运行', onClick: () => prepareRerun(false) }] : [])] }}><button type="button" className="icon-button"><MoreHorizontal size={17} /></button></Dropdown></td>
               </tr>
             ))}</tbody></table></div> : <EmptyState icon={<RotateCcw size={25} />} title="没有符合条件的测试" />}

@@ -63,6 +63,8 @@ class AgentState:
     output_tokens: int = 0
     model_latency_ms: int = 0
     decision_mode: str = "dom"
+    decision_model_failures: int = 0
+    decision_model_error: str = ""
     spatial_required: bool = False
     visual_budget_exhausted: bool = False
     screenshots: list[str] = field(default_factory=list)

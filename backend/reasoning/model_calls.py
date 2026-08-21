@@ -6,11 +6,13 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Generic, TypeVar
 
+from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import HumanMessage
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 
 T = TypeVar("T", bound=BaseModel)
+_STRUCTURED_PARSE_ERRORS = (ValidationError, OutputParserException, json.JSONDecodeError)
 
 
 # LangChain 0.3+ defaults to OpenAI's ``json_schema`` response format.  Many
@@ -49,6 +51,23 @@ def _is_transient(exc: Exception) -> bool:
     if status is None:
         status = getattr(getattr(exc, "response", None), "status_code", None)
     return status == 429 or (isinstance(status, int) and 500 <= status <= 599)
+
+
+def is_transient_model_error(exc: BaseException) -> bool:
+    """Recognize transient provider failures even after adapter layers wrap them.
+
+    Decision adapters add domain context with ``raise ... from exc``. Walking that
+    cause chain keeps timeout/429/5xx recovery reliable without treating auth or
+    invalid-request errors as recoverable.
+    """
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, Exception) and _is_transient(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def _invoke_with_retry(call: Callable[[], object], sleep_fn: Callable[[float], None]):
@@ -217,6 +236,13 @@ def invoke_structured(
             )
             _structured_output_methods[_model_key(llm)] = method
             break
+        except _STRUCTURED_PARSE_ERRORS as exc:
+            # Some provider/parser combinations raise locally instead of honoring
+            # include_raw=True and returning {raw, parsed, parsing_error}. Treat
+            # both shapes identically so the schema-aware repair still runs.
+            result = {"raw": None, "parsed": None, "parsing_error": exc}
+            _structured_output_methods[_model_key(llm)] = method
+            break
         except Exception as exc:
             if index == len(methods) - 1 or not _is_mode_unavailable(exc):
                 raise
@@ -234,10 +260,15 @@ def invoke_structured(
             f"具体校验错误：\n{str(first_error)[:6000]}\n"
             f"原输出：\n{str(invalid_output)[:12000]}"
         ))
-        repaired = _invoke_with_retry(
-            lambda: structured.invoke([*method_messages, repair_prompt]),
-            sleep_fn,
-        )
+        try:
+            repaired = _invoke_with_retry(
+                lambda: structured.invoke([*method_messages, repair_prompt]),
+                sleep_fn,
+            )
+        except _STRUCTURED_PARSE_ERRORS as repair_error:
+            raise StructuredOutputError(
+                schema.__name__, str(repair_error)[:6000]
+            ) from repair_error
         repair_raw, _, _ = _result_parts(repaired)
         repair_in, repair_out = _usage(repair_raw)
         input_tokens += repair_in

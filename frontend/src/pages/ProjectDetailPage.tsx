@@ -1,25 +1,49 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Dropdown, Input, Modal, Segmented } from 'antd'
-import { ArchiveRestore, Copy, MoreHorizontal, Play, Plus, Search } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Dropdown, Input, Modal, Pagination, Segmented } from 'antd'
+import { ArchiveRestore, Copy, ExternalLink, MoreHorizontal, Play, Plus, Search } from 'lucide-react'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, ProjectOverview, ProjectTestCase, TestCaseDetail } from '../api'
 import { BackButton, Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
 import ProjectFormModal from '../components/ProjectFormModal'
 import RunTaskDialog, { RunnableTest } from '../components/RunTaskDialog'
-import StatusBadge from '../components/StatusBadge'
+import StatusIndicator from '../components/StatusIndicator'
+import TestDetailModal from '../components/TestDetailModal'
 import TestCaseForm from '../components/TestCaseForm'
-import { ASSERTION_LABEL, relativeTime } from '../utils'
+import { useAdaptivePageSize } from '../useAdaptivePageSize'
+import { relativeTime } from '../utils'
 
 type TestScope = 'active' | 'archived'
-type StatusFilter = 'all' | 'failed' | 'review'
+type StatusFilter = 'all' | 'failed' | 'review' | 'error'
+
+function relativeTestPath(startUrl: string, baseUrl: string) {
+  try {
+    const url = new URL(startUrl || '/', baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`)
+    return `${url.pathname}${url.search}${url.hash}` || '/'
+  } catch {
+    return startUrl || '/'
+  }
+}
+
+function fullTestUrl(startUrl: string, baseUrl: string) {
+  try {
+    return new URL(startUrl || '/', baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`).toString()
+  } catch {
+    return startUrl || baseUrl
+  }
+}
 
 export default function ProjectDetailPage() {
   const navigate = useNavigate()
-  const projectId = Number(useParams().projectId)
+  const location = useLocation()
+  const params = useParams()
+  const projectId = Number(params.projectId)
+  const routeTestId = params.testId ? Number(params.testId) : null
+  const listPanelRef = useRef<HTMLElement>(null)
   const [project, setProject] = useState<ProjectOverview | null>(null)
   const [testScope, setTestScope] = useState<TestScope>('active')
   const [filter, setFilter] = useState<StatusFilter>('all')
   const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [editingProject, setEditingProject] = useState(false)
   const [editingTest, setEditingTest] = useState<TestCaseDetail | null | undefined>(undefined)
@@ -27,10 +51,12 @@ export default function ProjectDetailPage() {
   const [runName, setRunName] = useState<string | undefined>()
   const restoredDraft = useRef(false)
   const [error, setError] = useState('')
-
   const load = async () => {
     try {
-      setProject(await api.getProject(projectId, testScope))
+      const result = await api.getProject(projectId, testScope)
+      setProject(result)
+      const availableIds = new Set(result.test_cases.map((test) => test.id))
+      setSelected((current) => new Set([...current].filter((id) => availableIds.has(id))))
       setError('')
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
@@ -58,11 +84,32 @@ export default function ProjectDetailPage() {
     const needle = query.trim().toLowerCase()
     return (project?.test_cases ?? []).filter((test) => {
       if (filter !== 'all' && test.latest_status !== filter) return false
-      return !needle || `${test.name} ${test.goal}`.toLowerCase().includes(needle)
+      return !needle || `${test.name} ${test.goal} ${test.start_url}`.toLowerCase().includes(needle)
     })
   }, [project, filter, query])
 
-  const passRate = project?.runs_total ? Math.round(project.runs_passed / project.runs_total * 100) : null
+  const pageSize = useAdaptivePageSize(listPanelRef, { initialReservedHeight: 350, totalItems: tests.length })
+
+  const pageCount = Math.max(1, Math.ceil(tests.length / pageSize))
+  const currentPage = Math.min(page, pageCount)
+  const pageTests = tests.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+  const allTestsSelected = Boolean(project?.test_cases.length) && project!.test_cases.every((test) => selected.has(test.id))
+
+  useEffect(() => { setPage(1) }, [filter, query, testScope, pageSize])
+  useEffect(() => { if (page !== currentPage) setPage(currentPage) }, [currentPage, page])
+
+  const judgedTotal = project ? project.runs_passed + project.runs_failed + project.runs_review + project.runs_error : 0
+  const passRate = project && judgedTotal ? Math.round(project.runs_passed / judgedTotal * 100) : null
+
+  const selectPage = (checked: boolean) => setSelected((current) => {
+    const next = new Set(current)
+    pageTests.forEach((test) => checked ? next.add(test.id) : next.delete(test.id))
+    return next
+  })
+
+  const toggleAllTests = () => setSelected(allTestsSelected
+    ? new Set()
+    : new Set((project?.test_cases ?? []).map((test) => test.id)))
 
   const openEditTest = async (test: ProjectTestCase) => {
     try { setEditingTest(await api.getTestCase(test.id)) }
@@ -73,8 +120,18 @@ export default function ProjectDetailPage() {
     try {
       const copy = await api.copyTestCase(test.id)
       await load()
-      navigate(`/projects/${projectId}/tests/${copy.id}`)
+      navigate(`/projects/${projectId}/tests/${copy.id}`, { state: { testModalFromProject: true } })
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+  }
+
+  const openTestDetail = (testId: number) => {
+    navigate(`/projects/${projectId}/tests/${testId}`, { state: { testModalFromProject: true } })
+  }
+
+  const closeTestDetail = () => {
+    const state = location.state as { testModalFromProject?: boolean } | null
+    if (state?.testModalFromProject) navigate(-1)
+    else navigate(`/projects/${projectId}`, { replace: true })
   }
 
   const archiveTest = (test: ProjectTestCase) => {
@@ -113,13 +170,33 @@ export default function ProjectDetailPage() {
         <>
           <header className="project-hero panel">
             <div className="project-identity">
-              <div><div className="title-row"><h1>{project.name}</h1>{project.archived_at ? <span className="archive-badge">已归档</span> : <span className="availability-badge"><i />可访问</span>}</div><p className="project-url">{project.base_url.replace(/^https?:\/\//, '')}</p><p>最近运行 {relativeTime(project.latest_run_at)}</p></div>
+              <div>
+                <div className="title-row"><h1>{project.name}</h1>{project.archived_at && <span className="archive-badge">已归档</span>}</div>
+                <p className={`project-description${project.description ? '' : ' is-empty'}`}>{project.description || '暂无项目说明'}</p>
+              </div>
             </div>
-            <div className="summary-strip">
-              <div><span>测试用例</span><strong>{project.test_cases.length}</strong></div>
-              <div><span>通过率</span><strong className="passed">{passRate == null ? '—' : `${passRate}%`}</strong></div>
-              <div><span>失败</span><strong className="failed">{project.runs_failed}</strong></div>
-              <div><span>待复核</span><strong className="review">{project.runs_review}</strong></div>
+            <div className="project-overview">
+              <div className="project-base-address">
+                <span>基础地址</span>
+                <a className="project-base-address-link" href={project.base_url} target="_blank" rel="noopener noreferrer" title={`在新标签页打开 ${project.base_url}`}>
+                  <code>{project.base_url}</code><ExternalLink size={13} aria-hidden="true" />
+                </a>
+              </div>
+              <div className="project-meta-line"><span>{project.test_cases.length} 个测试用例</span><i /><span>最近运行 {relativeTime(project.latest_run_at)}</span></div>
+            </div>
+            <div className="dashboard-result-card project-result-card" aria-label={`通过 ${project.runs_passed}，失败 ${project.runs_failed}，待复核 ${project.runs_review}，错误 ${project.runs_error}`}>
+              <div className="dashboard-stat-row">
+                <div className="result-stat is-passed"><i className="result-stat-dot" aria-hidden="true" /><span>通过</span><strong>{project.runs_passed}</strong><small>{passRate == null ? '—' : `${passRate}%`}</small></div>
+                <div className="result-stat is-failed"><i className="result-stat-dot" aria-hidden="true" /><span>失败</span><strong>{project.runs_failed}</strong></div>
+                <div className="result-stat is-review"><i className="result-stat-dot" aria-hidden="true" /><span>待复核</span><strong>{project.runs_review}</strong></div>
+                <div className="result-stat is-error"><i className="result-stat-dot" aria-hidden="true" /><span>错误</span><strong>{project.runs_error}</strong></div>
+              </div>
+              <div className="result-stack" aria-hidden="true">
+                <i className="passed" style={{ width: `${judgedTotal ? project.runs_passed / judgedTotal * 100 : 0}%` }} />
+                <i className="failed" style={{ width: `${judgedTotal ? project.runs_failed / judgedTotal * 100 : 0}%` }} />
+                <i className="review" style={{ width: `${judgedTotal ? project.runs_review / judgedTotal * 100 : 0}%` }} />
+                <i className="error" style={{ width: `${judgedTotal ? project.runs_error / judgedTotal * 100 : 0}%` }} />
+              </div>
             </div>
             <div className="header-actions">
               {project.archived_at ? (
@@ -133,31 +210,37 @@ export default function ProjectDetailPage() {
             </div>
           </header>
 
-          <section className="panel list-panel">
+          <section className="panel list-panel" ref={listPanelRef}>
             <div className="list-toolbar project-tests-toolbar">
               <div className="section-title">测试用例 <span>{tests.length}</span></div>
               <div className="filter-pills">
-                {(['all', 'failed', 'review'] as StatusFilter[]).map((value) => (
-                  <button key={value} type="button" className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>
-                    {value === 'all' ? '全部' : value === 'failed' ? '失败' : '待复核'}
+                {(['all', 'failed', 'review', 'error'] as StatusFilter[]).map((value) => (
+                  <button key={value} type="button" className={filter === value ? 'active' : ''} onClick={() => { setFilter(value); setPage(1) }}>
+                    {value === 'all' ? '全部' : value === 'failed' ? '失败' : value === 'review' ? '待复核' : '错误'}
                   </button>
                 ))}
               </div>
-              <Segmented size="small" value={testScope} onChange={(value) => setTestScope(value as TestScope)} options={[{ value: 'active', label: '使用中' }, { value: 'archived', label: '已归档' }]} />
-              <Input className="table-search" prefix={<Search size={14} />} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索测试名称" allowClear />
-              {selected.size > 0 && testScope === 'active' && !project.archived_at && <button type="button" className="button solid-action" onClick={startSelected}><Play size={14} /> 运行选中 {selected.size}</button>}
+              <Segmented size="small" value={testScope} onChange={(value) => { setTestScope(value as TestScope); setSelected(new Set()); setPage(1) }} options={[{ value: 'active', label: '使用中' }, { value: 'archived', label: '已归档' }]} />
+              <Input className="table-search" prefix={<Search size={14} />} value={query} onChange={(event) => { setQuery(event.target.value); setPage(1) }} placeholder="搜索名称或路径" allowClear />
+              <button type="button" className="button secondary" disabled={testScope !== 'active' || Boolean(project.archived_at) || !project.test_cases.length} onClick={toggleAllTests}>{allTestsSelected ? '取消全选' : '全部选中'}</button>
+              <button type="button" className="button solid-action" disabled={selected.size === 0 || testScope !== 'active' || Boolean(project.archived_at)} onClick={startSelected}><Play size={14} /> 运行选中 {selected.size}</button>
             </div>
 
             {tests.length ? (
-              <div className="data-table-wrap">
-                <table className="data-table test-table">
-                  <thead><tr><th className="check-cell"><input type="checkbox" aria-label="选择全部测试" checked={tests.length > 0 && tests.every((test) => selected.has(test.id))} onChange={(event) => setSelected(event.target.checked ? new Set(tests.map((test) => test.id)) : new Set())} /></th><th>测试名称与目标</th><th>确定性校验</th><th>最近结果</th><th>最近运行</th><th className="align-right">操作</th></tr></thead>
-                  <tbody>{tests.map((test) => (
-                    <tr key={test.id} onClick={() => navigate(`/projects/${projectId}/tests/${test.id}`)}>
+              <>
+                <div className="data-table-wrap">
+                  <table className="data-table test-table">
+                  <thead><tr><th className="check-cell"><input type="checkbox" aria-label="选择本页测试" checked={pageTests.length > 0 && pageTests.every((test) => selected.has(test.id))} onChange={(event) => selectPage(event.target.checked)} /></th><th>测试用例</th><th>相对地址</th><th>最近结果</th><th>最近运行</th><th className="align-right">操作</th></tr></thead>
+                  <tbody>{pageTests.map((test) => (
+                    <tr key={test.id} onClick={() => openTestDetail(test.id)}>
                       <td className="check-cell" onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`选择 ${test.name}`} checked={selected.has(test.id)} onChange={(event) => setSelected((current) => { const next = new Set(current); event.target.checked ? next.add(test.id) : next.delete(test.id); return next })} /></td>
-                      <td><strong className="test-name">{test.name}</strong><small>{test.goal}</small></td>
-                      <td>{test.assertions.length ? <div className="assertion-summary">{test.assertions.slice(0, 2).map((item, index) => <span key={index}>{ASSERTION_LABEL[item.kind]} {item.target}</span>)}{test.assertions.length > 2 && <small>+{test.assertions.length - 2}</small>}</div> : <span className="muted">—</span>}</td>
-                      <td>{test.latest_status ? <StatusBadge status={test.latest_status} /> : <span className="muted">未运行</span>}</td>
+                      <td><strong className="test-name">{test.name}</strong></td>
+                      <td>
+                        <a className="test-url-link" href={fullTestUrl(test.start_url, project.base_url)} target="_blank" rel="noopener noreferrer" title={`在新标签页打开 ${relativeTestPath(test.start_url, project.base_url)}`} onClick={(event) => event.stopPropagation()}>
+                          <span>{relativeTestPath(test.start_url, project.base_url)}</span><ExternalLink size={12} aria-hidden="true" />
+                        </a>
+                      </td>
+                      <td><StatusIndicator status={test.latest_status ?? 'unrun'} /></td>
                       <td><span className="muted">{relativeTime(test.latest_run_at)}</span></td>
                       <td className="align-right" onClick={(event) => event.stopPropagation()}>
                         <div className="row-actions">
@@ -175,15 +258,18 @@ export default function ProjectDetailPage() {
                       </td>
                     </tr>
                   ))}</tbody>
-                </table>
-              </div>
+                  </table>
+                </div>
+                {tests.length > pageSize && <Pagination className="table-pagination" current={currentPage} pageSize={pageSize} total={tests.length} hideOnSinglePage showSizeChanger={false} showTotal={(count, range) => `${range[0]}–${range[1]} / 共 ${count} 个测试`} onChange={setPage} />}
+              </>
             ) : (
               <EmptyState icon={<Plus size={28} />} title={testScope === 'archived' ? '没有已归档测试' : query || filter !== 'all' ? '没有符合条件的测试用例' : '还没有测试用例'} description={!query && filter === 'all' && testScope === 'active' ? '使用右上角的加号创建第一个测试。' : undefined} />
             )}
           </section>
 
           {editingProject && <ProjectFormModal existing={project} onCancel={() => setEditingProject(false)} onSaved={() => { setEditingProject(false); load() }} onArchived={() => navigate('/projects')} />}
-          {editingTest !== undefined && <TestCaseForm projectId={projectId} baseUrl={project.base_url} existing={editingTest} onCancel={() => setEditingTest(undefined)} onSaved={(test) => { setEditingTest(undefined); load(); navigate(`/projects/${projectId}/tests/${test.id}`) }} onArchived={() => { setEditingTest(undefined); load() }} />}
+          {editingTest !== undefined && <TestCaseForm projectId={projectId} baseUrl={project.base_url} existing={editingTest} onCancel={() => setEditingTest(undefined)} onSaved={(test) => { setEditingTest(undefined); load(); openTestDetail(test.id) }} onArchived={() => { setEditingTest(undefined); load() }} />}
+          {routeTestId != null && Number.isFinite(routeTestId) && <TestDetailModal projectId={projectId} testId={routeTestId} onClose={closeTestDetail} onChanged={load} onNavigateTest={(testId) => navigate(`/projects/${projectId}/tests/${testId}`, { replace: true, state: location.state })} />}
           {runTests && <RunTaskDialog projectId={projectId} tests={runTests} defaultName={runName} onCancel={() => { setRunTests(null); setRunName(undefined); sessionStorage.removeItem('pendingRunDraft') }} onCreated={(ref) => navigate(`/projects/${projectId}/tasks/${ref}`)} />}
         </>
       )}

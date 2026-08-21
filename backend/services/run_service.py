@@ -121,8 +121,9 @@ def _project_summary(conn, row) -> dict:
     item.update({
         "test_count": len(ids),
         "passed_count": statuses.count("passed"),
-        "failed_count": statuses.count("failed") + statuses.count("error"),
+        "failed_count": statuses.count("failed"),
         "review_count": statuses.count("review"),
+        "error_count": statuses.count("error"),
         "untested_count": statuses.count("untested"),
         "running_count": running_count,
         "latest_run_at": recent,
@@ -365,8 +366,9 @@ def get_project_overview(project_id: int, test_scope: str = "active") -> Optiona
             "test_cases": tests,
             "runs_total": len(tests),
             "runs_passed": statuses.count("passed"),
-            "runs_failed": statuses.count("failed") + statuses.count("error"),
+            "runs_failed": statuses.count("failed"),
             "runs_review": statuses.count("review"),
+            "runs_error": statuses.count("error"),
             "latest_run_at": max((t["latest_run_at"] or "" for t in tests), default="") or None,
         })
         return item
@@ -527,6 +529,24 @@ def _task_from_batch(conn, row) -> dict:
     }
 
 
+def _filter_run_tasks(items: list[dict], status: Optional[str] = None,
+                      q: Optional[str] = None) -> list[dict]:
+    if status:
+        if status == "attention":
+            items = [item for item in items if item["status"] in ("failed", "partial", "review", "error")]
+        elif status == "completed":
+            items = [item for item in items if item["status"] not in ("queued", "running")]
+        else:
+            items = [item for item in items if item["status"] == status]
+    needle = (q or "").strip().lower()
+    if needle:
+        items = [
+            item for item in items
+            if needle in f"{item.get('name', '')} {item.get('project_name', '')}".lower()
+        ]
+    return items
+
+
 def list_run_tasks(project_id: Optional[int] = None, status: Optional[str] = None,
                    q: Optional[str] = None) -> list[dict]:
     def _query(conn):
@@ -569,17 +589,39 @@ def list_run_tasks(project_id: Optional[int] = None, status: Optional[str] = Non
                 "result_counts": counts, "runs": [],
             })
         items = batches + legacy
-        if status:
-            if status == "attention":
-                items = [x for x in items if x["status"] in ("failed", "partial", "review", "error")]
-            else:
-                items = [x for x in items if x["status"] == status]
-        if q:
-            needle = q.lower()
-            items = [x for x in items if needle in f"{x.get('name','')} {x.get('project_name','')}".lower()]
+        items = _filter_run_tasks(items, status=status, q=q)
         items.sort(key=lambda x: (x.get("created_at") or "", x.get("id") or 0), reverse=True)
         return items
     return db.query(_query)
+
+
+def list_run_tasks_page(project_id: Optional[int] = None, status: Optional[str] = None,
+                        q: Optional[str] = None, page: int = 1,
+                        page_size: int = 20) -> dict:
+    """返回运行中心分页数据，同时保留不受当前筛选影响的顶部汇总。"""
+    page = max(1, int(page))
+    page_size = min(100, max(1, int(page_size)))
+    all_items = list_run_tasks(project_id=project_id)
+    today = datetime.now().strftime("%Y-%m-%d")
+    summary = {
+        "total": len(all_items),
+        "running": sum(item["status"] in ("queued", "running") for item in all_items),
+        "attention": sum(item["status"] in ("failed", "partial", "review", "error") for item in all_items),
+        "today": sum(str(item.get("created_at") or "").startswith(today) for item in all_items),
+    }
+    filtered = _filter_run_tasks(all_items, status=status, q=q)
+    total = len(filtered)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    start = (page - 1) * page_size
+    return {
+        "items": filtered[start:start + page_size],
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "pages": pages,
+        "summary": summary,
+    }
 
 
 def get_run_task(ref: str) -> Optional[dict]:
@@ -619,6 +661,31 @@ def get_run_task(ref: str) -> Optional[dict]:
             }],
         }
     return None
+
+
+def get_run_task_page(ref: str, page: int = 1, page_size: int = 20,
+                      status: Optional[str] = None) -> Optional[dict]:
+    """返回任务元数据及一页子执行；未使用此接口的旧调用仍获得完整列表。"""
+    task = get_run_task(ref)
+    if task is None:
+        return None
+    page = max(1, int(page))
+    page_size = min(100, max(1, int(page_size)))
+    runs = task.get("runs", [])
+    if status and status != "all":
+        runs = [run for run in runs if run.get("status") == status]
+    total = len(runs)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    start = (page - 1) * page_size
+    return {
+        **task,
+        "runs": runs[start:start + page_size],
+        "runs_page": page,
+        "runs_page_size": page_size,
+        "runs_total": total,
+        "runs_pages": pages,
+    }
 
 
 def cancel_task(ref: str) -> bool:
@@ -747,6 +814,28 @@ def list_runs(test_case_id: Optional[int] = None, project_id: Optional[int] = No
     return db.query(_query)
 
 
+def list_runs_page(test_case_id: Optional[int] = None, project_id: Optional[int] = None,
+                   status: Optional[str] = None, batch_id: Optional[int] = None,
+                   q: Optional[str] = None, page: int = 1,
+                   page_size: int = 20) -> dict:
+    """分页返回运行记录；未携带分页参数的旧接口仍返回完整列表。"""
+    page = max(1, int(page))
+    page_size = min(100, max(1, int(page_size)))
+    items = list_runs(test_case_id, project_id, status, batch_id, q)
+    total = len(items)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    start = (page - 1) * page_size
+    return {
+        "items": items[start:start + page_size],
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "pages": pages,
+        "latest": items[0] if items else None,
+    }
+
+
 def review_run(run_id: int, verdict: str, note: str = "") -> dict:
     if verdict not in {"passed", "failed"}:
         raise ValueError("人工复核结果必须为 passed 或 failed")
@@ -818,10 +907,10 @@ def get_dashboard(period: str = "7d") -> dict:
     def _query(conn):
         result_rows = conn.execute(
             "SELECT status,COUNT(*) n FROM runs WHERE finished_at>=? "
-            "AND status IN ('passed','failed','review') GROUP BY status",
+            "AND status IN ('passed','failed','review','error') GROUP BY status",
             (cutoff,),
         ).fetchall()
-        results = {"passed": 0, "failed": 0, "review": 0}
+        results = {"passed": 0, "failed": 0, "review": 0, "error": 0}
         for row in result_rows:
             results[row["status"]] = row["n"]
         completed = sum(results.values())

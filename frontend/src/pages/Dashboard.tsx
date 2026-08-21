@@ -4,7 +4,7 @@ import { ArrowRight, CheckCircle2, Layers3 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { api, DashboardData } from '../api'
 import { Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
-import StatusBadge from '../components/StatusBadge'
+import StatusIndicator from '../components/StatusIndicator'
 import { formatDuration, relativeTime } from '../utils'
 
 type Period = '24h' | '7d' | '30d'
@@ -35,7 +35,7 @@ export default function Dashboard() {
     navigate(`/run-center/${ref}/runs/${run.id}`)
   }
 
-  const resultTotal = (data?.results.passed ?? 0) + (data?.results.failed ?? 0) + (data?.results.review ?? 0)
+  const resultTotal = (data?.results.passed ?? 0) + (data?.results.failed ?? 0) + (data?.results.review ?? 0) + (data?.results.error ?? 0)
 
   return (
     <div className="page dashboard-page">
@@ -60,16 +60,18 @@ export default function Dashboard() {
             <span>{data?.task_count ?? 0} 次运行任务 · {data?.completed_test_count ?? 0} 个已完成测试</span>
           </div>
         </div>
-        <div className="dashboard-result-card" aria-label={`通过 ${data?.results.passed ?? 0}，失败 ${data?.results.failed ?? 0}，待复核 ${data?.results.review ?? 0}`}>
+        <div className="dashboard-result-card" aria-label={`通过 ${data?.results.passed ?? 0}，失败 ${data?.results.failed ?? 0}，待复核 ${data?.results.review ?? 0}，错误 ${data?.results.error ?? 0}`}>
           <div className="dashboard-stat-row">
             <div className="result-stat is-passed"><i className="result-stat-dot" aria-hidden="true" /><span>通过</span><strong>{data?.results.passed ?? 0}</strong><small>{data?.results.pass_rate == null ? '—' : `${data.results.pass_rate}%`}</small></div>
             <div className="result-stat is-failed"><i className="result-stat-dot" aria-hidden="true" /><span>失败</span><strong>{data?.results.failed ?? 0}</strong></div>
             <div className="result-stat is-review"><i className="result-stat-dot" aria-hidden="true" /><span>待复核</span><strong>{data?.results.review ?? 0}</strong></div>
+            <div className="result-stat is-error"><i className="result-stat-dot" aria-hidden="true" /><span>错误</span><strong>{data?.results.error ?? 0}</strong></div>
           </div>
           <div className="result-stack" aria-hidden="true">
             <i className="passed" style={{ width: `${resultTotal ? (data?.results.passed ?? 0) / resultTotal * 100 : 0}%` }} />
             <i className="failed" style={{ width: `${resultTotal ? (data?.results.failed ?? 0) / resultTotal * 100 : 0}%` }} />
             <i className="review" style={{ width: `${resultTotal ? (data?.results.review ?? 0) / resultTotal * 100 : 0}%` }} />
+            <i className="error" style={{ width: `${resultTotal ? (data?.results.error ?? 0) / resultTotal * 100 : 0}%` }} />
           </div>
         </div>
       </header>
@@ -81,10 +83,9 @@ export default function Dashboard() {
           <div className="panel-list">
             {data?.active_tasks.length ? data.active_tasks.map((task) => (
               <button type="button" className="activity-row" key={task.ref} onClick={() => navigate(`/run-center/${task.ref}`)}>
-                <span className="live-dot" />
                 <span className="activity-main"><strong>{task.name}</strong><small>{task.project_name} · {task.kind === 'single' ? '单次' : `${task.test_count} 个测试`}</small></span>
                 <span className="activity-progress"><i><b style={{ width: `${task.test_count ? task.done_count / task.test_count * 100 : 0}%` }} /></i><small>{task.done_count}/{task.test_count}</small></span>
-                <StatusBadge status={task.status} />
+                <StatusIndicator status={task.status} />
                 <ArrowRight size={14} />
               </button>
             )) : <EmptyState icon={<Layers3 size={22} />} title="当前没有正在运行的任务" />}
@@ -96,9 +97,9 @@ export default function Dashboard() {
           <div className="panel-list">
             {data?.attention.length ? data.attention.map((run) => (
               <button type="button" className="activity-row" key={run.id} onClick={() => openAttention(run)}>
-                <span className={`attention-dot ${run.status}`} />
+                <span className={`attention-dot is-${run.status}`} aria-hidden="true" />
                 <span className="activity-main"><strong>{run.test_case_name}</strong><small>{run.project_name} · {relativeTime(run.finished_at)}</small></span>
-                <StatusBadge status={run.status} />
+                <StatusIndicator status={run.status} />
                 <ArrowRight size={14} />
               </button>
             )) : <EmptyState icon={<CheckCircle2 size={22} />} title="没有需要处理的结果" />}
@@ -120,7 +121,7 @@ export default function Dashboard() {
                   <td><div className="name-cell"><span className="kind-tag">{task.kind === 'single' ? '单次' : '批量'}</span><strong>{task.name}</strong></div></td>
                   <td>{task.project_name}</td>
                   <td><span className="muted">{task.done_count}/{task.test_count}</span></td>
-                  <td><StatusBadge status={task.status} /></td>
+                  <td><StatusIndicator status={task.status} /></td>
                   <td><span className="muted">{task.status === 'running' ? formatDuration(task.duration) : relativeTime(task.finished_at)}</span></td>
                 </tr>
               ))}</tbody>

@@ -8,6 +8,7 @@ from typing import Optional, Protocol
 from backend.domain.contracts import Action, EvidenceRef, PageSnapshot
 from backend.domain.state import AgentState
 from backend.reasoning.capabilities import CapabilityRouter
+from backend.reasoning.model_calls import is_transient_model_error
 
 
 @dataclass(frozen=True)
@@ -124,7 +125,12 @@ class HybridDecisionAdapter:
                 return self._uncertain(snapshot, f"模型调用达到上限 {self.total_budget}")
             state.dom_calls += 1
             state.llm_calls += 1
-            return self.dom.decide(context)
+            try:
+                return self.dom.decide(context)
+            except Exception as exc:
+                if not is_transient_model_error(exc):
+                    raise
+                return self._model_unavailable(state, snapshot, "Agent")
         if self.visual is None:
             return self._uncertain(snapshot, "任务需要视觉能力，但视觉模型未配置")
         if state.llm_calls >= self.total_budget - 2:  # reserve semantic + visual judges
@@ -134,7 +140,23 @@ class HybridDecisionAdapter:
             return self._uncertain(snapshot, f"视觉模型调用达到上限 {self.visual_budget}")
         state.visual_calls += 1
         state.llm_calls += 1
-        return self.visual.decide(context)
+        try:
+            return self.visual.decide(context)
+        except Exception as exc:
+            if not is_transient_model_error(exc):
+                raise
+            return self._model_unavailable(state, snapshot, "视觉")
+
+    @classmethod
+    def _model_unavailable(
+        cls, state: AgentState, snapshot: PageSnapshot, model_label: str,
+    ) -> Action:
+        state.decision_model_failures += 1
+        state.decision_model_error = (
+            f"{model_label}模型请求超时或服务暂时不可用，"
+            "系统已停止继续操作并保留现场，等待人工复核。"
+        )
+        return cls._uncertain(snapshot, state.decision_model_error)
 
     @staticmethod
     def _uncertain(snapshot: PageSnapshot, reason: str) -> Action:

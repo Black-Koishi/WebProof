@@ -9,6 +9,11 @@ const NAV = [
 
 export default function Layout() {
   const { pathname } = useLocation()
+  const isDashboard = pathname === '/' || pathname.startsWith('/dashboard')
+  const isProjectsList = /^\/projects\/?$/.test(pathname)
+  const isRunCenter = pathname === '/run-center'
+  const isProjectDetail = /^\/projects\/\d+(?:\/tests\/\d+)?\/?$/.test(pathname)
+  const isRunDetail = /\/runs\/\d+\/?$/.test(pathname)
   const section = pathname.startsWith('/projects') ? '项目管理'
     : pathname.startsWith('/run-center') ? '运行中心'
       : pathname.startsWith('/settings') ? '设置' : '工作台'
@@ -38,7 +43,7 @@ export default function Layout() {
           </nav>
         </aside>
         <div className="app-content">
-          <main className="main-area"><Outlet /></main>
+          <main className={`main-area${isDashboard ? ' dashboard-main-area' : ''}${isProjectsList ? ' projects-list-main-area' : ''}${isRunCenter ? ' run-center-main-area' : ''}${isProjectDetail ? ' project-detail-main-area' : ''}${isRunDetail ? ' run-detail-main-area' : ''}`}><Outlet /></main>
         </div>
       </div>
     </div>

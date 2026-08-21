@@ -187,6 +187,45 @@ class ProductIntegrationTest(unittest.TestCase):
         self.assertEqual(dashboard["results"]["passed"], 1)
         self.assertEqual(dashboard["results"]["pass_rate"], 100.0)
 
+    def test_error_is_a_separate_result_and_reduces_pass_rate(self) -> None:
+        project, first, second = self._seed_project()
+        self._configure_agent()
+        with patch("backend.services.batch_executor.start_batch"):
+            task = run_service.create_run_task(
+                project["id"],
+                "错误统计",
+                [{"test_case_id": first["id"]}, {"test_case_id": second["id"]}],
+                1,
+            )
+        detail = run_service.get_run_task(task["ref"])
+        passed_id, error_id = [item["id"] for item in detail["runs"]]
+        now = run_service._now()
+        db.write(lambda conn: conn.executemany(
+            "UPDATE runs SET status=?,phase='completed',started_at=?,finished_at=? WHERE id=?",
+            [
+                ("passed", now, now, passed_id),
+                ("error", now, now, error_id),
+            ],
+        ))
+
+        dashboard = run_service.get_dashboard("24h")
+        self.assertEqual(dashboard["results"]["passed"], 1)
+        self.assertEqual(dashboard["results"]["failed"], 0)
+        self.assertEqual(dashboard["results"]["review"], 0)
+        self.assertEqual(dashboard["results"]["error"], 1)
+        self.assertEqual(dashboard["completed_test_count"], 2)
+        self.assertEqual(dashboard["results"]["pass_rate"], 50.0)
+
+        summary = run_service.list_projects()[0]
+        self.assertEqual(summary["passed_count"], 1)
+        self.assertEqual(summary["failed_count"], 0)
+        self.assertEqual(summary["error_count"], 1)
+
+        overview = run_service.get_project_overview(project["id"])
+        self.assertEqual(overview["runs_passed"], 1)
+        self.assertEqual(overview["runs_failed"], 0)
+        self.assertEqual(overview["runs_error"], 1)
+
     def test_missing_model_creates_no_task_and_key_is_masked(self) -> None:
         project, first, _ = self._seed_project()
         before = len(run_service.list_run_tasks())
@@ -203,6 +242,99 @@ class ProductIntegrationTest(unittest.TestCase):
         self.assertTrue(public["api_key_configured"])
         self.assertEqual(public["api_key_hint"], "••••1234")
         self.assertNotIn("secret-1234", serialized)
+
+    def test_run_task_list_supports_server_pagination_and_filters(self) -> None:
+        project, first, _ = self._seed_project()
+        self._configure_agent()
+        with patch("backend.services.batch_executor.start_batch"):
+            tasks = [
+                run_service.create_run_task(
+                    project["id"], f"分页任务 {index}", [{"test_case_id": first["id"]}], 1
+                )
+                for index in range(5)
+            ]
+        db.write(lambda conn: conn.executemany(
+            "UPDATE test_batches SET status=? WHERE id=?",
+            [
+                ("passed", tasks[0]["id"]),
+                ("failed", tasks[1]["id"]),
+                ("review", tasks[2]["id"]),
+                ("running", tasks[3]["id"]),
+                ("running", tasks[4]["id"]),
+            ],
+        ))
+
+        second_page = run_service.list_run_tasks_page(page=2, page_size=2)
+        self.assertEqual(second_page["total"], 5)
+        self.assertEqual(second_page["page"], 2)
+        self.assertEqual(len(second_page["items"]), 2)
+        self.assertEqual(second_page["summary"]["running"], 2)
+        self.assertEqual(second_page["summary"]["attention"], 2)
+
+        attention = run_service.list_run_tasks_page(status="attention", q="分页任务", page=1, page_size=20)
+        self.assertEqual(attention["total"], 2)
+        self.assertEqual({item["status"] for item in attention["items"]}, {"failed", "review"})
+
+        completed = run_service.list_run_tasks_page(status="completed", page=1, page_size=20)
+        self.assertEqual(completed["total"], 3)
+
+    def test_run_history_supports_server_pagination(self) -> None:
+        project, first, _ = self._seed_project()
+        self._configure_agent()
+        with patch("backend.services.batch_executor.start_batch"):
+            tasks = [
+                run_service.create_run_task(
+                    project["id"], f"历史运行 {index}", [{"test_case_id": first["id"]}], 1
+                )
+                for index in range(5)
+            ]
+
+        second_page = run_service.list_runs_page(
+            test_case_id=first["id"], page=2, page_size=2
+        )
+        self.assertEqual(second_page["total"], 5)
+        self.assertEqual(second_page["page"], 2)
+        self.assertEqual(len(second_page["items"]), 2)
+        self.assertEqual(second_page["latest"]["id"], tasks[-1]["primary_run_id"])
+        self.assertGreater(
+            second_page["latest"]["id"], second_page["items"][0]["id"]
+        )
+
+    def test_run_task_detail_supports_child_pagination_and_status_filter(self) -> None:
+        project, first, second = self._seed_project()
+        third = run_service.create_test_case(
+            project["id"], "第三个测试", "/third", "完成第三项", [], 12, 60
+        )
+        self._configure_agent()
+        with patch("backend.services.batch_executor.start_batch"):
+            task = run_service.create_run_task(
+                project["id"], "分页批量", [
+                    {"test_case_id": first["id"]},
+                    {"test_case_id": second["id"]},
+                    {"test_case_id": third["id"]},
+                ], 1
+            )
+        run_ids = task["run_ids"]
+        db.write(lambda conn: conn.executemany(
+            "UPDATE runs SET status=?,finished_at=? WHERE id=?",
+            [
+                ("passed", run_service._now(), run_ids[0]),
+                ("failed", run_service._now(), run_ids[1]),
+                ("failed", run_service._now(), run_ids[2]),
+            ],
+        ))
+
+        first_page = run_service.get_run_task_page(task["ref"], page=1, page_size=2)
+        self.assertEqual(first_page["runs_total"], 3)
+        self.assertEqual(first_page["runs_pages"], 2)
+        self.assertEqual(len(first_page["runs"]), 2)
+
+        failed = run_service.get_run_task_page(
+            task["ref"], page=1, page_size=1, status="failed"
+        )
+        self.assertEqual(failed["runs_total"], 2)
+        self.assertEqual(failed["runs_pages"], 2)
+        self.assertEqual(failed["runs"][0]["status"], "failed")
 
     def test_http_api_and_spa_deep_link(self) -> None:
         from fastapi.testclient import TestClient
@@ -243,6 +375,18 @@ class ProductIntegrationTest(unittest.TestCase):
             self.assertEqual(blocked.status_code, 409)
             self.assertEqual(blocked.json()["detail"]["code"], "MODEL_NOT_CONFIGURED")
             self.assertEqual(client.get("/api/run-tasks").json(), [])
+            paged = client.get("/api/run-tasks?page=1&page_size=20")
+            self.assertEqual(paged.status_code, 200)
+            self.assertEqual(paged.json()["items"], [])
+            self.assertEqual(paged.json()["total"], 0)
+            self.assertEqual(paged.json()["summary"]["total"], 0)
+            run_page = client.get(
+                f"/api/runs?test_case_id={case.json()['id']}&page=1&page_size=10"
+            )
+            self.assertEqual(run_page.status_code, 200)
+            self.assertEqual(run_page.json()["items"], [])
+            self.assertEqual(run_page.json()["total"], 0)
+            self.assertIsNone(run_page.json()["latest"])
 
             deep_link = client.get(f"/projects/{project_id}")
             self.assertEqual(deep_link.status_code, 200)
