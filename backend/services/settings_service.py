@@ -28,12 +28,14 @@ def _now() -> str:
 
 def _env_config(kind: str) -> dict:
     prefix = "LLM" if kind == "agent" else "VISION"
+    base_url = os.getenv(f"{prefix}_BASE_URL", "")
     return {
         "kind": kind,
         "enabled": True if kind == "agent" else bool(os.getenv("VISION_MODEL")),
         "model_name": os.getenv(f"{prefix}_MODEL", ""),
-        "base_url": os.getenv(f"{prefix}_BASE_URL", ""),
+        "base_url": base_url,
         "api_key": os.getenv(f"{prefix}_API_KEY", ""),
+        "protocol": "anthropic" if _is_anthropic(base_url) else "openai",
         "connection_status": "configured" if os.getenv(f"{prefix}_API_KEY") else "untested",
         "last_error": "",
         "last_tested_at": None,
@@ -67,6 +69,7 @@ def _public_config(config: dict) -> dict:
         "enabled": bool(config.get("enabled")),
         "model_name": config.get("model_name") or "",
         "base_url": config.get("base_url") or "",
+        "protocol": config.get("protocol", "openai"),
         "api_key_configured": bool(key),
         "api_key_hint": f"••••{key[-4:]}" if key else "",
         "connection_status": config.get("connection_status") or "untested",
@@ -88,13 +91,15 @@ def is_agent_configured() -> bool:
     return bool(cfg.get("enabled") and cfg.get("model_name") and cfg.get("api_key"))
 
 
-def _digest(kind: str, enabled: bool, model_name: str, base_url: str, api_key: str) -> str:
-    raw = json.dumps([kind, enabled, model_name.strip(), base_url.strip(), api_key], ensure_ascii=False)
+def _digest(kind: str, enabled: bool, model_name: str, base_url: str, api_key: str,
+            protocol: str = "openai") -> str:
+    raw = json.dumps([kind, enabled, model_name.strip(), base_url.strip(), api_key, protocol],
+                     ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def _merge_candidate(kind: str, enabled: bool, model_name: str, base_url: str,
-                     api_key: str = "") -> dict:
+                     api_key: str = "", protocol: str = "openai") -> dict:
     current = get_effective_config(kind)
     return {
         "kind": kind,
@@ -102,6 +107,7 @@ def _merge_candidate(kind: str, enabled: bool, model_name: str, base_url: str,
         "model_name": model_name.strip(),
         "base_url": base_url.strip(),
         "api_key": api_key or current.get("api_key", ""),
+        "protocol": protocol if protocol in ("openai", "anthropic") else current.get("protocol", "openai"),
     }
 
 
@@ -127,16 +133,18 @@ def _is_anthropic(base_url: str) -> bool:
     return "anthropic.com" in url or "anthropic" in url
 
 
-def build_client(kind: str, *, model_name: str, base_url: str, api_key: str,
+def build_client(kind: str, *, protocol: str = "openai", model_name: str, base_url: str, api_key: str,
                  request_timeout: float = 60.0, max_retries: int = 0):
-    """按 base_url 自动选择客户端：Anthropic 原生接口用 ChatAnthropic，其余用 ChatOpenAI。
+    """按协议选择客户端：protocol=anthropic（Anthropic 类接口）用 ChatAnthropic，
+    否则用 ChatOpenAI（OpenAI 兼容）。
 
-    Agent 模型设置里填 Anthropic 的 base_url（如 https://api.anthropic.com）时，
-    自动走 Anthropic 的 messages 格式；填 OpenAI 兼容地址（DeepSeek/硅基流动等）
-    时走 OpenAI 格式。
+    protocol 缺失/非法时按 base_url 是否含 anthropic 兜底推断（兼容旧数据）。
+    设置页显式选择「Anthropic 类」即可支持任何走 /v1/messages 格式的第三方接口。
     """
     base_url = (base_url or "").strip()
-    if kind == "agent" and _is_anthropic(base_url):
+    if protocol not in ("openai", "anthropic"):
+        protocol = "anthropic" if _is_anthropic(base_url) else "openai"
+    if kind == "agent" and protocol == "anthropic":
         from langchain_anthropic import ChatAnthropic
         return ChatAnthropic(
             model=model_name,
@@ -155,11 +163,11 @@ def build_client(kind: str, *, model_name: str, base_url: str, api_key: str,
 
 
 def test_connection(kind: str, *, enabled: bool, model_name: str, base_url: str,
-                    api_key: str = "") -> dict:
+                    api_key: str = "", protocol: str = "openai") -> dict:
     """测试候选配置；成功配置只在本进程中登记，供紧接着的保存请求核验。"""
     if kind not in KINDS:
         raise ValueError(f"unknown model kind: {kind}")
-    candidate = _merge_candidate(kind, enabled, model_name, base_url, api_key)
+    candidate = _merge_candidate(kind, enabled, model_name, base_url, api_key, protocol)
     if not candidate["enabled"] and kind == "vision":
         return {"ok": True, "message": "未启用"}
     if not candidate["model_name"] or not candidate["api_key"]:
@@ -167,6 +175,7 @@ def test_connection(kind: str, *, enabled: bool, model_name: str, base_url: str,
     try:
         client = build_client(
             kind,
+            protocol=candidate["protocol"],
             model_name=candidate["model_name"],
             base_url=candidate["base_url"],
             api_key=candidate["api_key"],
@@ -189,10 +198,10 @@ def test_connection(kind: str, *, enabled: bool, model_name: str, base_url: str,
 
 
 def save_setting(kind: str, *, enabled: bool, model_name: str, base_url: str,
-                 api_key: str = "") -> dict:
+                 api_key: str = "", protocol: str = "openai") -> dict:
     if kind not in KINDS:
         raise ValueError(f"unknown model kind: {kind}")
-    candidate = _merge_candidate(kind, enabled, model_name, base_url, api_key)
+    candidate = _merge_candidate(kind, enabled, model_name, base_url, api_key, protocol)
     if kind == "agent" and (not candidate["model_name"] or not candidate["api_key"]):
         raise ValueError("Agent 模型名称和 API 密钥不能为空")
     if kind == "vision" and enabled and (not candidate["model_name"] or not candidate["api_key"]):
@@ -205,14 +214,14 @@ def save_setting(kind: str, *, enabled: bool, model_name: str, base_url: str,
     def _write(conn):
         conn.execute(
             "INSERT INTO model_settings "
-            "(kind, enabled, model_name, base_url, api_key, connection_status, last_error, "
-            "last_tested_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?) "
+            "(kind, enabled, model_name, base_url, api_key, protocol, connection_status, last_error, "
+            "last_tested_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?) "
             "ON CONFLICT(kind) DO UPDATE SET enabled=excluded.enabled, "
             "model_name=excluded.model_name, base_url=excluded.base_url, api_key=excluded.api_key, "
-            "connection_status=excluded.connection_status, last_error='', "
+            "protocol=excluded.protocol, connection_status=excluded.connection_status, last_error='', "
             "last_tested_at=excluded.last_tested_at, updated_at=excluded.updated_at",
             (kind, int(enabled), candidate["model_name"], candidate["base_url"],
-             candidate["api_key"], status, tested_at, _now()),
+             candidate["api_key"], candidate["protocol"], status, tested_at, _now()),
         )
     db.write(_write)
     return _public_config(get_effective_config(kind))

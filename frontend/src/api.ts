@@ -317,6 +317,7 @@ export interface ModelSetting {
   enabled: boolean
   model_name: string
   base_url: string
+  protocol: 'openai' | 'anthropic'
   api_key_configured: boolean
   api_key_hint: string
   connection_status: string
@@ -424,10 +425,10 @@ export const api = {
   getDashboard: (period: '24h' | '7d' | '30d') => request<DashboardData>(`/dashboard?period=${period}`),
   getModelSettings: () => request<{ agent: ModelSetting; vision: ModelSetting }>('/settings/models'),
   testModelSetting: (kind: 'agent' | 'vision', body: {
-    enabled: boolean; model_name: string; base_url: string; api_key: string
+    enabled: boolean; model_name: string; base_url: string; api_key: string; protocol?: 'openai' | 'anthropic'
   }) => request<{ ok: boolean; message: string }>(`/settings/models/${kind}/test`, json('POST', body)),
   saveModelSetting: (kind: 'agent' | 'vision', body: {
-    enabled: boolean; model_name: string; base_url: string; api_key: string
+    enabled: boolean; model_name: string; base_url: string; api_key: string; protocol?: 'openai' | 'anthropic'
   }) => request<ModelSetting>(`/settings/models/${kind}`, json('PUT', body)),
 }
 

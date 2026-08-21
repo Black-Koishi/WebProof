@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS model_settings (
     model_name TEXT NOT NULL DEFAULT '',
     base_url TEXT NOT NULL DEFAULT '',
     api_key TEXT NOT NULL DEFAULT '',
+    protocol TEXT NOT NULL DEFAULT 'openai',  -- openai(兼容) / anthropic(类接口)
     connection_status TEXT NOT NULL DEFAULT 'untested',
     last_error TEXT NOT NULL DEFAULT '',
     last_tested_at TEXT,
@@ -195,6 +196,10 @@ def init_db() -> None:
             batch_cols = [r[1] for r in conn.execute("PRAGMA table_info(test_batches)")]
             if "run_configs_json" not in batch_cols:
                 conn.execute("ALTER TABLE test_batches ADD COLUMN run_configs_json TEXT DEFAULT '{}'")
+            # migration：model_settings 补 protocol（openai 兼容 / anthropic 类接口）
+            model_cols = [r[1] for r in conn.execute("PRAGMA table_info(model_settings)")]
+            if "protocol" not in model_cols:
+                conn.execute("ALTER TABLE model_settings ADD COLUMN protocol TEXT NOT NULL DEFAULT 'openai'")
             # 老库可能已有测试用例，但没有对应的 revision 1 记录。补齐当前定义，
             # 让后续编辑与历史快照始终有稳定的版本基线。
             conn.execute(

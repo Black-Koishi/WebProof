@@ -120,6 +120,7 @@ class ModelSettingIn(BaseModel):
     model_name: str = ""
     base_url: str = ""
     api_key: str = ""
+    protocol: Literal["openai", "anthropic"] = "openai"  # openai 兼容 / anthropic 类接口
 
 
 @app.get("/api/health")

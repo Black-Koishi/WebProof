@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Input, Switch, message } from 'antd'
+import { Input, Select, Switch, message } from 'antd'
 import { CheckCircle2, Eye, EyeOff, PlugZap } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, ModelSetting } from '../api'
 import { BackButton, Breadcrumbs, ErrorBanner } from '../components/Page'
 
-type Draft = { enabled: boolean; model_name: string; base_url: string; api_key: string }
+type Draft = { enabled: boolean; model_name: string; base_url: string; api_key: string; protocol: 'openai' | 'anthropic' }
 
-const empty: Draft = { enabled: true, model_name: '', base_url: '', api_key: '' }
+const empty: Draft = { enabled: true, model_name: '', base_url: '', api_key: '', protocol: 'openai' }
 
 export default function SettingsPage() {
   const navigate = useNavigate()
@@ -27,8 +27,8 @@ export default function SettingsPage() {
   useEffect(() => {
     api.getModelSettings().then((result) => {
       setOriginal(result)
-      setAgent({ enabled: true, model_name: result.agent.model_name, base_url: result.agent.base_url, api_key: '' })
-      setVision({ enabled: result.vision.enabled, model_name: result.vision.model_name, base_url: result.vision.base_url, api_key: '' })
+      setAgent({ enabled: true, model_name: result.agent.model_name, base_url: result.agent.base_url, api_key: '', protocol: result.agent.protocol })
+      setVision({ enabled: result.vision.enabled, model_name: result.vision.model_name, base_url: result.vision.base_url, api_key: '', protocol: result.vision.protocol })
     }).catch((e) => setError(e instanceof Error ? e.message : String(e)))
   }, [])
 
@@ -81,6 +81,7 @@ export default function SettingsPage() {
         onTest={() => test('agent')}
         testing={testing === 'agent'}
         result={testResult.agent}
+        withProtocol
       />
 
       <section className="panel model-section">
@@ -109,6 +110,7 @@ function ModelSection(props: {
   title: string; status: string; value: Draft; keyHint?: string; showKey: boolean
   setShowKey: (value: boolean) => void; onChange: (patch: Partial<Draft>) => void
   onTest: () => void; testing: boolean; result: { ok: boolean; message: string } | null
+  withProtocol?: boolean
 }) {
   return (
     <section className="panel model-section">
@@ -118,15 +120,28 @@ function ModelSection(props: {
   )
 }
 
-function ModelFields({ value, keyHint, showKey, setShowKey, onChange, onTest, testing, result }: {
+function ModelFields({ value, keyHint, showKey, setShowKey, onChange, onTest, testing, result, withProtocol }: {
   value: Draft; keyHint?: string; showKey: boolean; setShowKey: (value: boolean) => void
   onChange: (patch: Partial<Draft>) => void; onTest: () => void; testing: boolean
-  result: { ok: boolean; message: string } | null
+  result: { ok: boolean; message: string } | null; withProtocol?: boolean
 }) {
   return (
     <div className="model-form">
       <label className="field"><span>模型名称</span><Input value={value.model_name} onChange={(event) => onChange({ model_name: event.target.value })} /></label>
-      <label className="field"><span>API 地址</span><Input value={value.base_url} onChange={(event) => onChange({ base_url: event.target.value })} /></label>
+      <label className="field"><span>API 地址</span><Input value={value.base_url} onChange={(event) => onChange({ base_url: event.target.value })} placeholder="如 https://api.deepseek.com 或 Anthropic 类接口地址" /></label>
+      {withProtocol && (
+        <label className="field"><span>接口类型</span>
+          <Select
+            value={value.protocol}
+            onChange={(protocol) => onChange({ protocol })}
+            popupClassName="dark-popup"
+            options={[
+              { value: 'openai', label: 'OpenAI 兼容（DeepSeek / 硅基流动 / 中转站等）' },
+              { value: 'anthropic', label: 'Anthropic 类（/v1/messages 格式的接口）' },
+            ]}
+          />
+        </label>
+      )}
       <label className="field api-key-field"><span>API 密钥</span><div className="secret-input"><Input type={showKey ? 'text' : 'password'} value={value.api_key} placeholder={keyHint || '输入 API 密钥'} onChange={(event) => onChange({ api_key: event.target.value })} status={result && !result.ok ? 'error' : undefined} /><button type="button" className="icon-button" onClick={() => setShowKey(!showKey)}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>{result && !result.ok && <small className="field-error">{result.message}</small>}</label>
       <div className="model-test-row"><button type="button" className="button secondary" disabled={testing || !value.model_name} onClick={onTest}><PlugZap size={14} /> {testing ? '连接中…' : '测试连接'}</button>{result?.ok && <span className="test-ok"><CheckCircle2 size={14} /> {result.message}</span>}</div>
     </div>
