@@ -10,7 +10,7 @@ import StatusIndicator from '../components/StatusIndicator'
 import { ASSERTION_LABEL, formatDuration } from '../utils'
 
 type Context = 'project' | 'center'
-type ResultFilter = 'all' | 'passed' | 'failed' | 'review' | 'error'
+type ResultFilter = 'all' | 'running' | 'queued' | 'passed' | 'failed' | 'review' | 'error'
 
 export default function RunTaskPage({ context }: { context: Context }) {
   const navigate = useNavigate()
@@ -114,7 +114,7 @@ export default function RunTaskPage({ context }: { context: Context }) {
           <section className="panel list-panel">
             <div className="list-toolbar">
               <div className="section-title">测试用例 <span>{task.test_count}</span></div>
-              {task.status !== 'running' && <div className="filter-pills">{(['all', 'passed', 'failed', 'review', 'error'] as ResultFilter[]).map((value) => <button type="button" key={value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>{value === 'all' ? '全部' : value === 'passed' ? '通过' : value === 'failed' ? '失败' : value === 'review' ? '待复核' : '错误'}</button>)}</div>}
+              <div className="filter-pills">{(['all', 'running', 'queued', 'passed', 'failed', 'review', 'error'] as ResultFilter[]).map((value) => <button type="button" key={value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>{value === 'all' ? '全部' : value === 'running' ? '运行中' : value === 'queued' ? '等待中' : value === 'passed' ? '通过' : value === 'failed' ? '失败' : value === 'review' ? '待复核' : '错误'}</button>)}</div>
             </div>
             {visibleRuns.length ? <div className="data-table-wrap"><table className="data-table task-results-table"><thead><tr><th>测试用例</th><th>确定性校验</th><th>执行进度</th><th>结果</th><th>耗时</th><th className="align-right">操作</th></tr></thead><tbody>{visibleRuns.map((run) => (
               <tr key={run.id} onClick={() => navigate(childPath(run.id))}>
