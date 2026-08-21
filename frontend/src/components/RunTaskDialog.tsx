@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Alert, Input, InputNumber, Modal, Pagination } from 'antd'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ApiError, api } from '../api'
+import { ApiError, SystemCapacity, api } from '../api'
 
 export interface RunnableTest {
   id: number
@@ -30,6 +30,17 @@ export default function RunTaskDialog({ projectId, tests, defaultName, onCreated
   )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  // 资源感知：打开弹窗时查询机器可用内存，据此限制并发度上限
+  const [capacity, setCapacity] = useState<SystemCapacity | null>(null)
+  useEffect(() => {
+    let stopped = false
+    api.getSystemCapacity().then((result) => { if (!stopped) setCapacity(result) }).catch(() => {})
+    return () => { stopped = true }
+  }, [])
+  const concurrencyMax = capacity ? Math.max(1, Math.min(20, capacity.max_concurrency)) : 20
+  useEffect(() => {
+    if (capacity) setConcurrency((current) => Math.max(1, Math.min(current, capacity.max_concurrency)))
+  }, [capacity])
   const casePageSize = typeof window !== 'undefined' && window.innerHeight >= 860 ? 7 : 5
   const casePageCount = Math.max(1, Math.ceil(tests.length / casePageSize))
   const currentCasePage = Math.min(casePage, casePageCount)
@@ -93,7 +104,10 @@ export default function RunTaskDialog({ projectId, tests, defaultName, onCreated
         {!single && (
           <div className="form-grid task-meta-grid">
             <label className="field"><span>运行名称</span><Input value={name} onChange={(event) => setName(event.target.value)} /></label>
-            <label className="field concurrency-field"><span>并行度</span><InputNumber min={1} max={20} value={concurrency} onChange={(value) => setConcurrency(value ?? 1)} /></label>
+            <label className="field concurrency-field"><span>并行度</span><InputNumber min={1} max={concurrencyMax} value={concurrency} onChange={(value) => setConcurrency(value ?? 1)} /></label>
+            {capacity && capacity.max_concurrency <= 3 && (
+              <div className="capacity-hint">当前可用内存约 {capacity.available_mb} MB，建议并行度不超过 {capacity.max_concurrency}</div>
+            )}
             <label className="field full"><span>描述</span><Input.TextArea value={description} autoSize={{ minRows: 2, maxRows: 4 }} onChange={(event) => setDescription(event.target.value)} /></label>
           </div>
         )}

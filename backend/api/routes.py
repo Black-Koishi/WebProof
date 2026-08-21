@@ -128,6 +128,12 @@ def health() -> dict:
     return {"status": "ok"}
 
 
+@app.get("/api/system/capacity")
+def system_capacity() -> dict:
+    """感知机器可用内存，返回建议的最大并发度（供前端限制批量并发设置）。"""
+    return run_service.system_capacity()
+
+
 @app.get("/api/stats")
 def get_stats() -> dict:
     return run_service.get_global_stats()

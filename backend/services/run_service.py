@@ -1,7 +1,10 @@
 """项目、测试、运行任务与运行报告的服务层。"""
 from __future__ import annotations
 
+import ctypes
 import json
+import os
+import sys
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -15,6 +18,48 @@ class ConflictError(ValueError):
 
 class ModelNotConfiguredError(ValueError):
     """Agent 模型尚未配置。"""
+
+
+# 每个并发浏览器实例的保守内存预算（MB）与系统保留内存（MB）
+PER_RUN_MEMORY_MB = 450
+RESERVE_MEMORY_MB = 500
+MAX_CONCURRENCY = 20
+
+
+def _available_memory_mb() -> Optional[int]:
+    """当前可用物理内存（MB）。失败返回 None（无法感知）。"""
+    try:
+        if sys.platform == "win32":
+            class _MemStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            stat = _MemStatus()
+            stat.dwLength = ctypes.sizeof(_MemStatus)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return int(stat.ullAvailPhys / (1024 * 1024))
+            return None
+        pages = os.sysconf("SC_AVPHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        return int(pages * page_size / (1024 * 1024))
+    except Exception:
+        return None
+
+
+def system_capacity() -> dict:
+    """感知机器资源，给出建议最大并发度：可用内存扣除保留后 ÷ 单实例预算。"""
+    avail = _available_memory_mb()
+    if avail is None:
+        return {"available_mb": None, "per_run_mb": PER_RUN_MEMORY_MB,
+                "reserve_mb": RESERVE_MEMORY_MB, "max_concurrency": MAX_CONCURRENCY}
+    usable = max(0, avail - RESERVE_MEMORY_MB)
+    max_conc = max(1, min(MAX_CONCURRENCY, int(usable // PER_RUN_MEMORY_MB)))
+    return {"available_mb": avail, "per_run_mb": PER_RUN_MEMORY_MB,
+            "reserve_mb": RESERVE_MEMORY_MB, "max_concurrency": max_conc}
 
 
 def _now() -> str:
@@ -420,6 +465,10 @@ def create_run_task(project_id: int, name: str, test_items: list[dict], concurre
     }
     task_name = name.strip() or (prepared[0]["name"] if len(prepared) == 1 else f"批量运行 {_now()}")
     now = _now()
+    # 资源感知：按当前可用内存限制并发度上限（前端已限制，此处兜底防超配）
+    cap = system_capacity()
+    if cap["max_concurrency"] is not None and cap["max_concurrency"] < MAX_CONCURRENCY:
+        concurrency = min(max(1, concurrency), cap["max_concurrency"])
 
     def _insert(conn):
         cur = conn.execute(

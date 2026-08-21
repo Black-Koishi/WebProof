@@ -313,6 +313,13 @@ export interface DashboardData {
   recent_tasks: RunTask[]
 }
 
+export interface SystemCapacity {
+  available_mb: number | null
+  per_run_mb: number
+  reserve_mb: number
+  max_concurrency: number
+}
+
 export interface ModelSetting {
   kind: 'agent' | 'vision'
   enabled: boolean
@@ -424,6 +431,7 @@ export const api = {
     request<Run>(`/runs/${id}/review`, json('POST', { verdict, note })),
 
   getDashboard: (period: '24h' | '7d' | '30d') => request<DashboardData>(`/dashboard?period=${period}`),
+  getSystemCapacity: () => request<SystemCapacity>('/system/capacity'),
   getModelSettings: () => request<{ agent: ModelSetting; vision: ModelSetting }>('/settings/models'),
   testModelSetting: (kind: 'agent' | 'vision', body: {
     enabled: boolean; model_name: string; base_url: string; api_key: string; protocol?: 'openai' | 'anthropic'
