@@ -55,6 +55,9 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 8. plan_progress 是「测试目标拆解出的子目标」进展：
    - 子目标列表保持稳定，不要每轮重新拆解或改名；只有当页面出现明确新证据（如结账前必须先填配送地址）时才用 replan 说明并增补子目标。
    - 每轮更新各子目标 status：pending / in_progress / completed / failed；completed 必须附页面证据。
+   - 子目标 completed 时，evidence 必须写成「obs#<observation_id> element#<index>：<页面事实>」
+     格式（如 "obs#5 element#2：页面列表出现两个新建的 Todo"）——把证据与
+     观察编号、元素索引绑定，finish 时直接按这些编号汇总 evidence_refs。
 9. 不确定时默认继续探索（观察/滚动/尝试入口），不要急着 finish。
    只要还有可尝试的操作（如尚未发送的按键、未悬停的控件、未点击的入口），
    就不算「环境无法获得证据」——先尝试再观察。只有当真正依赖外部条件
@@ -65,6 +68,11 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
     evidence_refs 是结构化证据引用（系统核验真实性，没有有效引用会被判 REVIEW）：
     - 每条引用格式：{"observation_id": 快照中的 observation_id, "source_type": "element"|"url"|"title"|"body", "source_id": 元素 index（仅 element 时必填）, "quote": "正文逐字片段（仅 body 必填）", "claim": "该事实说明什么"}
     - 引用必须来自真实观察（当前或历史快照），禁止编造 observation_id 或不存在的元素。
+    - 最终状态证明不了过程动作：finish + achieved 时，evidence_refs 必须覆盖
+      每一个已完成的子目标——为每个 completed 子目标给出至少一条引用，且该引用
+      必须来自这个子目标完成时的那次观察（即该子目标 evidence 里标注的 obs#）。
+      不要把所有引用都指向最后一次观察；「新建」「删除」「数量变化」这类过程
+      结果只存在于当时的观察里。
     - element 引用示例（source_id 必填）：{"observation_id": 5, "source_type": "element", "source_id": 3, "claim": "页面显示订单创建成功"}
     - url/title/body 引用不需要 source_id；正文长度增长、统计变化类事实用 body：
       {"observation_id": 5, "source_type": "body", "quote": "页面中可逐字找到的短片段", "claim": "该片段证明什么"}
