@@ -3,8 +3,9 @@ import { Dropdown, Modal, Pagination } from 'antd'
 import { MoreHorizontal, RotateCcw, Square } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { api, RunTaskChild, RunTaskDetailPage } from '../api'
+import Elapsed from './Elapsed'
 import { useAdaptivePageSize } from '../useAdaptivePageSize'
-import { ASSERTION_LABEL, formatDuration, relativeTime } from '../utils'
+import { ASSERTION_LABEL, formatDuration } from '../utils'
 import { EmptyState } from './Page'
 import RunTaskDialog, { RunnableTest } from './RunTaskDialog'
 import StatusIndicator from './StatusIndicator'
@@ -100,8 +101,8 @@ export default function RunTaskDetailModal({ taskRef, onClose, onChanged, onOpen
           <div className="run-task-modal-content">
             <header className="run-task-modal-header">
               <div className="run-task-modal-identity">
-                <div className="title-row"><span className="kind-tag is-batch">批量</span><h2>{task.name}</h2><StatusIndicator status={task.status} /></div>
-                <p>{task.display_id} · {task.test_count} 个测试 · {task.status === 'running' ? `开始于 ${relativeTime(task.created_at)}` : `用时 ${formatDuration(task.duration)}`}</p>
+                <div className="title-row"><span className="kind-tag is-batch">批量</span><h2>{task.name}</h2><StatusIndicator status={task.status} runningLabel={task.status === 'running' ? <Elapsed since={task.created_at} /> : undefined} /></div>
+                <p>{task.display_id} · {task.test_count} 个测试{task.status === 'running' ? '' : ` · 用时 ${formatDuration(task.duration)}`}</p>
               </div>
               <div className="dashboard-result-card run-task-result-card" aria-label={`通过 ${counts?.passed ?? 0}，失败 ${counts?.failed ?? 0}，待复核 ${counts?.review ?? 0}，错误 ${counts?.error ?? 0}`}>
                 <div className="dashboard-stat-row">
@@ -139,8 +140,8 @@ export default function RunTaskDetailModal({ taskRef, onClose, onChanged, onOpen
                   <td><strong className="test-name">{run.test_case_name}</strong><small>#{run.test_case_id}{run.started_at ? ` · ${run.tc_snapshot?.max_steps ?? '—'} 步上限` : ' · 未开始'}</small></td>
                   <td>{run.assertions.length ? <div className="assertion-summary">{run.assertions.slice(0, 2).map((item, index) => <span key={index}>{ASSERTION_LABEL[item.kind]} {item.target}</span>)}</div> : <span className="muted">—</span>}</td>
                   <td><div className="progress-cell"><div className="progress-track"><span style={{ width: `${['passed', 'failed', 'review', 'error', 'cancelled'].includes(run.status) ? 100 : run.status === 'running' ? 55 : 0}%` }} /></div><small>{run.status === 'queued' ? '等待' : run.status === 'running' ? '执行中' : '完成'}</small></div></td>
-                  <td><StatusIndicator status={run.status} /></td>
-                  <td>{formatDuration(run.duration)}</td>
+                  <td><StatusIndicator status={run.status} runningLabel={run.status === 'running' ? <Elapsed since={run.started_at ?? run.created_at} /> : undefined} /></td>
+                  <td>{run.status === 'running' ? '—' : formatDuration(run.duration)}</td>
                   <td className="align-right" onClick={(event) => event.stopPropagation()}><Dropdown trigger={['click']} menu={{ items: [
                     { key: 'open', label: run.status === 'review' ? '查看证据' : '查看详情', onClick: () => navigate(childPath(run.id)) },
                     ...(run.status !== 'running' && run.status !== 'queued' ? [{ key: 'rerun', label: '重新运行', onClick: () => rerunChild(run) }] : []),

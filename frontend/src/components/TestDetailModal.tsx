@@ -3,6 +3,7 @@ import { Dropdown, Modal, Pagination } from 'antd'
 import { ArchiveRestore, Copy, ExternalLink, MoreHorizontal, Play } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { api, RunListItem, TestCaseDetail } from '../api'
+import Elapsed from './Elapsed'
 import RunTaskDialog from './RunTaskDialog'
 import StatusIndicator from './StatusIndicator'
 import TestCaseForm from './TestCaseForm'
@@ -151,8 +152,8 @@ export default function TestDetailModal({ projectId, testId, onClose, onChanged,
                 {history.length ? (
                   <div className="test-history-list">{history.map((run) => (
                     <div className="test-history-row" role="link" tabIndex={0} key={run.id} onClick={() => navigate(`/projects/${projectId}/tests/${testId}/runs/${run.id}`)} onKeyDown={(event) => { if (event.key === 'Enter') navigate(`/projects/${projectId}/tests/${testId}/runs/${run.id}`) }}>
-                      <div className="test-history-main"><strong>运行 #{run.id}</strong><StatusIndicator status={run.status} /></div>
-                      <div className="test-history-meta"><span>{relativeTime(run.finished_at ?? run.started_at)}</span><i /><span>{formatDuration(run.duration)}</span></div>
+                      <div className="test-history-main"><strong>运行 #{run.id}</strong><StatusIndicator status={run.status} runningLabel={run.status === 'running' ? <Elapsed since={run.started_at ?? run.created_at} /> : undefined} /></div>
+                      <div className="test-history-meta"><span>{run.status === 'running' ? '—' : relativeTime(run.finished_at ?? run.started_at)}</span><i /><span>{run.status === 'running' ? '—' : formatDuration(run.duration)}</span></div>
                       <div className="test-history-actions" onClick={(event) => event.stopPropagation()}>
                         <Dropdown trigger={['click']} menu={{ items: [{ key: 'open', label: '查看详情', onClick: () => navigate(`/projects/${projectId}/tests/${testId}/runs/${run.id}`) }, { key: 'rerun', label: '重新运行', onClick: () => { setRunDefaults(null); setRunning(true) } }] }}><button type="button" className="icon-button" aria-label={`运行 #${run.id} 的更多操作`}><MoreHorizontal size={17} /></button></Dropdown>
                       </div>

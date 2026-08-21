@@ -4,6 +4,7 @@ import { ArchiveRestore, Copy, ExternalLink, MoreHorizontal, Play, Plus, Search 
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, ProjectOverview, ProjectTestCase, TestCaseDetail } from '../api'
 import { BackButton, Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
+import Elapsed from '../components/Elapsed'
 import ProjectFormModal from '../components/ProjectFormModal'
 import RunTaskDialog, { RunnableTest } from '../components/RunTaskDialog'
 import StatusIndicator from '../components/StatusIndicator'
@@ -240,7 +241,7 @@ export default function ProjectDetailPage() {
                           <span>{relativeTestPath(test.start_url, project.base_url)}</span><ExternalLink size={12} aria-hidden="true" />
                         </a>
                       </td>
-                      <td><StatusIndicator status={test.latest_status ?? 'unrun'} /></td>
+                      <td><StatusIndicator status={test.latest_status ?? 'unrun'} runningLabel={test.latest_status === 'running' && (test.latest_run_started_at ?? test.latest_run_at) ? <Elapsed since={(test.latest_run_started_at ?? test.latest_run_at)!} /> : undefined} /></td>
                       <td><span className="muted">{relativeTime(test.latest_run_at)}</span></td>
                       <td className="align-right" onClick={(event) => event.stopPropagation()}>
                         <div className="row-actions">

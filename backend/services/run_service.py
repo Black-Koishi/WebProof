@@ -351,6 +351,7 @@ def get_project_overview(project_id: int, test_scope: str = "active") -> Optiona
             "tc.archived_at, tc.assertions_json, "
             "(SELECT status FROM runs WHERE test_case_id=tc.id ORDER BY id DESC LIMIT 1) latest_status, "
             "(SELECT id FROM runs WHERE test_case_id=tc.id ORDER BY id DESC LIMIT 1) latest_run_id, "
+            "(SELECT started_at FROM runs WHERE test_case_id=tc.id ORDER BY id DESC LIMIT 1) latest_run_started_at, "
             "(SELECT COALESCE(finished_at,started_at,created_at) FROM runs WHERE test_case_id=tc.id "
             " ORDER BY id DESC LIMIT 1) latest_run_at "
             f"FROM test_cases tc WHERE tc.project_id=? AND {cond} ORDER BY tc.id",
@@ -490,6 +491,13 @@ def _duration_seconds(start: Optional[str], finish: Optional[str]) -> Optional[f
         return None
 
 
+def _live_duration(status: str, start: Optional[str], stored: Optional[float] = None) -> Optional[float]:
+    """运行中的任务实时计算已运行秒数（now − start），其余状态返回存储值。"""
+    if status == "running":
+        return _duration_seconds(start, None)
+    return stored
+
+
 def _task_from_batch(conn, row) -> dict:
     batch = dict(row)
     ids = _loads(batch.pop("test_case_ids"), [])
@@ -502,6 +510,7 @@ def _task_from_batch(conn, row) -> dict:
     children = []
     for run in runs:
         child = dict(run)
+        child["duration"] = _live_duration(child["status"], child.get("started_at") or child.get("created_at"), child.get("duration"))
         snapshot = _loads(child.pop("tc_snapshot_json"), None)
         child["tc_snapshot"] = snapshot
         child["test_case_name"] = (snapshot or {}).get("name") or f"测试 #{child['test_case_id']}"
@@ -587,7 +596,8 @@ def list_run_tasks(project_id: Optional[int] = None, status: Optional[str] = Non
                 "project_archived_at": run.get("project_archived_at"), "test_count": 1,
                 "done_count": 0 if run["status"] in ("queued", "running") else 1,
                 "status": run["status"], "created_at": run.get("created_at") or run.get("started_at"),
-                "finished_at": run.get("finished_at"), "duration": run.get("duration"),
+                "finished_at": run.get("finished_at"),
+                "duration": _live_duration(run["status"], run.get("started_at") or run.get("created_at"), run.get("duration")),
                 "result_counts": counts, "runs": [],
             })
         items = batches + legacy
@@ -651,13 +661,14 @@ def get_run_task(ref: str) -> Optional[dict]:
             "project_name": run.get("project_name", ""), "test_count": 1,
             "done_count": 0 if run["status"] in ("queued", "running") else 1,
             "status": run["status"], "created_at": run.get("created_at") or run.get("started_at"),
-            "finished_at": run.get("finished_at"), "duration": run.get("duration"),
+            "finished_at": run.get("finished_at"),
+            "duration": _live_duration(run["status"], run.get("started_at") or run.get("created_at"), run.get("duration")),
             "result_counts": counts, "runs": [{
                 "id": run["id"], "test_case_id": run["test_case_id"],
                 "test_case_name": run.get("test_case_name"), "goal": run.get("goal", ""),
                 "status": run["status"], "phase": run.get("phase"),
                 "started_at": run.get("started_at"), "finished_at": run.get("finished_at"),
-                "duration": run.get("duration"), "fail_reason": run.get("fail_reason", ""),
+                "duration": _live_duration(run["status"], run.get("started_at") or run.get("created_at"), run.get("duration")), "fail_reason": run.get("fail_reason", ""),
                 "tc_snapshot": run.get("tc_snapshot"),
                 "assertions": (run.get("tc_snapshot") or {}).get("assertions", []),
             }],
@@ -719,6 +730,7 @@ def get_run(run_id: int) -> Optional[dict]:
         if row is None:
             return None
         item = dict(row)
+        item["duration"] = _live_duration(item.get("status"), item.get("started_at") or item.get("created_at"), item.get("duration"))
         item["metrics"] = _loads(item.pop("metrics_json"), {})
         item["screenshots"] = _loads(item.pop("screenshots_json"), [])
         item["tc_snapshot"] = _loads(item.pop("tc_snapshot_json"), None)
@@ -803,6 +815,7 @@ def list_runs(test_case_id: Optional[int] = None, project_id: Optional[int] = No
         out = []
         for row in conn.execute(sql, params).fetchall():
             item = dict(row)
+            item["duration"] = _live_duration(item["status"], item.get("started_at") or item.get("created_at"), item.get("duration"))
             snapshot = _loads(item.pop("tc_snapshot_json"), None) or {}
             item["metrics"] = _loads(item.pop("metrics_json"), {})
             item["test_case_name"] = snapshot.get("name") or item.pop("current_test_name")

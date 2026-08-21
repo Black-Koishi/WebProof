@@ -4,6 +4,7 @@ import { Check, ExternalLink, FileText, RotateCcw, Square, X } from 'lucide-reac
 import { useNavigate, useParams } from 'react-router-dom'
 import { AgentResult, api, PlanStep, Run, TestCaseDetail } from '../api'
 import { BackButton, Breadcrumbs, ErrorBanner } from '../components/Page'
+import Elapsed from '../components/Elapsed'
 import RunTaskDialog from '../components/RunTaskDialog'
 import Shot from '../components/Shot'
 import StatusIndicator from '../components/StatusIndicator'
@@ -113,7 +114,7 @@ export default function RunDetailPage({ context }: { context: 'project' | 'cente
         <>
           <header className="run-header panel">
             <div className="run-heading-block">
-              <div className="run-heading-title"><span className="run-primary-status"><StatusIndicator status={run.status} /></span><h1>{run.test_case_name ?? `测试 #${run.test_case_id}`}</h1></div>
+              <div className="run-heading-title"><span className="run-primary-status"><StatusIndicator status={run.status} runningLabel={run.status === 'running' ? <Elapsed since={run.started_at ?? run.created_at} /> : undefined} /></span><h1>{run.test_case_name ?? `测试 #${run.test_case_id}`}</h1></div>
               <p>{run.goal || run.tc_snapshot?.goal}</p>
               <div className="run-test-meta">
                 <span>{run.project_name || '未知项目'}</span><i />

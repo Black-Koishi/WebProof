@@ -41,6 +41,7 @@ export interface ProjectTestCase {
   assertions: AssertionInput[]
   latest_status: RunStatus | null
   latest_run_id: number | null
+  latest_run_started_at: string | null
   latest_run_at: string | null
 }
 

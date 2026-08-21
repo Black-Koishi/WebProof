@@ -1,3 +1,5 @@
+import { ReactNode } from 'react'
+
 const STATUS: Record<string, { label: string; tone: string }> = {
   queued: { label: '等待中', tone: 'neutral' },
   running: { label: '运行中', tone: 'running' },
@@ -14,12 +16,18 @@ const STATUS: Record<string, { label: string; tone: string }> = {
   unconfigured: { label: '未配置', tone: 'neutral' },
 }
 
-export default function StatusIndicator({ status, showDot = true }: { status: string; showDot?: boolean }) {
+export default function StatusIndicator({ status, showDot = true, runningLabel }: {
+  status: string
+  showDot?: boolean
+  /** 状态为 running 时替代「运行中」文案的内容（如实时已运行时长） */
+  runningLabel?: ReactNode
+}) {
   const value = STATUS[status] ?? { label: status, tone: 'neutral' }
+  const label = status === 'running' && runningLabel != null ? runningLabel : value.label
   return (
     <span className={`dashboard-status is-${value.tone}`}>
       {showDot && <i aria-hidden="true" />}
-      {value.label}
+      {label}
     </span>
   )
 }

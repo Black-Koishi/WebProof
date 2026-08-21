@@ -4,6 +4,7 @@ import { MoreHorizontal, RotateCcw, Search } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { api, RunTask } from '../api'
 import { Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
+import Elapsed from '../components/Elapsed'
 import RunTaskDetailModal from '../components/RunTaskDetailModal'
 import RunTaskDialog, { RunnableTest } from '../components/RunTaskDialog'
 import StatusIndicator from '../components/StatusIndicator'
@@ -117,8 +118,8 @@ export default function RunCenterPage() {
                 <td><div className="name-cell"><span className={`kind-tag is-${task.kind}`}>{task.kind === 'single' ? '单次' : '批量'}</span><strong>{task.name}</strong></div><small>{task.display_id} · {relativeTime(task.created_at)}</small></td>
                 <td><strong>{task.project_name || '已删除项目'}</strong>{task.project_archived_at && <small>已归档</small>}</td>
                 <td><div className="progress-cell"><div className="progress-track"><span style={{ width: `${task.test_count ? task.done_count / task.test_count * 100 : 0}%` }} /></div><small>{task.done_count}/{task.test_count}</small></div></td>
-                <td><StatusIndicator status={task.status} /></td>
-                <td>{formatDuration(task.duration)}</td>
+                <td><StatusIndicator status={task.status} runningLabel={task.status === 'running' ? <Elapsed since={task.created_at} /> : undefined} /></td>
+                <td>{task.status === 'running' ? '—' : formatDuration(task.duration)}</td>
                 <td className="align-right" onClick={(event) => event.stopPropagation()}>
                   <Dropdown trigger={['click']} menu={{ items: task.status === 'running' ? [
                     { key: 'open', label: '查看详情', onClick: () => openTask(task) },

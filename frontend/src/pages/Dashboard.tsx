@@ -4,8 +4,9 @@ import { ArrowRight, CheckCircle2, Layers3 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { api, DashboardData } from '../api'
 import { Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
+import Elapsed from '../components/Elapsed'
 import StatusIndicator from '../components/StatusIndicator'
-import { formatDuration, relativeTime } from '../utils'
+import { relativeTime } from '../utils'
 
 type Period = '24h' | '7d' | '30d'
 
@@ -85,7 +86,7 @@ export default function Dashboard() {
               <button type="button" className="activity-row" key={task.ref} onClick={() => navigate(`/run-center/${task.ref}`)}>
                 <span className="activity-main"><strong>{task.name}</strong><small>{task.project_name} · {task.kind === 'single' ? '单次' : `${task.test_count} 个测试`}</small></span>
                 <span className="activity-progress"><i><b style={{ width: `${task.test_count ? task.done_count / task.test_count * 100 : 0}%` }} /></i><small>{task.done_count}/{task.test_count}</small></span>
-                <StatusIndicator status={task.status} />
+                <StatusIndicator status={task.status} runningLabel={task.status === 'running' ? <Elapsed since={task.created_at} /> : undefined} />
                 <ArrowRight size={14} />
               </button>
             )) : <EmptyState icon={<Layers3 size={22} />} title="当前没有正在运行的任务" />}
@@ -121,8 +122,8 @@ export default function Dashboard() {
                   <td><div className="name-cell"><span className={`kind-tag is-${task.kind}`}>{task.kind === 'single' ? '单次' : '批量'}</span><strong>{task.name}</strong></div></td>
                   <td>{task.project_name}</td>
                   <td><span className="muted">{task.done_count}/{task.test_count}</span></td>
-                  <td><StatusIndicator status={task.status} /></td>
-                  <td><span className="muted">{task.status === 'running' ? formatDuration(task.duration) : relativeTime(task.finished_at)}</span></td>
+                  <td><StatusIndicator status={task.status} runningLabel={task.status === 'running' ? <Elapsed since={task.created_at} /> : undefined} /></td>
+                  <td><span className="muted">{task.status === 'running' ? '—' : relativeTime(task.finished_at)}</span></td>
                 </tr>
               ))}</tbody>
             </table>
