@@ -137,7 +137,20 @@ class HybridDecisionAdapter:
             return self._uncertain(snapshot, f"模型调用达到上限 {self.total_budget}")
         if state.visual_calls >= self.visual_budget:
             state.visual_budget_exhausted = True
-            return self._uncertain(snapshot, f"视觉模型调用达到上限 {self.visual_budget}")
+            # 视觉预算耗尽不自动 uncertain：回退 DOM 模式继续决策，
+            # 避免把「工具调用达到上限」误判为「页面证据不足」——
+            # 只要 DOM 证据充分，仍应基于页面继续操作或给出完成声明。
+            if state.llm_calls >= self.total_budget - 1:  # reserve independent semantic judge
+                return self._uncertain(snapshot, f"模型调用达到上限 {self.total_budget}")
+            state.decision_mode = "dom"
+            state.dom_calls += 1
+            state.llm_calls += 1
+            try:
+                return self.dom.decide(context)
+            except Exception as exc:
+                if not is_transient_model_error(exc):
+                    raise
+                return self._model_unavailable(state, snapshot, "Agent")
         state.visual_calls += 1
         state.llm_calls += 1
         try:

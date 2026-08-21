@@ -62,9 +62,12 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
    只要还有可尝试的操作（如尚未发送的按键、未悬停的控件、未点击的入口），
    就不算「环境无法获得证据」——先尝试再观察。只有当真正依赖外部条件
    （如结果依赖人工审批）时才可 finish + completion_claim="uncertain"。
+   视觉/工具调用受限（如视觉次数达到上限）不是 uncertain 的理由：
+   受限时基于已观察到的 DOM 页面证据继续决策或给出完成声明。
 10. finish 只表示停止操作，不决定最终 PASS/FAIL。目标全部达成且页面证据明确 →
     finish + completion_claim="achieved" + evidence_refs；页面明确无法推进 →
-    finish + completion_claim="blocked"；仍不确定 → completion_claim="uncertain"。
+    finish + completion_claim="blocked"；仅当页面证据真实不足（DOM 与截图都无法
+    支持结论）时才 completion_claim="uncertain"。
     evidence_refs 是结构化证据引用（系统核验真实性，没有有效引用会被判 REVIEW）：
     - 每条引用格式：{"observation_id": 快照中的 observation_id, "source_type": "element"|"url"|"title"|"body", "source_id": 元素 index（仅 element 时必填）, "quote": "正文逐字片段（仅 body 必填）", "claim": "该事实说明什么"}
     - 引用必须来自真实观察（当前或历史快照），禁止编造 observation_id 或不存在的元素。

@@ -194,7 +194,7 @@ class DecisionSeamTest(unittest.TestCase):
         self.assertEqual(visual.calls, 0)
         self.assertEqual(state.dom_calls, 1)
 
-    def test_missing_or_exhausted_visual_capability_stops_uncertain(self):
+    def test_missing_visual_capability_stops_uncertain(self):
         dom = self.StubAdapter(Action(action="wait", text="100"))
         no_visual = HybridDecisionAdapter(dom=dom, visual=None)
         state = AgentState(goal="选择蓝色方块")
@@ -203,13 +203,20 @@ class DecisionSeamTest(unittest.TestCase):
         self.assertEqual(missing.action, "finish")
         self.assertEqual(missing.completion_claim, "uncertain")
 
+    def test_exhausted_visual_budget_falls_back_to_dom_instead_of_uncertain(self):
+        # 视觉预算耗尽不应把「工具调用达到上限」误判为「证据不足」：
+        # 回退 DOM 模式继续决策，完成声明由 DOM 证据决定。
+        dom = self.StubAdapter(Action(action="wait", text="100"))
         visual = self.StubAdapter(Action(action="wait", text="100"))
         exhausted = HybridDecisionAdapter(dom=dom, visual=visual, visual_budget=6)
         exhausted_state = AgentState(goal="选择蓝色方块", visual_calls=6)
+        snap = snapshot(canvas_count=1).model_copy(update={"observation_id": 1})
         stopped = exhausted.decide(snap, exhausted_state.goal, exhausted_state)
-        self.assertEqual(stopped.completion_claim, "uncertain")
+        self.assertEqual(stopped.action, "wait")
+        self.assertEqual(exhausted_state.decision_mode, "dom")
         self.assertTrue(exhausted_state.visual_budget_exhausted)
         self.assertEqual(visual.calls, 0)
+        self.assertEqual(dom.calls, 1)
 
     def test_invalid_structured_action_reobserves_instead_of_crashing_run(self):
         state = AgentState(goal="点击按钮")

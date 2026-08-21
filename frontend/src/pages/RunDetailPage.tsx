@@ -418,8 +418,11 @@ function SignalRows({ run, agent }: { run: Run; agent: Partial<AgentResult> }) {
   const deterministic = run.assertions?.deterministic ?? []
   const semantic = run.judgment?.semantic
   const claim = agent.completion_claim
+  const verdictSettled = run.judgment?.status === 'passed' || run.judgment?.status === 'failed'
   const executionResult = claim
-    ? ({ achieved: '目标已完成', blocked: '目标未完成', uncertain: '无法确定' }[claim])
+    ? claim === 'uncertain' && verdictSettled
+      ? '无法确定（以机器最终判断为准）'
+      : ({ achieved: '目标已完成', blocked: '目标未完成', uncertain: '无法确定' }[claim])
     : agent.verdict
       ? ({ PASS: '目标已完成', FAIL: '目标未完成', REVIEW: '无法确定' }[agent.verdict])
       : '—'
