@@ -203,10 +203,17 @@ class QARuntime(FinalGateMixin):
                 update={"page_info": {**(snap.page_info or {}), "delta": delta}}
             )
         # 停滞检测：归一化指纹（URL + 交互元素摘要 + 正文摘要 + 弹窗），
-        # 排除动画/时间戳类动态噪声；连续不变 → 判定停滞（nudge 换策略）
+        # 排除动画/时间戳类动态噪声；连续不变 → 判定停滞（nudge 换策略）。
+        # 例外：上一动作是 scroll 且页面仍有剩余视口（viewports_below>0）时，
+        # 视口移动而 DOM 不变是正常的滚动探索（静态大页面），不算停滞——
+        # 否则假停滞会把任务切到 visual 模式，每轮消耗一次视觉预算直至耗尽。
         fp = self._fingerprint(snap)
+        prev_action = state.action_history[-1].action if state.action_history else None
         if fp == state.last_fingerprint:
-            stall = state.stall_count + 1
+            if prev_action == "scroll" and (snap.page_info or {}).get("viewports_below", 0) > 0:
+                stall = 0
+            else:
+                stall = state.stall_count + 1
         else:
             stall = 0
         return {

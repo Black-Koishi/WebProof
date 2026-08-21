@@ -260,3 +260,58 @@ class DecisionSeamTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "invalid api key"):
             seam.decide(snapshot(), state.goal, state)
+
+
+class StallDetectionTest(unittest.TestCase):
+    class StaticLargePageAdapter:
+        """静态大页面：滚动只移动视口，DOM/正文不变，但仍有剩余视口可滚。"""
+
+        def __init__(self):
+            self.calls = 0
+
+        def observe(self):
+            self.calls += 1
+            return PageSnapshot(
+                url="https://a.test/large",
+                title="Large",
+                body_text="50.50\nPowered by the internet",
+                observation_id=self.calls,
+                page_info={"viewports_below": 3, "text_len": 200},
+                elements=[PageElement(index=0, tag="td", text="50.50", type="")],
+            )
+
+    def test_scroll_exploration_with_remaining_viewport_is_not_a_stall(self):
+        runtime = QARuntime(self.StaticLargePageAdapter(), lambda *_: None, vision_evaluator=False)
+        state = AgentState(goal="滚动查找目标")
+        first = runtime._observe(state)
+        self.assertEqual(first["stall_count"], 0)
+        state.last_fingerprint = first["last_fingerprint"]
+        state.action_history = [RunStep(seq=1, action="scroll", element_id=None, text="down")]
+
+        second = runtime._observe(state)
+        self.assertEqual(second["stall_count"], 0)
+
+    def test_same_page_after_non_scroll_action_still_counts_as_stall(self):
+        runtime = QARuntime(self.StaticLargePageAdapter(), lambda *_: None, vision_evaluator=False)
+        state = AgentState(goal="点击目标")
+        first = runtime._observe(state)
+        state.last_fingerprint = first["last_fingerprint"]
+        state.action_history = [RunStep(seq=1, action="click", element_id=None)]
+
+        second = runtime._observe(state)
+        self.assertEqual(second["stall_count"], 1)
+
+    def test_scroll_to_bottom_without_content_left_counts_as_stall(self):
+        class BottomAdapter(self.StaticLargePageAdapter):
+            def observe(self):
+                snap = super().observe()
+                return snap.model_copy(update={"page_info": {"viewports_below": 0, "text_len": 200}})
+
+        runtime = QARuntime(BottomAdapter(), lambda *_: None, vision_evaluator=False)
+        state = AgentState(goal="滚动查找目标")
+        first = runtime._observe(state)
+        state.last_fingerprint = first["last_fingerprint"]
+        state.action_history = [RunStep(seq=1, action="scroll", element_id=None, text="down")]
+
+        second = runtime._observe(state)
+        self.assertEqual(second["stall_count"], 1)
