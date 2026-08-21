@@ -23,10 +23,11 @@ export default function StatusIndicator({ status, showDot = true, runningLabel }
   runningLabel?: ReactNode
 }) {
   const value = STATUS[status] ?? { label: status, tone: 'neutral' }
-  const label = status === 'running' && runningLabel != null ? runningLabel : value.label
+  const live = status === 'running' && runningLabel != null
+  const label = live ? runningLabel : value.label
   return (
     <span className={`dashboard-status is-${value.tone}`}>
-      {showDot && <i aria-hidden="true" />}
+      {showDot && !live && <i aria-hidden="true" />}
       {label}
     </span>
   )

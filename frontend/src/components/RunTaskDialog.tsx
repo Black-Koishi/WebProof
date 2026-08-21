@@ -23,7 +23,7 @@ export default function RunTaskDialog({ projectId, tests, defaultName, onCreated
   const [name, setName] = useState(defaultName ?? (single ? tests[0]?.name ?? '' : `回归测试 ${new Date().toLocaleDateString('zh-CN')}`))
   const [description, setDescription] = useState('')
   const [concurrency, setConcurrency] = useState(Math.min(3, Math.max(1, tests.length)))
-  const [showCaseOptions, setShowCaseOptions] = useState(false)
+  const [showCaseOptions, setShowCaseOptions] = useState(() => tests.length === 1)
   const [casePage, setCasePage] = useState(1)
   const [limits, setLimits] = useState<Record<number, { max_steps: number; timeout: number }>>(
     () => Object.fromEntries(tests.map((test) => [test.id, { max_steps: test.max_steps, timeout: test.timeout }])),

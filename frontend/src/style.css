@@ -280,9 +280,9 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .project-mark { width: 30px; height: 30px; flex: 0 0 30px; border-radius: 7px; font-size: 12px; }
 .project-logo { width: 45px; height: 45px; flex: 0 0 45px; border-radius: 10px; font-size: 18px; }
 .url-text { display: block; overflow: hidden; color: #9fb0c4; font-family: ui-monospace, Consolas, monospace; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.project-url-link { min-width: 0; max-width: 100%; padding: 2px 0; display: inline-flex; align-items: center; gap: 6px; overflow: hidden; color: #92a4ba; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.project-url-link { min-width: 0; max-width: 100%; padding: 2px 0; display: inline-flex; align-items: center; gap: 6px; overflow: hidden; color: #9caef0; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
 .project-url-link span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.project-url-link svg { flex: 0 0 auto; color: #71849b; }
+.project-url-link svg { flex: 0 0 auto; color: #7688aa; }
 .project-url-link:hover { color: #c5c9ff; }
 .project-url-link:hover svg { color: #9298ef; }
 .result-inline { display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 11px; }
