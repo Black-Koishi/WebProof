@@ -55,12 +55,16 @@ def get_or_create_case(project_id, name, start_url, goal, assertions):
 
 
 def main():
+    seed_only = "--seed-only" in sys.argv
     for project_name, base_url, cases in PLAN:
         project = get_or_create_project(project_name, base_url)
         REPORT["projects"].append({"name": project_name, "id": project["id"]})
         for (case_name, start_url, goal, assertions) in cases:
             tc = get_or_create_case(project["id"], case_name, start_url, goal, assertions)
             REPORT["cases"].append({"project": project_name, "case": case_name, "id": tc["id"]})
+            print(f"[seeded] {project_name} / {case_name} -> case#{tc['id']}", flush=True)
+            if seed_only:
+                continue
             task = create_run_task(project["id"], case_name, [{"test_case_id": tc["id"]}],
                                    concurrency=1)
             run_id = task["primary_run_id"]
