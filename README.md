@@ -1,18 +1,62 @@
 # Web Test Agent
 
-本地单用户的 AI 自主 Web 测试平台。配置网站和测试任务后，Agent 会观察页面、执行操作、恢复失败并保存步骤、截图、判定依据与不可变运行快照。
+**用自然语言描述测试目标，由 AI Agent 自主驱动浏览器执行，并以"可核验证据链 + 确定性否决 + 独立裁决"保证可信度的 Web 回归测试平台。**
 
-## 当前产品能力
+> 你告诉它「帮我测试这个功能」，它会自己打开浏览器把功能走一遍，然后告诉你到底有没有问题——而不是让你写 Playwright 代码、维护选择器。
 
-- 工作台：按近 24 小时、7 天、30 天查看正式测试结果，运行中与待处理结果独立展示。
-- 项目管理：项目和测试用例的新建、编辑、复制、归档、恢复及版本记录。
-- 统一运行任务：单次运行是只有一个子执行的任务；批量任务支持并行度和逐测试运行限制。
-- 运行详情：实时执行阶段、步骤、页面证据、独立语义/视觉裁决、确定性校验和人工复核。
-- 按需视觉：普通表单继续使用 DOM；空间、颜色、Canvas、拖拽和停滞场景按需升级视觉，并绑定观察 ID 执行坐标动作。
-- 模型设置：Agent 与视觉模型分别配置、测试连接；密钥只保存在服务端并始终脱敏返回。
-- 历史一致性：项目或测试编辑只影响后续运行，旧运行继续使用创建时的完整快照。
+```text
+输入： 网站地址 + 一句自然语言测试目标 + （可选）确定性断言
+        ↓
+执行：  Agent 观察页面 → 决策动作 → 执行 → 失败则重新观察再决策（自适应恢复）
+        ↓
+判定：  确定性断言一票否决 → 独立 AI 裁决 → 置信度不足/证据冲突 → 人工复核
+输出：  PASS / FAIL / REVIEW + 完整执行轨迹 + 每步截图 + 可溯源证据链
+```
 
-确定性校验只支持三种代码级规则：URL 包含、文本可见、元素可见（CSS 选择器）。它们是测试任务的辅助兜底，不替代测试任务本身。
+## 为什么做这个
+
+传统自动化测试有两个门槛：**要写代码**（选择器、等待、断言）和**要维护**（页面一重构脚本就崩）。这个项目把门槛降低到"用一句话描述验证什么"——Agent 实时观察页面、自主决定怎么操作，页面元素变了也能通过重新观察自适应恢复。
+
+它不是通用的浏览器 Agent（如 Browser Use 的换皮），而是一个**受限、可控、专门为 Web QA 服务**的 Agent：动作白名单、强制护栏、确定性判定、失败可追溯。**可控性是这个项目的边界设计。**
+
+## 核心设计：可信度三角
+
+AI 测试最大的问题是"凭什么相信它说的通过"。本项目用三层机制回答：
+
+1. **确定性断言否决** — 代码级规则（URL 包含 / 文本可见 / 元素可见）由 Playwright 直接执行，一票否决，LLM 无权推翻明确失败。
+2. **独立裁决** — 最终判定由独立的 LLM 判断器完成，与执行决策器（planner）完全解耦：判断器看不到 Agent 的结论性声明，只看页面事实与执行动作记录，防止"自说自话"。
+3. **可溯源证据链** — 一切结论必须引用真实观察记录（`obs#N element#M`），系统逐条核验引用是否真实存在，不是文本匹配；无法核验的引用直接判 REVIEW。
+
+**兜底：REVIEW 状态。** 当置信度不足、执行与判断冲突、证据无法核验、模型出错、触达护栏时，系统明确承认"无法自动得出可靠结论"，交给人工复核，并展示完整的判断依据与失败分类（failure code）。
+
+## 功能总览
+
+- **工作台**：按 24 小时 / 7 天 / 30 天查看结果，运行中与待复核独立展示，实时刷新。
+- **项目管理**：项目 / 测试用例的新建、编辑、复制、归档、恢复与版本记录；历史快照不可变，编辑只影响后续运行。
+- **运行中心**：单次与批量任务的统一列表与详情；批量支持并发度、逐用例运行限制、运行中按状态筛选；实时进度与已运行时长。
+- **运行详情**：实时执行阶段、步骤轨迹、页面证据截图、独立语义/视觉裁决、确定性校验结果、人工复核。
+- **按需视觉**：普通表单走 DOM 决策（便宜）；空间 / 颜色 / Canvas / 拖拽 / 停滞场景按需升级视觉决策，视觉调用有预算护栏。
+- **模型设置**：Agent 与视觉模型分别配置（OpenAI 兼容 / Anthropic 兼容接口协议显式选择），密钥只存服务端并脱敏返回。
+
+## 架构速览
+
+```text
+frontend/  React + Vite + antd（构建产物由 FastAPI 托管）
+backend/
+  api/routes.py        FastAPI：/api/* 业务路由 + SPA 静态托管
+  services/            运行调度（batch_executor / run_executor）、
+                       LangGraph 状态机（runtime）、最终判定门（evaluation）、
+                       业务与模型设置
+  reasoning/           模型调用与结构化输出（llm / model_calls）、提示词（prompts）、
+                       独立判定引擎（judgment）、证据溯源（evidence）、
+                       决策适配（decision：DOM/视觉路由）
+  infra/               SQLite（db）、Playwright 浏览器适配（browser_adapter）
+  domain/              Action / PageSnapshot / AgentState 数据契约
+demo_site/             本地被测演示站
+tests/                 产品集成测试（临时库，不碰业务数据）
+```
+
+完整说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；关键设计决策与权衡见 [docs/DESIGN.md](docs/DESIGN.md)；产品定位见 [docs/PRD.md](docs/PRD.md)。
 
 ## 本地启动
 
@@ -24,49 +68,32 @@ npm --prefix frontend run build
 python -m uvicorn backend.api:app --host 127.0.0.1 --port 8010
 ```
 
-打开 `http://127.0.0.1:8010`。FastAPI 在同一端口提供 `/api/*` 和构建后的 React 应用，并支持前端深链接刷新。
-
-开发前端时可使用：
-
-```bash
-npm --prefix frontend run dev
-```
+打开 `http://127.0.0.1:8010`，在「设置」里配置 Agent 模型后即可创建项目与运行测试。开发前端时可用 `npm --prefix frontend run dev`。
 
 ## 验证
 
 ```bash
-python -m unittest tests.test_product_integration -v
-python -m unittest discover -s tests -v
-python -m scripts.verify_agent_browser_capabilities
+python -m pytest tests -q
 npm --prefix frontend run build
 python -m compileall -q backend
 ```
 
-集成测试使用临时 SQLite，覆盖旧库迁移、快照、逐测试限制、取消、归档恢复、人工复核、统计周期、模型阻塞、密钥脱敏、API 和 SPA 深链接，不会改写本地业务数据库。
-
-完整评测会创建实际运行任务并调用已配置模型。先启动 `demo_site`，再显式运行：
-
-```bash
-python -m backend.evals --suite mixed --repeat 2 --concurrency 3 --output artifacts/evals/mixed.json
-```
-
-评测以 MiniWoB 环境自身完成信号和 12 个本地确定性流程为 Oracle，报告错误 PASS/FAIL、失败分类、调用与耗时指标，并保存模型摘要、提示词版本和代码版本，不保存密钥。
+集成测试使用临时 SQLite，覆盖旧库迁移、快照、逐测试限制、取消、归档恢复、人工复核、统计周期、模型阻塞、密钥脱敏、API 与 SPA 深链接，不会改写本地业务数据库。
 
 ## 目录
 
 ```text
 backend/
   api/                 FastAPI 路由与前端托管
-  domain/              Agent 状态和数据契约
+  domain/              Agent 状态和数据契约（Action / Snapshot / State）
   infra/               SQLite 与 Playwright 适配器
-  reasoning/           模型调用、提示词和开发验证规则
-  evals/               MiniWoB + 本地业务流程统一评测与验收报告
+  reasoning/           模型调用、提示词、判定引擎、证据溯源、决策路由
+  evals/               MiniWoB + 本地业务流程评测与验收报告
   services/            运行调度、执行、评估、业务与模型设置
 frontend/
   src/components/      公共布局、弹窗和状态组件
   src/pages/           工作台、项目、测试、运行中心、运行详情和设置
 demo_site/             本地被测演示站
 tests/                 不接触业务库的产品集成测试
+docs/                  PRD / 架构 / 设计决策
 ```
-
-完整产品定义见 [docs/PRD.md](docs/PRD.md)。
