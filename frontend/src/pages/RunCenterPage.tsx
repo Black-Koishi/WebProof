@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Dropdown, Input, Modal, Pagination } from 'antd'
 import { MoreHorizontal, RotateCcw, Search } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, RunTask } from '../api'
 import { Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
 import Elapsed from '../components/Elapsed'
@@ -13,15 +13,33 @@ import { formatDuration, relativeTime } from '../utils'
 type Filter = 'all' | 'running' | 'attention' | 'completed'
 type KindFilter = 'all' | 'single' | 'batch'
 
+const FILTERS: Filter[] = ['running', 'attention', 'all', 'completed']
+const KINDS: KindFilter[] = ['all', 'batch', 'single']
+
 export default function RunCenterPage() {
   const navigate = useNavigate()
   const listPanelRef = useRef<HTMLElement>(null)
+  // 列表视图状态全部同步到 URL：切走再返回（或刷新）时筛选/搜索/页码保持
+  const [searchParams, setSearchParams] = useSearchParams()
+  const filter = (FILTERS.includes(searchParams.get('filter') as Filter) ? searchParams.get('filter') : 'all') as Filter
+  const kindFilter = (KINDS.includes(searchParams.get('kind') as KindFilter) ? searchParams.get('kind') : 'all') as KindFilter
+  const query = searchParams.get('q') ?? ''
+  const page = Math.max(1, Number(searchParams.get('page')) || 1)
+  const patchParams = (patch: Record<string, string | number | null>) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === null || value === '' || (typeof value === 'number' && value <= 1)) next.delete(key)
+        else next.set(key, String(value))
+      }
+      return next
+    }, { replace: true })
+  }
+  const setFilter = (value: Filter) => patchParams({ filter: value === 'all' ? null : value, page: null })
+  const setKindFilter = (value: KindFilter) => patchParams({ kind: value === 'all' ? null : value, page: null })
+  const setPage = (value: number) => patchParams({ page: value })
+
   const [tasks, setTasks] = useState<RunTask[]>([])
-  const [filter, setFilter] = useState<Filter>('all')
-  const [kindFilter, setKindFilter] = useState<KindFilter>('all')
-  const [query, setQuery] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
-  const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
   const [summary, setSummary] = useState({ total: 0, running: 0, attention: 0, today: 0 })
   const [refreshKey, setRefreshKey] = useState(0)
@@ -29,12 +47,15 @@ export default function RunCenterPage() {
   const [error, setError] = useState('')
   const pageSize = useAdaptivePageSize(listPanelRef, { initialReservedHeight: 310, totalItems: total })
 
-  useEffect(() => { setPage(1) }, [pageSize])
-
+  // 输入框即时值：与 URL 同步，停顿 250ms 后写回 URL
+  const [queryInput, setQueryInput] = useState(query)
+  useEffect(() => { setQueryInput(query) }, [query])
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 250)
+    const timer = window.setTimeout(() => patchParams({ q: queryInput.trim() || null, page: null }), 250)
     return () => window.clearTimeout(timer)
-  }, [query])
+  }, [queryInput])
+
+  useEffect(() => { patchParams({ page: null }) }, [pageSize])
 
   useEffect(() => {
     let stopped = false
@@ -44,14 +65,14 @@ export default function RunCenterPage() {
           page,
           pageSize,
           status: filter === 'all' ? undefined : filter,
-          q: debouncedQuery || undefined,
+          q: query || undefined,
           kind: kindFilter === 'all' ? undefined : kindFilter,
         })
         if (stopped) return
         setTasks(result.items)
         setTotal(result.total)
         setSummary(result.summary)
-        if (result.page !== page) setPage(result.page)
+        if (result.page !== page) patchParams({ page: result.page })
         setError('')
       } catch (e) {
         if (!stopped) setError(e instanceof Error ? e.message : String(e))
@@ -60,7 +81,7 @@ export default function RunCenterPage() {
     load()
     const timer = window.setInterval(load, 4000)
     return () => { stopped = true; window.clearInterval(timer) }
-  }, [filter, kindFilter, debouncedQuery, page, pageSize, refreshKey])
+  }, [filter, kindFilter, query, page, pageSize, refreshKey])
 
   const cancel = (task: RunTask) => Modal.confirm({
     title: `取消“${task.name}”？`,
@@ -93,20 +114,20 @@ export default function RunCenterPage() {
       <section className="panel list-panel" ref={listPanelRef}>
         <div className="list-toolbar">
           <div className="filter-pills">
-            {(['running', 'attention', 'all', 'completed'] as Filter[]).map((value) => (
-              <button type="button" key={value} className={filter === value ? 'active' : ''} onClick={() => { setFilter(value); setPage(1) }}>
+            {FILTERS.map((value) => (
+              <button type="button" key={value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>
                 {value === 'all' ? '全部' : value === 'running' ? '运行中' : value === 'attention' ? '需关注' : '已完成'}
               </button>
             ))}
           </div>
           <div className="filter-pills" role="group" aria-label="任务类型">
-            {(['all', 'batch', 'single'] as KindFilter[]).map((value) => (
-              <button type="button" key={value} className={kindFilter === value ? 'active' : ''} onClick={() => { setKindFilter(value); setPage(1) }}>
+            {KINDS.map((value) => (
+              <button type="button" key={value} className={kindFilter === value ? 'active' : ''} onClick={() => setKindFilter(value)}>
                 {value === 'all' ? '全部类型' : value === 'batch' ? '批量' : '单次'}
               </button>
             ))}
           </div>
-          <Input className="table-search wide" prefix={<Search size={14} />} placeholder="搜索任务或项目" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1) }} allowClear />
+          <Input className="table-search wide" prefix={<Search size={14} />} placeholder="搜索任务或项目" value={queryInput} onChange={(event) => setQueryInput(event.target.value)} allowClear />
         </div>
         {tasks.length ? (
           <>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Select } from 'antd'
 import { ArrowRight, CheckCircle2, Layers3 } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, DashboardData } from '../api'
 import { Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
 import Elapsed from '../components/Elapsed'
@@ -10,9 +10,21 @@ import { relativeTime } from '../utils'
 
 type Period = '24h' | '7d' | '30d'
 
+const PERIODS: Period[] = ['24h', '7d', '30d']
+
 export default function Dashboard() {
   const navigate = useNavigate()
-  const [period, setPeriod] = useState<Period>('7d')
+  // 统计周期同步到 URL：返回/刷新时保持
+  const [searchParams, setSearchParams] = useSearchParams()
+  const period = (PERIODS.includes(searchParams.get('period') as Period) ? searchParams.get('period') : '7d') as Period
+  const setPeriod = (value: Period) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (value === '7d') next.delete('period')
+      else next.set('period', value)
+      return next
+    }, { replace: true })
+  }
   const [data, setData] = useState<DashboardData | null>(null)
   const [error, setError] = useState('')
 

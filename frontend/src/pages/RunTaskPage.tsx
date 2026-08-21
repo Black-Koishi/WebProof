@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Dropdown, Modal } from 'antd'
 import { MoreHorizontal, RotateCcw, Square } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, RunTaskDetail } from '../api'
 import { BackButton, Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
 import Elapsed from '../components/Elapsed'
@@ -12,13 +12,25 @@ import { ASSERTION_LABEL, formatDuration } from '../utils'
 type Context = 'project' | 'center'
 type ResultFilter = 'all' | 'running' | 'queued' | 'passed' | 'failed' | 'review' | 'error'
 
+const RESULT_FILTERS: ResultFilter[] = ['all', 'running', 'queued', 'passed', 'failed', 'review', 'error']
+
 export default function RunTaskPage({ context }: { context: Context }) {
   const navigate = useNavigate()
   const params = useParams()
   const rawRef = params.taskRef ?? ''
   const taskRef = /^\d+$/.test(rawRef) ? `task-${rawRef}` : rawRef
+  // 测试用例状态筛选同步到 URL：返回/刷新时保持
+  const [searchParams, setSearchParams] = useSearchParams()
+  const filter = (RESULT_FILTERS.includes(searchParams.get('status') as ResultFilter) ? searchParams.get('status') : 'all') as ResultFilter
+  const setFilter = (value: ResultFilter) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (value === 'all') next.delete('status')
+      else next.set('status', value)
+      return next
+    }, { replace: true })
+  }
   const [task, setTask] = useState<RunTaskDetail | null>(null)
-  const [filter, setFilter] = useState<ResultFilter>('all')
   const [rerun, setRerun] = useState<RunnableTest[] | null>(null)
   const [error, setError] = useState('')
 

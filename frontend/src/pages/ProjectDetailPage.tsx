@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Dropdown, Input, Modal, Pagination, Segmented } from 'antd'
 import { ArchiveRestore, Copy, ExternalLink, MoreHorizontal, Play, Plus, Search } from 'lucide-react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, ProjectOverview, ProjectTestCase, TestCaseDetail } from '../api'
 import { BackButton, Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
 import Elapsed from '../components/Elapsed'
@@ -41,10 +41,28 @@ export default function ProjectDetailPage() {
   const routeTestId = params.testId ? Number(params.testId) : null
   const listPanelRef = useRef<HTMLElement>(null)
   const [project, setProject] = useState<ProjectOverview | null>(null)
-  const [testScope, setTestScope] = useState<TestScope>('active')
-  const [filter, setFilter] = useState<StatusFilter>('all')
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(1)
+  // 视图状态同步到 URL：返回/刷新时筛选、搜索、页码保持
+  const [searchParams, setSearchParams] = useSearchParams()
+  const scopes: TestScope[] = ['active', 'archived']
+  const testScope = (scopes.includes(searchParams.get('scope') as TestScope) ? searchParams.get('scope') : 'active') as TestScope
+  const filters: StatusFilter[] = ['all', 'failed', 'review', 'error']
+  const filter = (filters.includes(searchParams.get('status') as StatusFilter) ? searchParams.get('status') : 'all') as StatusFilter
+  const query = searchParams.get('q') ?? ''
+  const page = Math.max(1, Number(searchParams.get('page')) || 1)
+  const patchParams = (patch: Record<string, string | number | null>) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === null || value === '' || (typeof value === 'number' && value <= 1)) next.delete(key)
+        else next.set(key, String(value))
+      }
+      return next
+    }, { replace: true })
+  }
+  const setTestScope = (value: TestScope) => patchParams({ scope: value === 'active' ? null : value, page: null, q: null })
+  const setFilter = (value: StatusFilter) => patchParams({ status: value === 'all' ? null : value, page: null })
+  const setQuery = (value: string) => patchParams({ q: value.trim() || null, page: null })
+  const setPage = (value: number) => patchParams({ page: value })
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [editingProject, setEditingProject] = useState(false)
   const [editingTest, setEditingTest] = useState<TestCaseDetail | null | undefined>(undefined)
@@ -96,7 +114,6 @@ export default function ProjectDetailPage() {
   const pageTests = tests.slice((currentPage - 1) * pageSize, currentPage * pageSize)
   const allTestsSelected = Boolean(project?.test_cases.length) && project!.test_cases.every((test) => selected.has(test.id))
 
-  useEffect(() => { setPage(1) }, [filter, query, testScope, pageSize])
   useEffect(() => { if (page !== currentPage) setPage(currentPage) }, [currentPage, page])
 
   const judgedTotal = project ? project.runs_passed + project.runs_failed + project.runs_review + project.runs_error : 0

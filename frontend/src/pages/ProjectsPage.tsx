@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Dropdown, Input, Modal, Pagination } from 'antd'
 import { ArchiveRestore, ExternalLink, FolderKanban, MoreHorizontal, Plus, Search } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, ProjectSummary } from '../api'
 import { Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
 import ProjectFormModal from '../components/ProjectFormModal'
@@ -21,9 +21,26 @@ function projectStatus(project: ProjectSummary) {
 export default function ProjectsPage() {
   const navigate = useNavigate()
   const listPanelRef = useRef<HTMLElement>(null)
-  const [view, setView] = useState<View>('all')
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(1)
+  // 视图/搜索/页码同步到 URL：切走再返回（或刷新）时保持
+  const [searchParams, setSearchParams] = useSearchParams()
+  const views: View[] = ['all', 'attention', 'running', 'archived']
+  const view = (views.includes(searchParams.get('view') as View) ? searchParams.get('view') : 'all') as View
+  const query = searchParams.get('q') ?? ''
+  const page = Math.max(1, Number(searchParams.get('page')) || 1)
+  const patchParams = (patch: Record<string, string | number | null>) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === null || value === '' || (typeof value === 'number' && value <= 1)) next.delete(key)
+        else next.set(key, String(value))
+      }
+      return next
+    }, { replace: true })
+  }
+  const setView = (value: View) => patchParams({ view: value === 'all' ? null : value, page: null, q: null })
+  const setQuery = (value: string) => patchParams({ q: value.trim() || null, page: null })
+  const setPage = (value: number) => patchParams({ page: value })
+
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [editing, setEditing] = useState<ProjectSummary | null | undefined>(undefined)
   const [error, setError] = useState('')
@@ -56,7 +73,6 @@ export default function ProjectsPage() {
   const currentPage = Math.min(page, pageCount)
   const pageProjects = visible.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 
-  useEffect(() => { setPage(1) }, [view, query, pageSize])
   useEffect(() => { if (page !== currentPage) setPage(currentPage) }, [currentPage, page])
 
   const archive = (project: ProjectSummary) => {
