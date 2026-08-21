@@ -5,7 +5,6 @@ import { useNavigate } from 'react-router-dom'
 import { api, RunTask } from '../api'
 import { Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
 import Elapsed from '../components/Elapsed'
-import RunTaskDetailModal from '../components/RunTaskDetailModal'
 import RunTaskDialog, { RunnableTest } from '../components/RunTaskDialog'
 import StatusIndicator from '../components/StatusIndicator'
 import { useAdaptivePageSize } from '../useAdaptivePageSize'
@@ -26,7 +25,6 @@ export default function RunCenterPage() {
   const [total, setTotal] = useState(0)
   const [summary, setSummary] = useState({ total: 0, running: 0, attention: 0, today: 0 })
   const [refreshKey, setRefreshKey] = useState(0)
-  const [selectedBatchRef, setSelectedBatchRef] = useState<string | null>(null)
   const [rerun, setRerun] = useState<{ projectId: number; tests: RunnableTest[]; name: string } | null>(null)
   const [error, setError] = useState('')
   const pageSize = useAdaptivePageSize(listPanelRef, { initialReservedHeight: 310, totalItems: total })
@@ -72,8 +70,7 @@ export default function RunCenterPage() {
   })
 
   const openTask = (task: RunTask) => {
-    if (task.kind === 'batch') setSelectedBatchRef(task.ref)
-    else navigate(`/run-center/${task.ref}`)
+    navigate(`/run-center/${task.ref}`)
   }
 
   const prepareRerun = async (task: RunTask) => {
@@ -137,8 +134,7 @@ export default function RunCenterPage() {
           <EmptyState icon={<RotateCcw size={26} />} title={summary.total ? '没有符合条件的运行任务' : '还没有运行记录'} description={summary.total ? undefined : '从项目或测试用例发起运行后，记录会显示在这里。'} />
         )}
       </section>
-      {selectedBatchRef && <RunTaskDetailModal key={selectedBatchRef} taskRef={selectedBatchRef} onClose={() => setSelectedBatchRef(null)} onChanged={() => setRefreshKey((value) => value + 1)} onOpenTask={setSelectedBatchRef} />}
-      {rerun && rerun.tests.length > 0 && <RunTaskDialog projectId={rerun.projectId} tests={rerun.tests} defaultName={rerun.name} onCancel={() => setRerun(null)} onCreated={(ref) => { const isBatch = rerun.tests.length > 1; setRerun(null); isBatch ? setSelectedBatchRef(ref) : navigate(`/run-center/${ref}`) }} />}
+      {rerun && rerun.tests.length > 0 && <RunTaskDialog projectId={rerun.projectId} tests={rerun.tests} defaultName={rerun.name} onCancel={() => setRerun(null)} onCreated={(ref) => { setRerun(null); navigate(`/run-center/${ref}`) }} />}
     </div>
   )
 }
