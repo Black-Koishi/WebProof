@@ -1,6 +1,7 @@
-declare const __API_BASE__: string
+declare const __API_BASE__: string | undefined
 
-const BACKEND_BASE = typeof __API_BASE__ === 'string' ? __API_BASE__ : 'http://localhost:8010'
+// 默认同源（构建产物部署到任意地址都正确）；本地开发由 vite proxy 转发
+const BACKEND_BASE = typeof __API_BASE__ === 'string' && __API_BASE__ ? __API_BASE__ : ''
 export const API_BASE = `${BACKEND_BASE}/api`
 
 export type RunStatus = 'queued' | 'running' | 'passed' | 'failed' | 'error' | 'review' | 'cancelled'
