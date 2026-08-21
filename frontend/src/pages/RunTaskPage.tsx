@@ -90,7 +90,7 @@ export default function RunTaskPage({ context }: { context: Context }) {
       {task && task.kind !== 'single' && (
         <>
           <header className="task-header">
-            <div><div className="title-row"><h1>{task.name}</h1><StatusIndicator status={task.status} runningLabel={task.status === 'running' ? <Elapsed since={task.created_at} /> : undefined} /></div><p>{task.display_id} · {task.test_count} 个测试{task.status === 'running' ? '' : ` · 用时 ${formatDuration(task.duration)}`}</p></div>
+            <div><div className="title-row"><StatusIndicator status={task.status} runningLabel={task.status === 'running' ? <Elapsed since={task.created_at} /> : undefined} /><h1>{task.name}</h1></div><p>{task.display_id} · {task.test_count} 个测试{task.status === 'running' ? '' : ` · 用时 ${formatDuration(task.duration)}`}</p></div>
             <div className="dashboard-result-card run-task-result-card" aria-label={`通过 ${counts?.passed ?? 0}，失败 ${counts?.failed ?? 0}，待复核 ${counts?.review ?? 0}，错误 ${counts?.error ?? 0}`}>
               <div className="dashboard-stat-row">
                 <div className="result-stat is-passed"><i className="result-stat-dot" aria-hidden="true" /><span>通过</span><strong>{counts?.passed ?? 0}</strong><small>{passRate == null ? '—' : `${passRate}%`}</small></div>
