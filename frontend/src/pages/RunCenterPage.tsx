@@ -11,12 +11,14 @@ import { useAdaptivePageSize } from '../useAdaptivePageSize'
 import { formatDuration, relativeTime } from '../utils'
 
 type Filter = 'all' | 'running' | 'attention' | 'completed'
+type KindFilter = 'all' | 'single' | 'batch'
 
 export default function RunCenterPage() {
   const navigate = useNavigate()
   const listPanelRef = useRef<HTMLElement>(null)
   const [tasks, setTasks] = useState<RunTask[]>([])
   const [filter, setFilter] = useState<Filter>('all')
+  const [kindFilter, setKindFilter] = useState<KindFilter>('all')
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [page, setPage] = useState(1)
@@ -44,6 +46,7 @@ export default function RunCenterPage() {
           pageSize,
           status: filter === 'all' ? undefined : filter,
           q: debouncedQuery || undefined,
+          kind: kindFilter === 'all' ? undefined : kindFilter,
         })
         if (stopped) return
         setTasks(result.items)
@@ -58,7 +61,7 @@ export default function RunCenterPage() {
     load()
     const timer = window.setInterval(load, 4000)
     return () => { stopped = true; window.clearInterval(timer) }
-  }, [filter, debouncedQuery, page, pageSize, refreshKey])
+  }, [filter, kindFilter, debouncedQuery, page, pageSize, refreshKey])
 
   const cancel = (task: RunTask) => Modal.confirm({
     title: `取消“${task.name}”？`,
@@ -95,6 +98,13 @@ export default function RunCenterPage() {
             {(['running', 'attention', 'all', 'completed'] as Filter[]).map((value) => (
               <button type="button" key={value} className={filter === value ? 'active' : ''} onClick={() => { setFilter(value); setPage(1) }}>
                 {value === 'all' ? '全部' : value === 'running' ? '运行中' : value === 'attention' ? '需关注' : '已完成'}
+              </button>
+            ))}
+          </div>
+          <div className="filter-pills" role="group" aria-label="任务类型">
+            {(['all', 'batch', 'single'] as KindFilter[]).map((value) => (
+              <button type="button" key={value} className={kindFilter === value ? 'active' : ''} onClick={() => { setKindFilter(value); setPage(1) }}>
+                {value === 'all' ? '全部类型' : value === 'batch' ? '批量' : '单次'}
               </button>
             ))}
           </div>

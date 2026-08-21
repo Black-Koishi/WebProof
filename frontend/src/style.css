@@ -750,7 +750,7 @@ body { background: #080d16; font-size: 13px; }
 .run-center-page .page-header { min-height: 68px; }
 .run-center-page .page-header { flex: 0 0 auto; }
 .run-center-page > .list-panel { min-height: 0; flex: 1; display: flex; flex-direction: column; }
-.run-center-page > .list-panel .data-table-wrap { min-height: 0; flex: 1; overflow-x: auto; overflow-y: hidden; }
+.run-center-page > .list-panel .data-table-wrap { min-height: 0; flex: 1; overflow-x: auto; overflow-y: hidden; padding-bottom: 10px; }
 .run-center-page > .list-panel .data-table { height: auto; }
 .run-center-page > .list-panel .data-table td { padding-block: 6px; }
 .run-center-page > .list-panel .table-pagination { min-height: 53px; flex: 0 0 53px; align-items: center; }

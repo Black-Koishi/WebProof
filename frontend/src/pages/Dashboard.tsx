@@ -118,7 +118,7 @@ export default function Dashboard() {
               <thead><tr><th>运行任务</th><th>项目</th><th>进度</th><th>结果</th><th>时间</th></tr></thead>
               <tbody>{data.recent_tasks.map((task) => (
                 <tr key={task.ref} onClick={() => navigate(`/run-center/${task.ref}`)}>
-                  <td><div className="name-cell"><span className="kind-tag">{task.kind === 'single' ? '单次' : '批量'}</span><strong>{task.name}</strong></div></td>
+                  <td><div className="name-cell"><span className={`kind-tag is-${task.kind}`}>{task.kind === 'single' ? '单次' : '批量'}</span><strong>{task.name}</strong></div></td>
                   <td>{task.project_name}</td>
                   <td><span className="muted">{task.done_count}/{task.test_count}</span></td>
                   <td><StatusIndicator status={task.status} /></td>

@@ -263,15 +263,15 @@ def create_run_task(body: RunTaskIn) -> dict:
 
 @app.get("/api/run-tasks")
 def list_run_tasks(project_id: Optional[int] = None, status: Optional[str] = None,
-                   q: Optional[str] = None,
+                   q: Optional[str] = None, kind: Optional[str] = None,
                    page: Optional[int] = Query(default=None, ge=1),
                    page_size: Optional[int] = Query(default=None, ge=1, le=100)) -> object:
     if page is not None or page_size is not None:
         return run_service.list_run_tasks_page(
-            project_id=project_id, status=status, q=q,
+            project_id=project_id, status=status, q=q, kind=kind,
             page=page or 1, page_size=page_size or 20,
         )
-    return run_service.list_run_tasks(project_id=project_id, status=status, q=q)
+    return run_service.list_run_tasks(project_id=project_id, status=status, q=q, kind=kind)
 
 
 @app.get("/api/run-tasks/{task_ref}")

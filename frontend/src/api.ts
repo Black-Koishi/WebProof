@@ -382,18 +382,20 @@ export const api = {
   restoreTestCase: (id: number) => request<TestCaseDetail>(`/test-cases/${id}/restore`, json('POST')),
   listRevisions: (id: number) => request<TestCaseRevision[]>(`/test-cases/${id}/revisions`),
 
-  listRunTasks: (params: { projectId?: number; status?: string; q?: string } = {}) => {
+  listRunTasks: (params: { projectId?: number; status?: string; q?: string; kind?: 'single' | 'batch' } = {}) => {
     const search = new URLSearchParams()
     if (params.projectId != null) search.set('project_id', String(params.projectId))
     if (params.status) search.set('status', params.status)
     if (params.q) search.set('q', params.q)
+    if (params.kind) search.set('kind', params.kind)
     return request<RunTask[]>(`/run-tasks${search.size ? `?${search}` : ''}`)
   },
-  listRunTasksPage: (params: { page: number; pageSize: number; projectId?: number; status?: string; q?: string }) => {
+  listRunTasksPage: (params: { page: number; pageSize: number; projectId?: number; status?: string; q?: string; kind?: 'single' | 'batch' }) => {
     const search = new URLSearchParams({ page: String(params.page), page_size: String(params.pageSize) })
     if (params.projectId != null) search.set('project_id', String(params.projectId))
     if (params.status) search.set('status', params.status)
     if (params.q) search.set('q', params.q)
+    if (params.kind) search.set('kind', params.kind)
     return request<RunTaskPage>(`/run-tasks?${search}`)
   },
   createRunTask: (body: {

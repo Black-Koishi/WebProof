@@ -530,7 +530,7 @@ def _task_from_batch(conn, row) -> dict:
 
 
 def _filter_run_tasks(items: list[dict], status: Optional[str] = None,
-                      q: Optional[str] = None) -> list[dict]:
+                      q: Optional[str] = None, kind: Optional[str] = None) -> list[dict]:
     if status:
         if status == "attention":
             items = [item for item in items if item["status"] in ("failed", "partial", "review", "error")]
@@ -538,6 +538,8 @@ def _filter_run_tasks(items: list[dict], status: Optional[str] = None,
             items = [item for item in items if item["status"] not in ("queued", "running")]
         else:
             items = [item for item in items if item["status"] == status]
+    if kind in ("single", "batch"):
+        items = [item for item in items if item["kind"] == kind]
     needle = (q or "").strip().lower()
     if needle:
         items = [
@@ -548,7 +550,7 @@ def _filter_run_tasks(items: list[dict], status: Optional[str] = None,
 
 
 def list_run_tasks(project_id: Optional[int] = None, status: Optional[str] = None,
-                   q: Optional[str] = None) -> list[dict]:
+                   q: Optional[str] = None, kind: Optional[str] = None) -> list[dict]:
     def _query(conn):
         sql = (
             "SELECT b.*,p.name AS project_name,p.archived_at AS project_archived_at "
@@ -589,14 +591,14 @@ def list_run_tasks(project_id: Optional[int] = None, status: Optional[str] = Non
                 "result_counts": counts, "runs": [],
             })
         items = batches + legacy
-        items = _filter_run_tasks(items, status=status, q=q)
+        items = _filter_run_tasks(items, status=status, q=q, kind=kind)
         items.sort(key=lambda x: (x.get("created_at") or "", x.get("id") or 0), reverse=True)
         return items
     return db.query(_query)
 
 
 def list_run_tasks_page(project_id: Optional[int] = None, status: Optional[str] = None,
-                        q: Optional[str] = None, page: int = 1,
+                        q: Optional[str] = None, kind: Optional[str] = None, page: int = 1,
                         page_size: int = 20) -> dict:
     """返回运行中心分页数据，同时保留不受当前筛选影响的顶部汇总。"""
     page = max(1, int(page))
@@ -609,7 +611,7 @@ def list_run_tasks_page(project_id: Optional[int] = None, status: Optional[str] 
         "attention": sum(item["status"] in ("failed", "partial", "review", "error") for item in all_items),
         "today": sum(str(item.get("created_at") or "").startswith(today) for item in all_items),
     }
-    filtered = _filter_run_tasks(all_items, status=status, q=q)
+    filtered = _filter_run_tasks(all_items, status=status, q=q, kind=kind)
     total = len(filtered)
     pages = max(1, (total + page_size - 1) // page_size)
     page = min(page, pages)
