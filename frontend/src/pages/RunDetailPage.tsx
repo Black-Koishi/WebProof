@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Input, Modal } from 'antd'
-import { ArrowLeft, ArrowRight, Check, ExternalLink, FileText, RotateCcw, Square, X } from 'lucide-react'
+import { ArrowLeft, Check, ExternalLink, FileText, RotateCcw, Square, X } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AgentResult, api, PlanStep, Run, TestCaseDetail } from '../api'
 import { BackButton, Breadcrumbs, ErrorBanner } from '../components/Page'
@@ -93,22 +93,6 @@ export default function RunDetailPage({ context }: { context: 'project' | 'cente
   // 判定完成后的底部操作：直接回测试用例列表，层级不加深
   const backToList = () => {
     navigate(context === 'project' ? `/projects/${projectId}` : `/run-center/${taskRef}`)
-  }
-
-  // 继续复核：跳到下一个待复核的运行详情页
-  const goNextReview = async () => {
-    try {
-      const reviews = await api.listRuns(undefined, 'review')
-      const next = reviews.find((item) => item.id < runId)
-      if (!next) {
-        Modal.info({ title: '没有更多待复核', content: '所有待复核的运行都已处理完成。' })
-        return
-      }
-      const ref = next.batch_id ? `task-${next.batch_id}` : `run-${next.id}`
-      navigate(context === 'project'
-        ? `/projects/${next.project_id}/tasks/${ref}/runs/${next.id}`
-        : `/run-center/${ref}/runs/${next.id}`)
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
 
   if (!run && !error) return <div className="panel loading-panel">加载中…</div>
@@ -206,7 +190,6 @@ export default function RunDetailPage({ context }: { context: 'project' | 'cente
                   {run.manual_review && (
                     <div className="review-actions">
                       <button type="button" className="button review-back" onClick={backToList}><ArrowLeft size={14} /> 返回测试列表</button>
-                      <button type="button" className="button review-next" onClick={goNextReview}>继续复核下一个 <ArrowRight size={14} /></button>
                     </div>
                   )}
                 </div>
