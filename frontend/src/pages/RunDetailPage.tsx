@@ -90,16 +90,17 @@ export default function RunDetailPage({ context }: { context: 'project' | 'cente
     finally { setReviewing(false) }
   }
 
-  // 判定完成后的底部操作：按进入来源返回对应页面，层级不加深
+  // 判定完成后的底部操作：与左上角返回按钮一致——返回上一个页面
   const backToList = () => {
+    const index = Number(window.history.state?.idx ?? 0)
+    if (index > 0) { navigate(-1); return }
+    // 无历史（如刷新后）时按来源回退，避免返回不了
     if (context === 'project') {
       navigate(`/projects/${projectId}`)
       return
     }
-    // 从批量任务页（运行批次）进入 → 回该任务页；legacy 单次/列表进入 → 回运行中心
     const ref = params.taskRef ?? taskRef
-    if (ref && ref.startsWith('task-')) navigate(`/run-center/${ref}`)
-    else navigate('/run-center')
+    navigate(ref && ref.startsWith('task-') ? `/run-center/${ref}` : '/run-center')
   }
 
   if (!run && !error) return <div className="panel loading-panel">加载中…</div>
@@ -196,7 +197,7 @@ export default function RunDetailPage({ context }: { context: 'project' | 'cente
                   {run.tc_snapshot && <div className="snapshot-note">运行快照 · 测试 v{run.tc_snapshot.revision} · {run.tc_snapshot.max_steps} 步 · {Math.round(run.tc_snapshot.timeout / 60)} 分钟</div>}
                   {run.manual_review && (
                     <div className="review-actions">
-                      <button type="button" className="button review-back" onClick={backToList}><ArrowLeft size={14} /> {context === 'project' ? '返回测试列表' : (params.taskRef ?? taskRef ?? '').startsWith('task-') ? '返回运行批次' : '返回运行中心'}</button>
+                      <button type="button" className="button review-back" onClick={backToList}><ArrowLeft size={14} /> 返回上一页</button>
                     </div>
                   )}
                 </div>
