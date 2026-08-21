@@ -278,15 +278,17 @@ def evaluate_semantic(
     facts: list,
     assertion_context: str = "",
     plan_progress=None,
+    execution_trace: str = "",
     telemetry_sink=None,
 ) -> SemanticJudgment:
-    """Fresh semantic context: goal + deterministic checks + resolved facts only."""
+    """Fresh semantic context: goal + deterministic checks + resolved facts + execution record."""
     fact_payload = [item.model_dump(mode="json") if hasattr(item, "model_dump") else item for item in facts]
+    trace_text = f"\n\n执行过程（系统运行记录）：\n{execution_trace}" if execution_trace else ""
     result = invoke_structured(get_llm(), SemanticJudgment, [
         SystemMessage(content=SEMANTIC_JUDGE_PROMPT),
         HumanMessage(content=(
             f"测试目标：{goal}\n确定性校验：{assertion_context}\n"
-            f"系统解析事实：{json.dumps(fact_payload, ensure_ascii=False)}"
+            f"系统解析事实：{json.dumps(fact_payload, ensure_ascii=False)}{trace_text}"
         )),
     ])
     if telemetry_sink is not None:

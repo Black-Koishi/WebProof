@@ -1,10 +1,10 @@
 import unittest
 
 from backend.domain.contracts import EvidenceRef, PageElement, PageSnapshot, PlanStep
-from backend.domain.state import AgentState
+from backend.domain.state import AgentState, RunStep
 from backend.reasoning.evidence import EvidenceLedger
 from backend.reasoning.judgment import SemanticJudgment, VerdictEngine, VisualJudgment
-from backend.services.evaluation import FinalGateMixin
+from backend.services.evaluation import FinalGateMixin, _execution_trace
 
 
 class EvidenceLedgerTest(unittest.TestCase):
@@ -176,6 +176,34 @@ class VerdictEngineTest(unittest.TestCase):
             action_agrees=True,
         )
         self.assertEqual(too_low.status, "review")
+
+
+class ExecutionTraceTest(unittest.TestCase):
+    def test_trace_describes_actions_without_agent_claim(self):
+        state = AgentState(goal="查找深层目标")
+        state.action_history = [
+            RunStep(seq=1, action="scroll", element_id=None, text="down", url="https://a.test/", status="ok", reason="向下滚动查看"),
+            RunStep(seq=2, action="scroll", element_id=None, text=None, url="https://a.test/", status="ok", reason="继续定位"),
+            RunStep(seq=3, action="finish", element_id=None, text=None, url="https://a.test/", status="ok", reason="目标已找到", completion_claim="achieved"),
+        ]
+        trace = _execution_trace(state)
+        self.assertIn("1. 滚动（down）", trace)
+        self.assertIn("2. 滚动（继续定位）", trace)
+        # finish 步只出现动作，不携带 Agent 的完成声明（独立判断不被锚定）
+        self.assertIn("3. 结束", trace)
+        self.assertNotIn("目标已找到", trace)
+        self.assertNotIn("achieved", trace)
+
+    def test_trace_marks_retries_and_condenses_long_runs(self):
+        state = AgentState(goal="g")
+        state.action_history = [
+            RunStep(seq=i, action="click", element_id=None, text=None, url="https://a.test/", status="retried" if i == 3 else "ok")
+            for i in range(1, 61)
+        ]
+        trace = _execution_trace(state)
+        self.assertIn("3. 点击 ↻", trace)
+        self.assertIn("中间省略", trace)
+        self.assertLess(len(trace), 3000)
 
 
 class IndependentFinalGateTest(unittest.TestCase):

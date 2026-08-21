@@ -5,6 +5,49 @@ from backend.domain.state import AgentState
 from backend.reasoning.evidence import EvidenceLedger
 from backend.reasoning.judgment import SemanticJudgment, VerdictEngine, VisualJudgment
 
+# 判断用执行过程摘要的动作中文名（仅展示，不携带 Agent 的结论性声明）
+_ACTION_NAMES = {
+    "navigate": "打开页面", "click": "点击", "click_at": "点击坐标", "input": "输入",
+    "press": "按键", "hover": "悬停", "dblclick": "双击", "select": "选择", "upload": "上传",
+    "drag": "拖动", "drag_path": "路径拖动", "scroll": "滚动", "wait": "等待", "finish": "结束",
+}
+
+
+def _execution_trace(state: AgentState, max_steps: int = 40) -> str:
+    """从不可变动作记录生成最终判断可见的执行过程摘要。
+
+    只描述客观发生的动作（做什么、附注、页面 URL 变化），
+    不含 Agent 的结论性声明（finish 的理由/verdict），保持独立判断。
+    """
+    steps = state.action_history
+    if not steps:
+        return ""
+    if len(steps) > max_steps:
+        half = max_steps // 2
+        head, tail = steps[:half], steps[-half:]
+        skipped = len(steps) - len(head) - len(tail)
+        shown: list = [*head, None, *tail]
+    else:
+        shown = list(steps)
+    lines = []
+    last_url = ""
+    for step in shown:
+        if step is None:
+            lines.append(f"…中间省略 {skipped} 步…")
+            continue
+        action = _ACTION_NAMES.get(step.action, step.action)
+        note = ""
+        if step.action != "finish":
+            note = step.text or step.reason or ""
+        suffix = f"（{note}）" if note else ""
+        retry = " ↻" if step.status == "retried" else ""
+        line = f"{step.seq}. {action}{suffix}{retry}"
+        if step.url and step.url != last_url:
+            line += f" → {step.url}"
+            last_url = step.url
+        lines.append(line)
+    return "；".join(lines)
+
 
 class FinalGateMixin:
     """Final result is decided independently from the action planner."""
@@ -64,6 +107,7 @@ class FinalGateMixin:
                         facts=resolution.facts,
                         assertion_context=assertion_context,
                         plan_progress=state.plan_progress,
+                        execution_trace=_execution_trace(state),
                         telemetry_sink=record_agent_telemetry,
                     )
                 finally:
