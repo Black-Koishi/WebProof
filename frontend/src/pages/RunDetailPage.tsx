@@ -160,7 +160,7 @@ export default function RunDetailPage({ context }: { context: 'project' | 'cente
             </div>
 
             <div className="run-column panel judgment-column">
-              <div className="column-title">{isActive ? 'AI 当前判断' : run.status === 'review' ? '人工复核' : '最终判断'} <JudgmentStatus run={run} active={isActive} /></div>
+              <div className="column-title"><span>{isActive ? 'AI 当前判断' : run.status === 'review' ? '人工复核' : '最终判断'}{run.status === 'running' && run.phase === 'verifying' && <span className="final-review-hint"><span className="spinner" />正在做最终审核…</span>}</span><JudgmentStatus run={run} active={isActive} /></div>
               {isActive ? (
                 <div className="judgment-body">
                   <div className="judgment-summary is-running">{step?.semantic?.state_summary || step?.reason || (run.phase === 'queued' ? '等待执行资源' : '正在分析当前页面')}</div>

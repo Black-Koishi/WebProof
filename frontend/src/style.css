@@ -371,6 +371,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .run-workspace { display: grid; grid-template-columns: 285px minmax(420px, 1fr) 320px; gap: 13px; align-items: stretch; min-height: 570px; }
 .run-column { min-width: 0; overflow: hidden; }
 .column-title { min-height: 43px; padding: 0 13px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); color: #ccd6e2; font-size: 12px; font-weight: 660; }
+.final-review-hint { margin-left: 10px; display: inline-flex; align-items: center; gap: 6px; color: var(--amber); font-size: 11px; font-weight: 600; }
 .step-list { max-height: 525px; padding: 6px; overflow-y: auto; }
 .step-row { width: 100%; min-height: 54px; padding: 7px; display: grid; grid-template-columns: 24px minmax(0,1fr) 20px; align-items: center; gap: 7px; border: 1px solid transparent; border-radius: 7px; color: inherit; background: transparent; cursor: pointer; text-align: left; }
 .step-row:hover { background: rgba(109,136,170,.06); }
