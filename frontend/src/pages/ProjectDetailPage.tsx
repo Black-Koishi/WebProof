@@ -286,7 +286,7 @@ export default function ProjectDetailPage() {
           </section>
 
           {editingProject && <ProjectFormModal existing={project} onCancel={() => setEditingProject(false)} onSaved={() => { setEditingProject(false); load() }} onArchived={() => navigate('/projects')} />}
-          {editingTest !== undefined && <TestCaseForm projectId={projectId} baseUrl={project.base_url} existing={editingTest} onCancel={() => setEditingTest(undefined)} onSaved={(test) => { setEditingTest(undefined); load(); openTestDetail(test.id) }} onArchived={() => { setEditingTest(undefined); load() }} />}
+          {editingTest !== undefined && <TestCaseForm projectId={projectId} baseUrl={project.base_url} existing={editingTest} onCancel={() => setEditingTest(undefined)} onSaved={() => { setEditingTest(undefined); load() }} onArchived={() => { setEditingTest(undefined); load() }} />}
           {routeTestId != null && Number.isFinite(routeTestId) && <TestDetailModal projectId={projectId} testId={routeTestId} onClose={closeTestDetail} onChanged={load} onNavigateTest={(testId) => navigate(`/projects/${projectId}/tests/${testId}`, { replace: true, state: location.state })} />}
           {runTests && <RunTaskDialog projectId={projectId} tests={runTests} defaultName={runName} onCancel={() => { setRunTests(null); setRunName(undefined); sessionStorage.removeItem('pendingRunDraft') }} onCreated={(ref) => navigate(`/projects/${projectId}/tasks/${ref}`)} />}
         </>
