@@ -412,8 +412,13 @@ export const api = {
   },
   cancelRunTask: (ref: string) => request<{ ref: string; status: string }>(`/run-tasks/${ref}/cancel`, json('POST')),
 
-  listRuns: (testCaseId?: number) =>
-    request<RunListItem[]>(`/runs${testCaseId != null ? `?test_case_id=${testCaseId}` : ''}`),
+  listRuns: (testCaseId?: number, status?: string) => {
+    const search = new URLSearchParams()
+    if (testCaseId != null) search.set('test_case_id', String(testCaseId))
+    if (status) search.set('status', status)
+    const qs = search.toString()
+    return request<RunListItem[]>(`/runs${qs ? `?${qs}` : ''}`)
+  },
   listRunsPage: (params: { page: number; pageSize: number; testCaseId?: number }) => {
     const search = new URLSearchParams({ page: String(params.page), page_size: String(params.pageSize) })
     if (params.testCaseId != null) search.set('test_case_id', String(params.testCaseId))

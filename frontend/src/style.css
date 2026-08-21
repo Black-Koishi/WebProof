@@ -108,6 +108,8 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .button.solid-danger:hover { background: #a85a5a; }
 .button.review-pass { flex: 1; color: #e9f8ee; background: #46795a; }
 .button.review-fail { flex: 1; color: #fff0f0; background: #915050; }
+.button.review-back { flex: 1; color: #d6dee9; background: #2a3d54; }
+.button.review-next { flex: 1; color: #eef1ff; background: #4a5ea8; }
 .button:disabled, .text-button:disabled { opacity: .45; cursor: default; }
 .text-button { padding: 4px 2px; display: inline-flex; align-items: center; gap: 6px; color: #93a8c0; background: transparent; font-size: 12px; }
 .text-button:hover { color: #d4dfeb; }
