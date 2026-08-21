@@ -90,9 +90,9 @@ export default function RunDetailPage({ context }: { context: 'project' | 'cente
     finally { setReviewing(false) }
   }
 
-  // 判定完成后的底部操作：直接回测试用例列表，层级不加深
+  // 判定完成后的底部操作：按进入来源直接返回对应列表，层级不加深
   const backToList = () => {
-    navigate(context === 'project' ? `/projects/${projectId}` : `/run-center/${taskRef}`)
+    navigate(context === 'project' ? `/projects/${projectId}` : '/run-center')
   }
 
   if (!run && !error) return <div className="panel loading-panel">加载中…</div>
@@ -189,7 +189,7 @@ export default function RunDetailPage({ context }: { context: 'project' | 'cente
                   {run.tc_snapshot && <div className="snapshot-note">运行快照 · 测试 v{run.tc_snapshot.revision} · {run.tc_snapshot.max_steps} 步 · {Math.round(run.tc_snapshot.timeout / 60)} 分钟</div>}
                   {run.manual_review && (
                     <div className="review-actions">
-                      <button type="button" className="button review-back" onClick={backToList}><ArrowLeft size={14} /> 返回测试列表</button>
+                      <button type="button" className="button review-back" onClick={backToList}><ArrowLeft size={14} /> {context === 'project' ? '返回测试列表' : '返回运行中心'}</button>
                     </div>
                   )}
                 </div>
