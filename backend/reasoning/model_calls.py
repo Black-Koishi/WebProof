@@ -144,7 +144,7 @@ def clear_structured_output_cache() -> None:
 def _model_key(llm) -> tuple[str, str, str]:
     return (
         type(llm).__name__,
-        str(getattr(llm, "openai_api_base", "") or "").rstrip("/"),
+        str(getattr(llm, "openai_api_base", "") or getattr(llm, "anthropic_api_url", "") or "").rstrip("/"),
         str(getattr(llm, "model_name", "") or ""),
     )
 
@@ -152,10 +152,15 @@ def _model_key(llm) -> tuple[str, str, str]:
 def _candidate_methods(llm) -> list[str]:
     key = _model_key(llm)
     base_url = key[1].casefold()
-    # DeepSeek supports ``json_object`` but not OpenAI's newer ``json_schema``
-    # response type. Its thinking mode can also reject forced ``tool_choice``,
-    # so JSON mode is the most compatible first choice for this provider.
-    if "api.deepseek.com" in base_url:
+    client_kind = key[0].casefold()
+    if "anthropic" in client_kind or "anthropic.com" in base_url:
+        # Anthropic 原生接口没有 OpenAI 的 response_format：只支持 tool calling
+        # 方式的结构化输出（langchain 用 function_calling 实现）。
+        methods = ["function_calling", "json_schema", "json_mode"]
+    elif "api.deepseek.com" in base_url:
+        # DeepSeek supports ``json_object`` but not OpenAI's newer ``json_schema``
+        # response type. Its thinking mode can also reject forced ``tool_choice``,
+        # so JSON mode is the most compatible first choice for this provider.
         methods = ["json_mode", "function_calling", "json_schema"]
     else:
         methods = ["json_schema", "function_calling", "json_mode"]

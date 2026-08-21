@@ -33,8 +33,12 @@ def _parse_json_response(content: str) -> dict | list:
 
 
 def get_llm():
-    """按本地设置创建（并缓存）Agent LLM；数据库配置优先、环境变量回退。"""
-    from backend.services.settings_service import get_effective_config
+    """按本地设置创建（并缓存）Agent LLM；数据库配置优先、环境变量回退。
+
+    客户端按 base_url 自动选择：Anthropic 原生接口用 ChatAnthropic，
+    其余（DeepSeek/硅基流动等 OpenAI 兼容）用 ChatOpenAI。
+    """
+    from backend.services.settings_service import build_client, get_effective_config
     cfg = get_effective_config("agent")
     model = cfg.get("model_name") or ""
     base_url = cfg.get("base_url") or None
@@ -43,12 +47,9 @@ def get_llm():
         raise RuntimeError("Agent 模型尚未配置")
     key = (model, base_url, api_key)
     if key not in _llm_cache:
-        _llm_cache[key] = ChatOpenAI(
-            model=model,
+        _llm_cache[key] = build_client(
+            "agent", model_name=model, base_url=base_url or "",
             api_key=api_key,
-            base_url=base_url,
-            request_timeout=60.0,
-            max_retries=0,
         )
     return _llm_cache[key]
 

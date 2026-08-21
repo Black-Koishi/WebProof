@@ -121,6 +121,39 @@ def _friendly_error(exc: Exception) -> str:
     return f"{type(exc).__name__} · {text[:160]}"
 
 
+def _is_anthropic(base_url: str) -> bool:
+    """按 base_url 判断是否为 Anthropic 原生接口（/v1/messages 格式，非 OpenAI 兼容）。"""
+    url = (base_url or "").casefold()
+    return "anthropic.com" in url or "anthropic" in url
+
+
+def build_client(kind: str, *, model_name: str, base_url: str, api_key: str,
+                 request_timeout: float = 60.0, max_retries: int = 0):
+    """按 base_url 自动选择客户端：Anthropic 原生接口用 ChatAnthropic，其余用 ChatOpenAI。
+
+    Agent 模型设置里填 Anthropic 的 base_url（如 https://api.anthropic.com）时，
+    自动走 Anthropic 的 messages 格式；填 OpenAI 兼容地址（DeepSeek/硅基流动等）
+    时走 OpenAI 格式。
+    """
+    base_url = (base_url or "").strip()
+    if kind == "agent" and _is_anthropic(base_url):
+        from langchain_anthropic import ChatAnthropic
+        return ChatAnthropic(
+            model=model_name,
+            api_key=api_key,
+            anthropic_api_url=base_url or None,
+            request_timeout=request_timeout,
+            max_retries=max_retries,
+        )
+    return ChatOpenAI(
+        model=model_name,
+        api_key=api_key,
+        base_url=base_url or None,
+        request_timeout=request_timeout,
+        max_retries=max_retries,
+    )
+
+
 def test_connection(kind: str, *, enabled: bool, model_name: str, base_url: str,
                     api_key: str = "") -> dict:
     """测试候选配置；成功配置只在本进程中登记，供紧接着的保存请求核验。"""
@@ -132,12 +165,12 @@ def test_connection(kind: str, *, enabled: bool, model_name: str, base_url: str,
     if not candidate["model_name"] or not candidate["api_key"]:
         return {"ok": False, "message": "模型名称和 API 密钥不能为空"}
     try:
-        client = ChatOpenAI(
-            model=candidate["model_name"],
+        client = build_client(
+            kind,
+            model_name=candidate["model_name"],
+            base_url=candidate["base_url"],
             api_key=candidate["api_key"],
-            base_url=candidate["base_url"] or None,
             request_timeout=30.0,
-            max_retries=0,
         )
         # 连接测试必须覆盖真实运行的关键能力。普通文本回复成功并不代表
         # Agent 的 Action 结构化决策可用（这正是批量任务曾全部 400 的原因）。
