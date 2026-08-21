@@ -1,275 +1,119 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Button, Input, Modal, Table } from 'antd'
-import type { ColumnsType } from 'antd/es/table'
-import { api, ProjectOverview } from '../api'
-import BatchFormDialog from '../components/BatchFormDialog'
-import StatusBadge from '../components/StatusBadge'
-import TestCaseForm from '../components/TestCaseForm'
+import { Dropdown, Input, Modal } from 'antd'
+import { ArchiveRestore, FolderKanban, MoreHorizontal, Plus, Search } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { api, ProjectSummary } from '../api'
+import { Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
+import ProjectFormModal from '../components/ProjectFormModal'
+import { relativeTime } from '../utils'
 
-type TcRow = ProjectOverview['test_cases'][number]
+type View = 'all' | 'attention' | 'running' | 'archived'
 
-/** 通过率百分比颜色：高绿 / 中黄 / 低红 */
-function rateColor(pct: number): string {
-  if (pct >= 80) return 'var(--green)'
-  if (pct >= 50) return 'var(--amber)'
-  return 'var(--red)'
-}
-
-/** 项目模块：左侧项目列表（名称+通过率），右侧选中项目详情（信息+统计+用例） */
 export default function ProjectsPage() {
   const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const [projects, setProjects] = useState<ProjectOverview[]>([])
+  const [view, setView] = useState<View>('all')
+  const [query, setQuery] = useState('')
+  const [projects, setProjects] = useState<ProjectSummary[]>([])
+  const [editing, setEditing] = useState<ProjectSummary | null | undefined>(undefined)
   const [error, setError] = useState('')
-  const [selectedId, setSelectedId] = useState<number | null>(() => {
-    const p = searchParams.get('project')
-    return p ? Number(p) : null
-  })
-  const [showForm, setShowForm] = useState(false)
-  const [name, setName] = useState('')
-  const [desc, setDesc] = useState('')
-  const [baseUrl, setBaseUrl] = useState('http://localhost:8000')
-  const [saving, setSaving] = useState(false)
-  const [showTestCaseForm, setShowTestCaseForm] = useState(false)
-  const [selected, setSelected] = useState<Set<number>>(new Set())
-  const [showBatchForm, setShowBatchForm] = useState(false)
+  const [loading, setLoading] = useState(true)
 
-  const refresh = async () => {
+  const load = async () => {
+    setLoading(true)
     try {
-      const list = await api.listProjects()
-      const overs = await Promise.all(list.map((p) => api.getProjectOverview(p.id).catch(() => null)))
-      setProjects(overs.filter((o): o is ProjectOverview => o != null))
+      setProjects(await api.listProjects(view === 'archived' ? 'archived' : 'active'))
+      setError('')
     } catch (e) {
-      setError(String(e))
-    }
-  }
-
-  useEffect(() => {
-    refresh()
-    const timer = setInterval(refresh, 5000)
-    return () => clearInterval(timer)
-  }, [])
-
-  // 默认选中第一个项目
-  useEffect(() => {
-    if (selectedId == null && projects.length > 0) {
-      setSelectedId(projects[0].id)
-    }
-  }, [projects, selectedId])
-
-  // 复跑入口：?rerun=<batchId> → 切到该批次项目并预勾选未通过用例
-  useEffect(() => {
-    const rerun = searchParams.get('rerun')
-    if (!rerun) return
-    api.getBatch(Number(rerun)).then((b) => {
-      setSelectedId(b.project_id)
-      setSearchParams({ project: String(b.project_id) })
-      const ids = b.runs
-        .filter((r) => r.status === 'failed' || r.status === 'review')
-        .map((r) => r.test_case_id)
-      setSelected(new Set(ids))
-      setShowBatchForm(true)
-    }).catch(() => {})
-  }, [searchParams])
-
-  const selectProject = (id: number) => {
-    setSelectedId(id)
-    setSearchParams({ project: String(id) })
-  }
-
-  const createProject = async () => {
-    if (!name.trim()) return
-    setSaving(true)
-    try {
-      const p = await api.createProject(name.trim(), baseUrl.trim(), desc.trim())
-      setName('')
-      setDesc('')
-      setShowForm(false)
-      await refresh()
-      selectProject(p.id)
-    } catch (e) {
-      setError(String(e))
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setSaving(false)
+      setLoading(false)
     }
   }
 
-  const selectedProject = projects.find((p) => p.id === selectedId) ?? null
-  const pct = selectedProject && selectedProject.runs_total > 0
-    ? Math.round((selectedProject.runs_passed / selectedProject.runs_total) * 100)
-    : 0
+  useEffect(() => { load() }, [view === 'archived'])
 
-  const columns: ColumnsType<TcRow> = [
-    {
-      title: 'ID', dataIndex: 'id', width: 70,
-      render: (id: number) => <span className="mono muted">#{id}</span>,
-    },
-    {
-      title: '名称', dataIndex: 'name', width: 120, ellipsis: true,
-      render: (n: string) => <span>{n}</span>,
-    },
-    {
-      title: '目标', dataIndex: 'goal', width: 200, ellipsis: true,
-      render: (g: string) => <span className="muted" style={{ fontSize: 12 }}>{g}</span>,
-    },
-    {
-      title: 'start_url', dataIndex: 'start_url', width: 150, ellipsis: true,
-      render: (u: string) => <span className="muted mono" style={{ fontSize: 12 }}>{u || '（根）'}</span>,
-    },
-    {
-      title: '最近状态', dataIndex: 'latest_status', width: 110,
-      render: (s: string | null) => (s ? <StatusBadge status={s} /> : <span className="muted">·</span>),
-    },
-  ]
+  const visible = projects.filter((project) => {
+    if (view === 'attention' && project.failed_count + project.review_count === 0) return false
+    if (view === 'running' && project.running_count === 0) return false
+    const needle = query.trim().toLowerCase()
+    return !needle || `${project.name} ${project.base_url}`.toLowerCase().includes(needle)
+  })
+  const runningCount = projects.filter((project) => project.running_count > 0).length
+  const attentionCount = projects.filter((project) => project.failed_count + project.review_count > 0).length
+
+  const archive = (project: ProjectSummary) => {
+    Modal.confirm({
+      title: `归档“${project.name}”？`,
+      content: '项目和测试会从日常列表隐藏，历史运行仍会保留。',
+      okText: '确认归档', cancelText: '取消', okButtonProps: { danger: true },
+      onOk: async () => { await api.archiveProject(project.id); await load() },
+    })
+  }
+
+  const restore = async (project: ProjectSummary) => {
+    try { await api.restoreProject(project.id); await load() }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+  }
 
   return (
-    <div className="page-fill">
-      <div className="page-head">
-        <h1 style={{ margin: 0 }}>项目</h1>
-        <Button type="primary" onClick={() => setShowForm(true)}>+ New Project</Button>
-      </div>
+    <div className="page projects-page">
+      <Breadcrumbs items={[{ label: '项目管理' }]} />
+      <header className="page-header">
+        <div><h1>全部项目</h1><p>{projects.length} 个项目 · {runningCount} 个运行中 · {attentionCount} 个需要关注</p></div>
+        <button type="button" className="button subdued-primary" onClick={() => setEditing(null)}><Plus size={16} /> 新建项目</button>
+      </header>
+      {error && <ErrorBanner message={error} />}
 
-      {error && <div className="card" style={{ color: 'var(--red)' }}>{error}</div>}
-
-      <Modal
-        title="新建项目（被测试的网站）"
-        open={showForm}
-        onOk={createProject}
-        onCancel={() => setShowForm(false)}
-        okText={saving ? '创建中…' : '保存'}
-        cancelText="取消"
-        confirmLoading={saving}
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div>
-            <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>项目名 *</div>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="如：逐浪 / Demo Shop" />
+      <section className="panel list-panel">
+        <div className="list-toolbar">
+          <div className="filter-pills">
+            {(['all', 'attention', 'running', 'archived'] as View[]).map((value) => <button type="button" key={value} className={view === value ? 'active' : ''} onClick={() => setView(value)}>{value === 'all' ? '全部' : value === 'attention' ? `需关注 ${attentionCount}` : value === 'running' ? `运行中 ${runningCount}` : '已归档'}</button>)}
           </div>
-          <div>
-            <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>描述</div>
-            <Input.TextArea value={desc} onChange={(e) => setDesc(e.target.value)} rows={2} placeholder="项目用途 / 被测系统说明（可选）" />
-          </div>
-          <div>
-            <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>网站地址</div>
-            <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://localhost:8000" />
-          </div>
+          <Input className="table-search wide" prefix={<Search size={14} />} placeholder="搜索项目" value={query} onChange={(event) => setQuery(event.target.value)} allowClear />
         </div>
-      </Modal>
-
-      <div className="projects-layout">
-        {/* 左侧：项目列表 */}
-        <div className="card proj-list">
-          <h3 style={{ margin: '0 0 8px', fontSize: 13 }}>项目（{projects.length}）</h3>
-          <div className="proj-list-scroll">
-            {projects.length === 0 && <div className="muted" style={{ fontSize: 12 }}>还没有项目，点上方 + New Project</div>}
-            {projects.map((p) => {
-              const rate = p.runs_total > 0 ? Math.round((p.runs_passed / p.runs_total) * 100) : null
-              return (
-                <div
-                  key={p.id}
-                  className={`proj-item ${p.id === selectedId ? 'active' : ''}`}
-                  onClick={() => selectProject(p.id)}
-                >
-                  <span className="grow" style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {p.name}
-                  </span>
-                  {rate == null ? (
-                    <span className="muted" style={{ fontSize: 12 }}>—</span>
-                  ) : (
-                    <span style={{ fontSize: 13, fontWeight: 700, color: rateColor(rate) }}>{rate}%</span>
-                  )}
-                </div>
-              )
-            })}
+        {visible.length ? (
+          <div className="data-table-wrap">
+            <table className="data-table project-table">
+              <thead><tr><th>项目</th><th>测试</th><th>最近结果</th><th>当前状态</th><th className="align-right">操作</th></tr></thead>
+              <tbody>{visible.map((project) => (
+                <tr key={project.id} onClick={() => navigate(`/projects/${project.id}`)}>
+                  <td><strong>{project.name}</strong><small className="url-text" title={project.base_url}>{project.base_url.replace(/^https?:\/\//, '')}</small></td>
+                  <td><strong>{project.test_count}</strong><small>个测试用例</small></td>
+                  <td>
+                    {project.test_count ? <><div className="result-inline"><span className="passed">{project.passed_count} 通过</span><span className="failed">{project.failed_count} 失败</span><span className="review">{project.review_count} 复核</span></div><small>{relativeTime(project.latest_run_at)}</small></> : <span className="muted">—</span>}
+                  </td>
+                  <td>{project.archived_at ? <span className="badge cancelled">已归档</span> : project.running_count ? <span className="badge running"><i className="spinner" />运行中</span> : project.failed_count || project.review_count ? <span className="badge review">需关注</span> : project.test_count ? <span className="badge passed">正常</span> : <span className="muted">未配置</span>}</td>
+                  <td className="align-right" onClick={(event) => event.stopPropagation()}>
+                    <Dropdown
+                      trigger={['click']}
+                      menu={{ items: view === 'archived' ? [
+                        { key: 'restore', label: '恢复项目', icon: <ArchiveRestore size={14} />, onClick: () => restore(project) },
+                      ] : [
+                        { key: 'edit', label: '编辑项目', onClick: () => setEditing(project) },
+                        { key: 'archive', label: '归档项目', danger: true, onClick: () => archive(project) },
+                      ] }}
+                    >
+                      <button type="button" className="icon-button" aria-label={`${project.name}的更多操作`}><MoreHorizontal size={17} /></button>
+                    </Dropdown>
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
           </div>
-        </div>
+        ) : !loading && (
+          <EmptyState
+            icon={view === 'all' ? <Plus size={28} /> : <FolderKanban size={28} />}
+            title={projects.length ? '没有符合条件的项目' : view === 'archived' ? '没有已归档项目' : '还没有项目'}
+          />
+        )}
+      </section>
 
-        {/* 右侧：选中项目详情 */}
-        <div className="proj-detail">
-          {selectedProject ? (
-            <>
-              <div className="card">
-                <div className="row" style={{ marginBottom: 8 }}>
-                  <h2 style={{ margin: 0 }}>{selectedProject.name}</h2>
-                  <span style={{ fontSize: 16, fontWeight: 700, color: rateColor(pct) }}>{pct}%</span>
-                </div>
-                {selectedProject.description && (
-                  <div className="muted" style={{ fontSize: 13, marginBottom: 4 }}>{selectedProject.description}</div>
-                )}
-                <div className="muted mono" style={{ fontSize: 12, marginBottom: 8 }}>{selectedProject.base_url}</div>
-                <div className="row" style={{ gap: 16, fontSize: 13 }}>
-                  <span className="muted">用例 {selectedProject.test_cases.length}</span>
-                  <span style={{ color: 'var(--green)' }}>通过 {selectedProject.runs_passed}</span>
-                  <span style={{ color: 'var(--red)' }}>失败 {selectedProject.runs_failed}</span>
-                  <span style={{ color: 'var(--amber)' }}>待复核 {selectedProject.runs_review}</span>
-                </div>
-              </div>
-
-              <div className="page-head" style={{ marginBottom: 8 }}>
-                <h3 style={{ margin: 0, fontSize: 14 }}>测试用例</h3>
-                <div className="grow" />
-                {selected.size > 0 && (
-                  <Button type="primary" onClick={() => setShowBatchForm(true)}>
-                    ▶ 运行选中 ({selected.size})
-                  </Button>
-                )}
-                <Button onClick={() => setShowTestCaseForm(true)}>+ New Test</Button>
-              </div>
-
-              <div className="table-wrap">
-                <Table
-                  columns={columns}
-                  dataSource={selectedProject.test_cases}
-                  rowKey="id"
-                  size="middle"
-                  pagination={false}
-                  sticky
-                  locale={{ emptyText: '还没有测试，点上方 + New Test 创建' }}
-                  rowSelection={{
-                    selectedRowKeys: [...selected],
-                    onChange: (keys) => setSelected(new Set(keys as number[])),
-                  }}
-                  onRow={(tc) => ({
-                    onClick: (e) => {
-                      if ((e.target as HTMLElement).closest('.ant-table-selection-column')) return
-                      navigate(`/projects/${selectedProject.id}/tests/${tc.id}`)
-                    },
-                    style: { cursor: 'pointer' },
-                  })}
-                />
-              </div>
-            </>
-          ) : (
-            <div className="card muted">选择左侧项目查看详情</div>
-          )}
-        </div>
-      </div>
-
-      {showTestCaseForm && selectedProject && (
-        <TestCaseForm
-          projectId={selectedProject.id}
-          onCancel={() => setShowTestCaseForm(false)}
-          onCreated={(tcId) => {
-            setShowTestCaseForm(false)
-            refresh()
-            navigate(`/projects/${selectedProject.id}/tests/${tcId}`)
-          }}
-        />
-      )}
-
-      {showBatchForm && selectedProject && (
-        <BatchFormDialog
-          projectId={selectedProject.id}
-          testCases={selectedProject.test_cases
-            .filter((tc) => selected.has(tc.id))
-            .map((tc) => ({ id: tc.id, name: tc.name, timeout: tc.timeout, max_steps: tc.max_steps }))}
-          onCreated={(bid) => {
-            setShowBatchForm(false)
-            setSelected(new Set())
-            navigate(`/batches/${bid}`)
-          }}
-          onCancel={() => setShowBatchForm(false)}
+      {editing !== undefined && (
+        <ProjectFormModal
+          existing={editing}
+          onCancel={() => setEditing(undefined)}
+          onSaved={(project) => { setEditing(undefined); load(); navigate(`/projects/${project.id}`) }}
+          onArchived={() => { setEditing(undefined); load() }}
         />
       )}
     </div>

@@ -74,6 +74,11 @@ _ENUM_JS = """
     const r = el.getBoundingClientRect();
     const visible = !!(r.width || r.height || el.getClientRects().length);
     const parent = el.closest('li, tr') || el.parentElement;
+    const cs = getComputedStyle(el);
+    const labelText = el.labels ? [...el.labels].map(x => (x.innerText || '').trim()).join(' ') : '';
+    const accessibleName = (el.getAttribute('aria-label') || labelText ||
+      el.getAttribute('alt') || el.getAttribute('title') || (el.innerText || '').trim() ||
+      el.value || el.getAttribute('placeholder') || '').slice(0, 120);
     out.push({
       index: i,
       tag: el.tagName.toLowerCase(),
@@ -84,6 +89,18 @@ _ENUM_JS = """
              (el.innerText || '').trim() || (el.textContent || '').trim() ||
              iconName(el)).slice(0, 80),
       placeholder: el.getAttribute('placeholder') || '',
+      accessible_name: accessibleName,
+      bbox: {
+        x: +r.x.toFixed(1), y: +r.y.toFixed(1),
+        width: +r.width.toFixed(1), height: +r.height.toFixed(1)
+      },
+      styles: {
+        color: cs.color,
+        background_color: cs.backgroundColor,
+        border_color: cs.borderColor,
+        display: cs.display,
+        position: cs.position
+      },
       visible: visible,
       enabled: !el.disabled,
       checked: (el.type === 'checkbox' || el.type === 'radio') ? !!el.checked : null,

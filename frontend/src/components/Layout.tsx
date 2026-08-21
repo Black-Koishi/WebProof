@@ -1,38 +1,45 @@
-import { NavLink, Outlet } from 'react-router-dom'
-import { Bot, FolderKanban, History, LayoutDashboard, ListChecks } from 'lucide-react'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 
 const NAV = [
-  { to: '/projects', label: '项目', icon: FolderKanban, end: false },
-  { to: '/dashboard', label: '仪表盘', icon: LayoutDashboard, end: true },
-  { to: '/batches', label: '运行中心', icon: ListChecks, end: false },
-  { to: '/runs', label: '历史记录', icon: History, end: false },
+  { to: '/dashboard', label: '工作台', end: false },
+  { to: '/projects', label: '项目管理', end: false },
+  { to: '/run-center', label: '运行中心', end: false },
+  { to: '/settings', label: '设置', end: false },
 ]
 
-/** 全局布局：左侧导航 + 右侧主区（路由内容经 Outlet 渲染） */
 export default function Layout() {
+  const { pathname } = useLocation()
+  const section = pathname.startsWith('/projects') ? '项目管理'
+    : pathname.startsWith('/run-center') ? '运行中心'
+      : pathname.startsWith('/settings') ? '设置' : '工作台'
+  const detail = pathname.startsWith('/projects/')
+    ? pathname.includes('/runs/') ? '运行详情' : pathname.includes('/tests/') ? '测试详情' : pathname.includes('/tasks/') ? '运行任务' : '项目详情'
+    : pathname.startsWith('/run-center/') ? pathname.includes('/runs/') ? '运行详情' : '运行任务' : ''
+
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <div className="sidebar-logo">
-          <Bot size={20} style={{ color: 'var(--violet)' }} />
-          AI Web QA
+      <header className="topbar">
+        <div className="topbar-brand">
+          <span className="brand-diamond" />
+          <strong>AI Web QA</strong>
+          <span className="topbar-divider" />
+          <span className="topbar-context">{section}{detail && <> <i>/</i> {detail}</>}</span>
         </div>
-        <nav className="sidebar-nav">
-          {NAV.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              end={n.end}
-              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-            >
-              <n.icon size={16} />
-              <span>{n.label}</span>
-            </NavLink>
-          ))}
-        </nav>
-      </aside>
-      <div className="main-area">
-        <Outlet />
+        <div className="topbar-user">QA</div>
+      </header>
+      <div className="shell-body">
+        <aside className="sidebar">
+          <nav className="sidebar-nav">
+            {NAV.map((n) => (
+              <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+                <span>{n.label}</span>
+              </NavLink>
+            ))}
+          </nav>
+        </aside>
+        <div className="app-content">
+          <main className="main-area"><Outlet /></main>
+        </div>
       </div>
     </div>
   )

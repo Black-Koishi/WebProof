@@ -117,6 +117,8 @@ class BrowserAdapter:
                 viewports_below: Math.max(0, +((total - sy - vh) / vh).toFixed(1)),
                 scrollable: total > vh + 50,
                 text_len: document.body ? document.body.innerText.length : 0,
+                canvas_count: document.querySelectorAll('canvas').length,
+                svg_count: document.querySelectorAll('svg').length,
             };
         }""".replace("__SEL__", _SEL))
         dialogs = list(self.pending_dialogs)
@@ -134,6 +136,7 @@ class BrowserAdapter:
             dialogs=dialogs,
             tabs={"total": len(pages), "current_index": current_index},
             page_info=page_info,
+            viewport=self.page.evaluate("() => ({width: window.innerWidth, height: window.innerHeight, device_scale_factor: window.devicePixelRatio || 1})"),
         )
 
     def _frame_for(self, element_id: int):
@@ -177,6 +180,12 @@ class BrowserAdapter:
             return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
         }""".replace("__SEL__", _SEL), local_id)
         self.page.mouse.click(box["x"], box["y"])
+        self._settle()
+
+    def click_at(self, x: float, y: float) -> None:
+        """Click normalized viewport coordinates from the current observation."""
+        viewport = self.page.evaluate("() => ({width: window.innerWidth, height: window.innerHeight})")
+        self.page.mouse.click(x * viewport["width"], y * viewport["height"])
         self._settle()
 
     def input(self, element_id: int, text: str) -> None:
@@ -334,6 +343,20 @@ class BrowserAdapter:
         self.page.mouse.up()
         self._settle()
 
+    def drag_path(self, points: list[dict]) -> None:
+        """Drag through a bounded normalized path emitted for one observation."""
+        viewport = self.page.evaluate("() => ({width: window.innerWidth, height: window.innerHeight})")
+        pixels = [
+            (point["x"] * viewport["width"], point["y"] * viewport["height"])
+            for point in points
+        ]
+        self.page.mouse.move(*pixels[0])
+        self.page.mouse.down()
+        for x, y in pixels[1:]:
+            self.page.mouse.move(x, y, steps=2)
+        self.page.mouse.up()
+        self._settle()
+
     def scroll(self, direction: str = "down") -> None:
         """滚动：down/up（垂直 600px）或 left/right（水平 600px，宽表格/横排内容）。"""
         amount = 600
@@ -372,9 +395,53 @@ class BrowserAdapter:
         import base64
         return base64.b64encode(self.page.screenshot(type="png")).decode()
 
+    def annotated_screenshot_base64(self) -> str:
+        """Screenshot with transient element numbers for the visual planner."""
+        import base64
+        self.page.evaluate("""(sel) => {
+            document.querySelectorAll('[data-agent-overlay]').forEach(x => x.remove());
+            const root = document.createElement('div');
+            root.dataset.agentOverlay = 'root';
+            root.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none';
+            window.__agentCollect(sel).forEach((el, index) => {
+                const r = el.getBoundingClientRect();
+                if (!r.width && !r.height) return;
+                const box = document.createElement('div');
+                box.dataset.agentOverlay = 'box';
+                box.style.cssText = `position:absolute;left:${r.x}px;top:${r.y}px;width:${r.width}px;height:${r.height}px;border:2px solid #ff3b30;box-sizing:border-box`;
+                const badge = document.createElement('span');
+                badge.textContent = String(index);
+                badge.style.cssText = 'position:absolute;left:-2px;top:-18px;background:#ff3b30;color:white;font:12px/16px sans-serif;padding:0 4px';
+                box.appendChild(badge);
+                root.appendChild(box);
+            });
+            document.documentElement.appendChild(root);
+        }""", _SEL)
+        try:
+            return base64.b64encode(self.page.screenshot(type="png")).decode()
+        finally:
+            self.page.evaluate("() => document.querySelectorAll('[data-agent-overlay]').forEach(x => x.remove())")
+
     def get_url(self) -> str:
         """返回当前页面 URL。"""
         return self.page.url
+
+    def get_benchmark_oracle(self) -> dict:
+        """Read MiniWoB's own completion signal when the environment exposes it."""
+        try:
+            value = self.page.evaluate("""() => {
+                const hasDone = typeof window.WOB_DONE_GLOBAL !== 'undefined';
+                const hasReward = typeof window.WOB_RAW_REWARD_GLOBAL !== 'undefined';
+                if (!hasDone && !hasReward) return {available: false};
+                return {
+                    available: true,
+                    done: hasDone ? Boolean(window.WOB_DONE_GLOBAL) : null,
+                    reward: hasReward ? Number(window.WOB_RAW_REWARD_GLOBAL) : null,
+                };
+            }""")
+            return value if isinstance(value, dict) else {"available": False}
+        except Exception:
+            return {"available": False}
 
     def _settle(self) -> None:
         """动作后等待页面稳定：若触发了导航（URL 变化）则等新页面 load，超时快速跳过。
@@ -406,10 +473,18 @@ class BrowserAdapter:
         except Exception:
             return False
 
-    def assert_element_visible(self, role: str, name: str) -> bool:
-        """断言：指定 role/name 的元素可见。"""
+    def assert_element_visible(self, selector: str, name: str | None = None) -> bool:
+        """断言元素可见。
+
+        新配置使用 CSS selector；保留 role/name 双参数兼容旧调用。
+        """
         try:
-            self.page.get_by_role(role, name=name).first.wait_for(state="visible", timeout=5000)
+            locator = (
+                self.page.get_by_role(selector, name=name)
+                if name is not None
+                else self.page.locator(selector)
+            )
+            locator.first.wait_for(state="visible", timeout=5000)
             return True
         except Exception:
             return False

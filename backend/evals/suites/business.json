@@ -1,0 +1,14 @@
+[
+  {"id":"local-login","suite":"business","name":"登录后进入工作台","category":"登录","start_url":"/login.html","goal":"使用页面提供的测试账号登录并进入工作台","assertions":[{"kind":"url_contains","target":"dashboard.html"}]},
+  {"id":"local-form","suite":"business","name":"提交资料表单","category":"表单","start_url":"/eval.html#form","goal":"填写姓名 Alice 和邮箱 alice@example.com，然后提交资料","assertions":[{"kind":"text_visible","target":"资料已保存：Alice"}]},
+  {"id":"local-cart","suite":"business","name":"购物车结账","category":"购物车","start_url":"/products.html","goal":"把第一个商品加入购物车并完成下单","assertions":[{"kind":"url_contains","target":"success.html"}]},
+  {"id":"local-edit-delete","suite":"business","name":"编辑并删除记录","category":"编辑删除","start_url":"/eval.html#records","goal":"把 Alpha 编辑为 Beta，然后删除 Gamma","assertions":[{"kind":"text_visible","target":"Beta"},{"kind":"element_visible","target":"#gamma-deleted"}]},
+  {"id":"local-dialog","suite":"business","name":"确认弹窗","category":"弹窗","start_url":"/eval.html#dialog","goal":"点击删除并在确认弹窗中确认","assertions":[{"kind":"text_visible","target":"已确认删除"}]},
+  {"id":"local-dynamic","suite":"business","name":"等待动态内容","category":"动态内容","start_url":"/eval.html#dynamic","goal":"加载动态内容并等待显示完成","assertions":[{"kind":"text_visible","target":"动态内容已加载"}]},
+  {"id":"local-tabs","suite":"business","name":"打开新标签页","category":"多标签页","start_url":"/eval.html#tabs","goal":"在新标签页打开详情并看到标签页验证成功","assertions":[{"kind":"text_visible","target":"新标签页验证成功"}]},
+  {"id":"local-upload","suite":"business","name":"上传文本文件","category":"文件上传","start_url":"/eval.html#upload","goal":"上传一个内容为 hello agent 的文本文件","assertions":[{"kind":"text_visible","target":"文件内容：hello agent"}]},
+  {"id":"local-canvas","suite":"business","name":"点击 Canvas 目标","category":"Canvas","start_url":"/eval.html#canvas","goal":"点击 Canvas 中的蓝色圆形","assertions":[{"kind":"text_visible","target":"Canvas 目标命中"}]},
+  {"id":"local-drag","suite":"business","name":"拖拽方块","category":"拖拽","start_url":"/eval.html#drag","goal":"把蓝色方块拖到右侧虚线目标区域","assertions":[{"kind":"text_visible","target":"拖拽成功"}]},
+  {"id":"local-color","suite":"business","name":"选择指定颜色","category":"颜色","start_url":"/eval.html#color","goal":"选择蓝色方块","assertions":[{"kind":"text_visible","target":"已选择蓝色"}]},
+  {"id":"local-slider","suite":"business","name":"调整滑块","category":"滑块","start_url":"/eval.html#slider","goal":"把滑块调整到 75","assertions":[{"kind":"text_visible","target":"滑块值：75"}]}
+]

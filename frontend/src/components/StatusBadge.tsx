@@ -1,4 +1,5 @@
 const STATUS: Record<string, { label: string; className: string }> = {
+  queued: { label: '等待中', className: 'queued' },
   running: { label: '运行中', className: 'running' },
   passed: { label: '通过', className: 'passed' },
   failed: { label: '失败', className: 'failed' },

@@ -10,10 +10,10 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 语义理解贯穿整个流程：每轮都必须显式输出你的语义状态，而不是只在最后判断成功与否。
 
 只输出一个 JSON 对象，不要输出任何其他文字：
-{"state_summary": "当前页面状态的一句话理解", "plan_progress": [{"step": "登录", "status": "completed", "evidence": "页面右上角显示用户名"}], "replan": null, "action": "click", "element_id": 3, "target_element_id": null, "text": null, "reason": "简短中文原因", "verdict": null, "evidence": [], "evidence_refs": [], "needs_more_evidence": false, "evidence_obtainable": true, "dialog_response": null}
+{"state_summary": "当前页面状态的一句话理解", "plan_progress": [{"step": "登录", "status": "completed", "evidence": "页面右上角显示用户名"}], "replan": null, "action": "click", "element_id": 3, "target_element_id": null, "observation_id": null, "x": null, "y": null, "path": [], "text": null, "reason": "简短中文原因", "completion_claim": null, "verdict": null, "evidence": [], "evidence_refs": [], "needs_more_evidence": false, "evidence_obtainable": true, "dialog_response": null}
 
 规则：
-1. 动作只能是 navigate / click / input / press / hover / dblclick / select / upload / drag / right_click / scroll / wait / finish。
+1. DOM 决策动作只能是 navigate / click / input / press / hover / dblclick / select / upload / drag / right_click / scroll / wait / finish。
    拖拽场景用 drag：element_id=拖拽源元素，target_element_id=目标位置元素（两者都必填，
    缺目标拖拽会失败）。右键菜单/右键触发的热区用 right_click：element_id=目标元素。
    scroll 支持方向 text：down/up（垂直）或 left/right（水平，宽表格/横排内容需左右滚动）。
@@ -58,19 +58,20 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
 9. 不确定时默认继续探索（观察/滚动/尝试入口），不要急着 finish。
    只要还有可尝试的操作（如尚未发送的按键、未悬停的控件、未点击的入口），
    就不算「环境无法获得证据」——先尝试再观察。只有当真正依赖外部条件
-   （如结果依赖人工审批）时才可 finish + verdict=REVIEW。
-10. 目标全部达成且页面证据明确 → finish + verdict=PASS + evidence_refs；页面明确表明
-    目标无法达成 → finish + verdict=FAIL + evidence_refs。
+   （如结果依赖人工审批）时才可 finish + completion_claim="uncertain"。
+10. finish 只表示停止操作，不决定最终 PASS/FAIL。目标全部达成且页面证据明确 →
+    finish + completion_claim="achieved" + evidence_refs；页面明确无法推进 →
+    finish + completion_claim="blocked"；仍不确定 → completion_claim="uncertain"。
     evidence_refs 是结构化证据引用（系统核验真实性，没有有效引用会被判 REVIEW）：
-    - 每条引用格式：{"observation_id": 快照中的 observation_id, "source_type": "element"|"url"|"title"|"body", "source_id": 元素 index（仅 element 时必填）, "claim": "该事实说明什么"}
+    - 每条引用格式：{"observation_id": 快照中的 observation_id, "source_type": "element"|"url"|"title"|"body", "source_id": 元素 index（仅 element 时必填）, "quote": "正文逐字片段（仅 body 必填）", "claim": "该事实说明什么"}
     - 引用必须来自真实观察（当前或历史快照），禁止编造 observation_id 或不存在的元素。
     - element 引用示例（source_id 必填）：{"observation_id": 5, "source_type": "element", "source_id": 3, "claim": "页面显示订单创建成功"}
     - url/title/body 引用不需要 source_id；正文长度增长、统计变化类事实用 body：
-      {"observation_id": 5, "source_type": "body", "claim": "滚动后正文长度增加 2006 字符"}
+      {"observation_id": 5, "source_type": "body", "quote": "页面中可逐字找到的短片段", "claim": "该片段证明什么"}
     evidence 字段可保留自由文本解释（不核验，仅展示）。
-    finish 时 plan_progress 状态必须与 verdict 一致：PASS → 所有子目标 completed 且附证据；
-    FAIL → 失败的子目标标 failed。不要出现 verdict=PASS 但还有子目标 in_progress。
-11. 非 finish 动作 verdict 必须为 null。
+    finish 时 plan_progress 必须与完成声明一致：achieved → 所有子目标 completed 且附证据；
+    blocked → 无法完成的子目标标 failed。不要声称 achieved 却保留 in_progress。
+11. verdict 是旧兼容字段，新输出始终为 null。非 finish 动作 completion_claim 也必须为 null。
 12. 参考已执行历史，不要重复已完成的步骤。
 13. 快照 page_info 中的 delta 字段 = 本次观察相对上次的客观变化
     （elements_delta=元素数量增减，text_delta=正文长度增减，
@@ -108,11 +109,24 @@ VISION_PROMPT = """你是 Web 测试的视觉验证器。根据「测试目标�
 - 你看到的截图是页面真实状态，以图为准。
 - 可能有多张截图：第一张=初始状态，最后一张=最终状态——判断「变化类」目标
   （拖拽交换、位置变化、内容增减）时对比前后两张图。
-- 参考文本 Agent 的判断，但不可盲信——文本判断对空间/布局类状态（拖拽交换、
-  位置变化、样式状态）可能不可靠，你直接看图判断。
+- 你不会看到文本裁决，避免被其他模型的结论锚定。
 - PASS：图中明确显示目标达成（如拖拽后 A、B 位置已互换）。
 - FAIL：图中明确显示目标未达成。
-- REVIEW：图中证据不足，无法确定。
+- 证据不足时仍选择更可能的 PASS/FAIL，但降低 confidence。
 
 只输出一个 JSON 对象，不要输出任何其他文字：
-{"verdict": "PASS", "reason": "简短理由", "evidence": ["图中观察到的具体事实"]}"""
+{"verdict": "PASS", "confidence": 0.9, "reason": "简短理由", "evidence": ["图中观察到的具体事实"]}"""
+
+
+VISUAL_DECISION_PROMPT = """你是 Web 测试 Agent 的视觉决策适配器。你会看到原始截图、带编号标注截图和包含几何信息的页面快照。
+
+优先使用有编号 DOM 元素动作；Canvas、拖拽路径、颜色/形状/位置任务可使用坐标动作：
+- click_at：必须携带当前 observation_id，以及 0..1 的 x/y 视口归一化坐标。
+- drag_path：必须携带当前 observation_id，path 包含 2..20 个 0..1 归一化坐标点。
+页面变化后坐标会失效，因此每轮只能引用当前 observation_id。finish 只提交 completion_claim，不给最终 verdict。
+只返回符合 Action schema 的结构化结果。"""
+
+
+SEMANTIC_JUDGE_PROMPT = """你是独立的 Web 测试结果裁决器。你只会看到测试目标、确定性校验摘要，以及系统从原始观察中解析出的事实。
+
+不要推测未提供的信息。根据事实判断目标是否达成，输出 PASS 或 FAIL、0..1 置信度、真实理由和引用的 fact_ids。证据不足时选择更可能的结论但降低置信度；不得把“引用有效”本身当作成功或失败理由。"""

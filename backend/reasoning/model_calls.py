@@ -1,0 +1,256 @@
+"""One structured model-call policy shared by planning and judging adapters."""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass
+from typing import Callable, Generic, TypeVar
+
+from langchain_core.messages import HumanMessage
+from pydantic import BaseModel
+
+
+T = TypeVar("T", bound=BaseModel)
+
+
+# LangChain 0.3+ defaults to OpenAI's ``json_schema`` response format.  Many
+# OpenAI-compatible providers implement tool calling or JSON mode but reject
+# that newer response-format type.  Cache the first working mode per provider
+# and model so one compatibility probe is enough for the whole process.
+_structured_output_methods: dict[tuple[str, str, str], str] = {}
+
+
+@dataclass(frozen=True)
+class ModelTelemetry:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    latency_ms: int = 0
+
+
+@dataclass(frozen=True)
+class StructuredResult(Generic[T]):
+    value: T
+    telemetry: ModelTelemetry
+
+
+class StructuredOutputError(ValueError):
+    """The provider responded, but one schema-aware repair could not validate it."""
+
+    def __init__(self, schema_name: str, detail: str):
+        self.schema_name = schema_name
+        self.detail = detail
+        super().__init__(f"{schema_name} 结构化输出校验失败：{detail}")
+
+
+def _is_transient(exc: Exception) -> bool:
+    if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.casefold():
+        return True
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    return status == 429 or (isinstance(status, int) and 500 <= status <= 599)
+
+
+def _invoke_with_retry(call: Callable[[], object], sleep_fn: Callable[[float], None]):
+    try:
+        return call()
+    except Exception as exc:
+        if not _is_transient(exc):
+            raise
+        sleep_fn(0.35)
+        return call()
+
+
+def _usage(raw) -> tuple[int, int]:
+    usage = getattr(raw, "usage_metadata", None) or {}
+    return int(usage.get("input_tokens", 0) or 0), int(usage.get("output_tokens", 0) or 0)
+
+
+def _parse_json(content: str) -> dict:
+    value = content.strip()
+    if value.startswith("```"):
+        lines = value.splitlines()
+        value = "\n".join(lines[1:-1])
+        if value.lstrip().startswith("json"):
+            value = value.lstrip()[4:].lstrip()
+    return json.loads(value)
+
+
+def _raw_output(raw) -> str:
+    """Extract model JSON from content or a tool-call payload for repair diagnostics."""
+    content = getattr(raw, "content", "")
+    if isinstance(content, str) and content.strip():
+        return content
+    if content:
+        return json.dumps(content, ensure_ascii=False)
+    tool_calls = getattr(raw, "tool_calls", None) or []
+    if tool_calls:
+        args = tool_calls[0].get("args", tool_calls[0])
+        return args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
+    additional = getattr(raw, "additional_kwargs", None) or {}
+    legacy_calls = additional.get("tool_calls") or []
+    if legacy_calls:
+        args = legacy_calls[0].get("function", {}).get("arguments", "")
+        return args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
+    return ""
+
+
+def _result_parts(result) -> tuple[object, object, Exception | None]:
+    if isinstance(result, dict):
+        return result.get("raw"), result.get("parsed"), result.get("parsing_error")
+    return None, result, None
+
+
+def _validate_result(schema: type[T], result) -> T:
+    raw, parsed, parsing_error = _result_parts(result)
+    if isinstance(parsed, schema):
+        return parsed
+    if parsed is not None:
+        return schema.model_validate(parsed)
+    output = _raw_output(raw)
+    if output:
+        # A provider parser can reject near-valid JSON before our domain-level
+        # safe normalizers run. Re-validate the raw object through Pydantic.
+        return schema.model_validate(_parse_json(output))
+    if parsing_error is not None:
+        raise parsing_error
+    raise ValueError("模型没有返回可解析的结构化内容")
+
+
+def clear_structured_output_cache() -> None:
+    """Forget negotiated structured-output modes (primarily for tests/settings changes)."""
+    _structured_output_methods.clear()
+
+
+def _model_key(llm) -> tuple[str, str, str]:
+    return (
+        type(llm).__name__,
+        str(getattr(llm, "openai_api_base", "") or "").rstrip("/"),
+        str(getattr(llm, "model_name", "") or ""),
+    )
+
+
+def _candidate_methods(llm) -> list[str]:
+    key = _model_key(llm)
+    base_url = key[1].casefold()
+    # DeepSeek supports ``json_object`` but not OpenAI's newer ``json_schema``
+    # response type. Its thinking mode can also reject forced ``tool_choice``,
+    # so JSON mode is the most compatible first choice for this provider.
+    if "api.deepseek.com" in base_url:
+        methods = ["json_mode", "function_calling", "json_schema"]
+    else:
+        methods = ["json_schema", "function_calling", "json_mode"]
+    cached = _structured_output_methods.get(key)
+    if cached in methods:
+        methods.remove(cached)
+        methods.insert(0, cached)
+    return methods
+
+
+def _status_code(exc: Exception) -> int | None:
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    return status if isinstance(status, int) else None
+
+
+def _is_mode_unavailable(exc: Exception) -> bool:
+    """Only negotiate on explicit provider capability errors, never auth/input errors."""
+    text = str(exc).casefold()
+    if _status_code(exc) not in (None, 400, 404, 422):
+        return False
+    capability = any(token in text for token in (
+        "response_format type is unavailable",
+        "response_format is unavailable",
+        "unsupported response_format",
+        "response_format is not supported",
+        "does not support response_format",
+        "json_schema is not supported",
+        "json schema is not supported",
+        "tool_choice is unavailable",
+        "unsupported tool_choice",
+        "tool_choice is not supported",
+        "does not support tool_choice",
+        "tools are not supported",
+        "function calling is not supported",
+        "json mode is not supported",
+    ))
+    if "tool_choice" in text and any(
+        token in text for token in ("does not support", "not supported", "unavailable", "unsupported")
+    ):
+        capability = True
+    return capability
+
+
+def _messages_for_method(messages: list, schema: type[T], method: str) -> list:
+    if method != "json_mode":
+        return messages
+    schema_json = json.dumps(schema.model_json_schema(), ensure_ascii=False)
+    return [*messages, HumanMessage(content=(
+        "只返回一个 JSON 对象，必须符合下面的 JSON Schema；不要使用 Markdown，也不要解释。\n"
+        + schema_json
+    ))]
+
+
+def invoke_structured(
+    llm,
+    schema: type[T],
+    messages: list,
+    *,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> StructuredResult[T]:
+    """Negotiate structured output, retry transients once, and repair parsing once."""
+    started = time.monotonic()
+    result = None
+    methods = _candidate_methods(llm)
+    for index, method in enumerate(methods):
+        structured = llm.with_structured_output(
+            schema,
+            include_raw=True,
+            method=method,
+        )
+        method_messages = _messages_for_method(messages, schema, method)
+        try:
+            result = _invoke_with_retry(
+                lambda: structured.invoke(method_messages),
+                sleep_fn,
+            )
+            _structured_output_methods[_model_key(llm)] = method
+            break
+        except Exception as exc:
+            if index == len(methods) - 1 or not _is_mode_unavailable(exc):
+                raise
+    if result is None:  # defensive; the loop either returns a result or raises
+        raise RuntimeError("没有可用的结构化输出方式")
+    raw, _, _ = _result_parts(result)
+    input_tokens, output_tokens = _usage(raw)
+    try:
+        parsed = _validate_result(schema, result)
+    except Exception as first_error:
+        invalid_output = _raw_output(raw)
+        repair_prompt = HumanMessage(content=(
+            "上一条输出未通过结构校验。只修复列出的字段，保持原动作意图不变；"
+            "返回一个符合当前完整 JSON Schema 的 JSON 对象，不要解释。\n"
+            f"具体校验错误：\n{str(first_error)[:6000]}\n"
+            f"原输出：\n{str(invalid_output)[:12000]}"
+        ))
+        repaired = _invoke_with_retry(
+            lambda: structured.invoke([*method_messages, repair_prompt]),
+            sleep_fn,
+        )
+        repair_raw, _, _ = _result_parts(repaired)
+        repair_in, repair_out = _usage(repair_raw)
+        input_tokens += repair_in
+        output_tokens += repair_out
+        try:
+            parsed = _validate_result(schema, repaired)
+        except Exception as repair_error:
+            raise StructuredOutputError(schema.__name__, str(repair_error)[:6000]) from repair_error
+    return StructuredResult(
+        value=parsed,
+        telemetry=ModelTelemetry(
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            latency_ms=round((time.monotonic() - started) * 1000),
+        ),
+    )

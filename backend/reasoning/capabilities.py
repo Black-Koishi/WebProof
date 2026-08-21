@@ -1,0 +1,50 @@
+"""Choose the cheapest decision capability that can still solve the current page."""
+from dataclasses import dataclass
+from typing import Literal
+
+from backend.domain.contracts import PageSnapshot
+
+
+DecisionMode = Literal["dom", "visual"]
+
+
+@dataclass(frozen=True)
+class CapabilityDecision:
+    mode: DecisionMode
+    reason: str
+    spatial: bool = False
+
+
+class CapabilityRouter:
+    """Route ordinary semantic work to DOM and spatial work to vision."""
+
+    SPATIAL_TERMS = (
+        "颜色", "形状", "位置", "坐标", "画线", "画一条", "拖拽", "拖动",
+        "滑块", "方块", "圆形", "三角形", "左侧", "右侧", "上方", "下方",
+        "color", "shape", "position", "coordinate", "draw", "drag", "slider",
+        "canvas",
+    )
+
+    def route(
+        self,
+        *,
+        goal: str,
+        snapshot: PageSnapshot,
+        stall_count: int,
+        consecutive_failures: int,
+    ) -> CapabilityDecision:
+        normalized_goal = goal.casefold()
+        if any(term in normalized_goal for term in self.SPATIAL_TERMS):
+            return CapabilityDecision("visual", "spatial_goal", spatial=True)
+        if consecutive_failures >= 2:
+            return CapabilityDecision("visual", "repeated_action_failure")
+        if stall_count >= 2:
+            return CapabilityDecision("visual", "repeated_stall")
+        page_info = snapshot.page_info or {}
+        has_graphic_surface = bool(
+            page_info.get("canvas_count", 0) or page_info.get("svg_count", 0)
+        )
+        meaningful_targets = [e for e in snapshot.elements if e.visible and e.enabled]
+        if has_graphic_surface and not meaningful_targets:
+            return CapabilityDecision("visual", "missing_dom_target", spatial=True)
+        return CapabilityDecision("dom", "semantic_dom")

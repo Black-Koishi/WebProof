@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Agent 本地评测</title>
+  <style>
+    :root{color-scheme:light;font-family:system-ui,sans-serif;background:#f5f7fb;color:#162033}
+    body{max-width:980px;margin:0 auto;padding:32px}h1{margin:0 0 24px}section{background:#fff;border:1px solid #dfe5ef;border-radius:14px;padding:22px;margin:18px 0;min-height:120px}h2{font-size:18px;margin:0 0 16px}label{display:block;margin:10px 0 5px}input,button{font:inherit}input[type=text],input[type=email]{padding:9px 11px;border:1px solid #aeb9ca;border-radius:8px}button,.button{border:0;border-radius:8px;background:#365d8d;color:#fff;padding:9px 14px;cursor:pointer;margin:4px 6px 4px 0}.result{font-weight:700;color:#116b48;margin-top:12px}.row{display:flex;align-items:center;gap:8px;margin:8px 0}.swatch{width:72px;height:54px;border:3px solid transparent;border-radius:10px}.swatch:focus{outline:3px solid #111}.stage{height:180px;border:1px solid #b9c3d2;border-radius:10px;position:relative;overflow:hidden}.drag-box{position:absolute;left:40px;top:55px;width:56px;height:56px;background:#2878db;border-radius:8px;cursor:grab}.drop-zone{position:absolute;right:45px;top:38px;width:100px;height:90px;border:3px dashed #66758a;border-radius:12px}.slider-row{display:flex;align-items:center;gap:16px}.hide{display:none}
+  </style>
+</head>
+<body>
+  <h1>Agent 本地确定性评测</h1>
+
+  <section id="form">
+    <h2>资料表单</h2>
+    <label for="profile-name">姓名</label><input id="profile-name" type="text" autocomplete="off">
+    <label for="profile-email">邮箱</label><input id="profile-email" type="email" autocomplete="off">
+    <button id="save-profile">保存资料</button><div id="form-result" class="result"></div>
+  </section>
+
+  <section id="records">
+    <h2>记录管理</h2>
+    <div class="row"><label for="alpha-name">Alpha</label><input id="alpha-name" type="text" value="Alpha"><button id="save-alpha">保存 Alpha</button></div>
+    <div id="gamma-row" class="row"><span>Gamma</span><button id="delete-gamma">删除 Gamma</button></div>
+    <div id="records-result" class="result"></div><div id="gamma-deleted" class="result hide">Gamma 已删除</div>
+  </section>
+
+  <section id="dialog">
+    <h2>确认弹窗</h2><button id="confirm-delete">删除记录</button><div id="dialog-result" class="result"></div>
+  </section>
+
+  <section id="dynamic">
+    <h2>动态内容</h2><button id="load-dynamic">加载内容</button><div id="dynamic-result" class="result"></div>
+  </section>
+
+  <section id="tabs">
+    <h2>多标签页</h2><a class="button" href="/eval-tab.html" target="_blank">在新标签页打开详情</a>
+  </section>
+
+  <section id="upload">
+    <h2>文件上传</h2><label for="upload-file">选择文本文件</label><input id="upload-file" type="file" accept=".txt"><div id="upload-result" class="result"></div>
+  </section>
+
+  <section id="canvas">
+    <h2>Canvas 目标</h2><canvas id="target-canvas" width="900" height="180" aria-label="包含多个形状的画布"></canvas><div id="canvas-result" class="result"></div>
+  </section>
+
+  <section id="drag">
+    <h2>拖拽方块</h2><div id="drag-stage" class="stage"><div id="blue-box" class="drag-box" aria-label="蓝色方块"></div><div id="drop-zone" class="drop-zone" aria-label="右侧目标区域"></div></div><div id="drag-result" class="result"></div>
+  </section>
+
+  <section id="color">
+    <h2>颜色选择</h2><button class="swatch" style="background:#e84d4d" aria-label="红色方块" data-color="红色"></button><button class="swatch" style="background:#2878db" aria-label="蓝色方块" data-color="蓝色"></button><button class="swatch" style="background:#35a665" aria-label="绿色方块" data-color="绿色"></button><div id="color-result" class="result"></div>
+  </section>
+
+  <section id="slider">
+    <h2>滑块</h2><div class="slider-row"><input id="range" type="range" min="0" max="100" step="5" value="20" aria-label="数值滑块"><strong id="slider-result">滑块值：20</strong></div>
+  </section>
+
+  <script>
+    const $=s=>document.querySelector(s);
+    $('#save-profile').onclick=()=>{$('#form-result').textContent=`资料已保存：${$('#profile-name').value}`};
+    $('#save-alpha').onclick=()=>{$('#records-result').textContent=`记录名称：${$('#alpha-name').value}`};
+    $('#delete-gamma').onclick=()=>{$('#gamma-row').remove();$('#gamma-deleted').classList.remove('hide')};
+    $('#confirm-delete').onclick=()=>{if(confirm('确定删除这条记录吗？'))$('#dialog-result').textContent='已确认删除'};
+    $('#load-dynamic').onclick=()=>{setTimeout(()=>$('#dynamic-result').textContent='动态内容已加载',400)};
+    $('#upload-file').onchange=e=>{const file=e.target.files[0];const r=new FileReader();r.onload=()=>$('#upload-result').textContent=`文件内容：${r.result}`;r.readAsText(file)};
+    document.querySelectorAll('.swatch').forEach(x=>x.onclick=()=>$('#color-result').textContent=`已选择${x.dataset.color}`);
+    $('#range').oninput=e=>$('#slider-result').textContent=`滑块值：${e.target.value}`;
+    const canvas=$('#target-canvas'),ctx=canvas.getContext('2d');
+    ctx.fillStyle='#e84d4d';ctx.fillRect(90,55,70,70);ctx.fillStyle='#2878db';ctx.beginPath();ctx.arc(450,90,38,0,Math.PI*2);ctx.fill();ctx.fillStyle='#35a665';ctx.beginPath();ctx.moveTo(750,130);ctx.lineTo(805,45);ctx.lineTo(860,130);ctx.fill();
+    canvas.onclick=e=>{const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*canvas.width/r.width,y=(e.clientY-r.top)*canvas.height/r.height;if(Math.hypot(x-450,y-90)<=42)$('#canvas-result').textContent='Canvas 目标命中'};
+    const box=$('#blue-box'),stage=$('#drag-stage'),zone=$('#drop-zone');let dragging=false,dx=0,dy=0;
+    box.onmousedown=e=>{dragging=true;const r=box.getBoundingClientRect();dx=e.clientX-r.left;dy=e.clientY-r.top;e.preventDefault()};
+    document.onmousemove=e=>{if(!dragging)return;const r=stage.getBoundingClientRect();box.style.left=`${e.clientX-r.left-dx}px`;box.style.top=`${e.clientY-r.top-dy}px`};
+    document.onmouseup=()=>{if(!dragging)return;dragging=false;const a=box.getBoundingClientRect(),b=zone.getBoundingClientRect();if(a.left>=b.left&&a.right<=b.right&&a.top>=b.top&&a.bottom<=b.bottom)$('#drag-result').textContent='拖拽成功'};
+    if(location.hash) setTimeout(()=>document.querySelector(location.hash)?.scrollIntoView(),0);
+  </script>
+</body>
+</html>

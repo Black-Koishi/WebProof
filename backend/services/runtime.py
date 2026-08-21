@@ -1,9 +1,8 @@
-"""QA Runtime：基于 LangGraph 的 Agent 编排层（架构定稿：语义理解贯穿 Loop）。
+"""QA Runtime：基于 LangGraph 的 Agent 编排层。
 
-核心模型：LLM 的语义理解贯穿整个 Agent Loop——每轮显式输出
-state_summary / plan_progress，维护对测试状态的持续认识；finish 只是
-「停止浏览器操作」，verdict（PASS/FAIL/REVIEW）是贯穿流程的语义结论。
-硬断言只在最终结果上拥有不可推翻的否决权。
+行动模型每轮维护 state_summary / plan_progress；finish 只停止操作并提交
+completion_claim。最终 PASS/FAIL/REVIEW 由新上下文中的独立语义裁决、
+可选视觉裁决和确定性校验共同决定。
 
 循环图：
 
@@ -11,14 +10,12 @@ state_summary / plan_progress，维护对测试状态的持续认识；finish �
               │                       │          │
               └─(护栏触顶→REVIEW)─END └─(失败)──> observe（re-plan）
                                          │
-                                         └─(finish+verdict)──> evaluate ──> END
+                                         └─(finish+claim)────> evaluate ──> END
 
 护栏（任一触顶 → 自动 REVIEW + 保存现场）：
     max_steps=25 / max_retries_per_step=3 / max_llm_calls=30 / timeout_seconds=120
 
-final gate 判定表：
-    硬断言任一失败 → FAIL（LLM 不可推翻）
-    硬断言无失败   → 采用 Agent 语义结论：PASS / FAIL / REVIEW
+final gate 判定表由 backend.reasoning.judgment.VerdictEngine 集中维护。
 """
 from typing import Optional
 
@@ -39,6 +36,10 @@ TIMEOUT_SECONDS = 120
 RECURSION_LIMIT = 300
 
 
+class StaleObservationError(RuntimeError):
+    """A coordinate action targeted a screenshot that is no longer current."""
+
+
 class QARuntime(FinalGateMixin):
     """LangGraph 循环图：观察 → 决策（语义理解贯穿）→ 执行 → 评估（final gate）。"""
 
@@ -53,21 +54,25 @@ class QARuntime(FinalGateMixin):
         screenshot_prefix: str = "run",
         on_step: Optional[StepCallback] = None,
         vision_evaluator=None,
+        semantic_evaluator=None,
         cancel_check=None,
+        on_phase=None,
     ):
         """初始化运行时：装配 adapter/决策函数/护栏参数/回调，并构建 LangGraph 图。"""
         self.adapter = adapter
         self.decide_fn = decide_fn
         self.max_steps = max_steps
         self.timeout_seconds = timeout_seconds
+        self.max_visual_calls = 6
         # 每步截图（Artifacts：每一步的执行证据）
         self.step_screenshots = step_screenshots
         self.screenshot_dir = screenshot_dir
         self.screenshot_prefix = screenshot_prefix
         # 每步回调：实时落库（前端实时展示执行过程）
         self.on_step = on_step
-        # 取消检查：批次取消时返回 True → 护栏立即中断（run 置 error）
+        # 取消检查：运行任务取消时返回 True → 护栏立即中断（run 置 cancelled）
         self.cancel_check = cancel_check
+        self.on_phase = on_phase
         # 视觉裁决器：默认按 env 配置（VISION_*）；None 表示关闭/未配置
         if vision_evaluator is False:
             self.vision_evaluator = None
@@ -76,6 +81,11 @@ class QARuntime(FinalGateMixin):
         else:
             from backend.reasoning.llm import evaluate_visual, vision_enabled
             self.vision_evaluator = evaluate_visual if vision_enabled() else None
+        if semantic_evaluator is not None:
+            self.semantic_evaluator = semantic_evaluator
+        else:
+            from backend.reasoning.llm import evaluate_semantic
+            self.semantic_evaluator = evaluate_semantic
         self.graph = self._build_graph()
 
     # ── 图构建（Observe→Decide→Act→Evaluate 循环图）──
@@ -109,10 +119,17 @@ class QARuntime(FinalGateMixin):
     ) -> AgentState:
         """测试入口：导航到目标页后跑状态机循环，返回最终 AgentState。"""
         state = AgentState(goal=goal, assertions=assertions or [])
+        self._set_phase("opening")
         try:
             self.adapter.navigate(start_url)
         except Exception as e:
             self._stop(state, "error", f"初始导航失败：{type(e).__name__}: {e}")
+            state.failure_code = "GOAL_NOT_MET"
+            state.judgment = {
+                "status": "error",
+                "failure_code": state.failure_code,
+                "reason": state.fail_reason,
+            }
             return state
         result = self.graph.invoke(state, config={"recursion_limit": RECURSION_LIMIT})
         # LangGraph 1.x invoke 返回 dict 表示，转回 AgentState（脚本按属性访问）
@@ -121,21 +138,34 @@ class QARuntime(FinalGateMixin):
     # ── 节点：观察（含护栏 → 自动 REVIEW）─────────────
     def _observe(self, state: AgentState) -> dict:
         """观察节点：护栏检查→枚举页面快照→计算差分/停滞→生成初始锚点。"""
+        self._set_phase("observing")
         # 护栏检查：任一触顶 → 无法得出结论 → 自动 REVIEW + 保存现场
         # 注意：LangGraph 1.x 节点内 mutate 不写回，必须显式返回 updates
         for guard_hit, reason in self._guards(state):
-            # cancelled 触顶 → error（批次主动取消）；其他触顶 → review
-            status = "error" if guard_hit == "cancelled" else "review"
+            # 用户主动取消不是测试失败，也不应计入失败率。
+            status = "cancelled" if guard_hit == "cancelled" else "review"
             self._stop(state, status, reason)
+            if status == "review":
+                state.failure_code = "GUARD_EXHAUSTED"
+                state.judgment = {
+                    "status": status,
+                    "failure_code": state.failure_code,
+                    "reason": reason,
+                }
             self._save_scene(state, guard_hit)
             return {"test_status": state.test_status, "fail_reason": state.fail_reason,
+                    "failure_code": state.failure_code,
+                    "judgment": state.judgment,
                     "screenshots": list(state.screenshots)}
 
         snap = self.adapter.observe()
         # Observation ID（1 起递增）：证据引用用它锚定事实来源（index 瞬态，
         # 但 (observation_id, element index) 永久可追溯）
         snap = snap.model_copy(
-            update={"observation_id": len(state.observations) + 1}
+            update={
+                "observation_id": len(state.observations) + 1,
+                "screenshot_ref": f"observation-{len(state.observations) + 1}",
+            }
         )
         # 初始状态锚点：第一次观察时生成摘要，后续每轮随 prompt 提供——
         # 判断「相对初始状态的变化」（拖拽交换/排序/内容增减）不能凭 LLM 记忆
@@ -219,6 +249,7 @@ class QARuntime(FinalGateMixin):
     # ── 节点：决策（语义理解贯穿：更新状态理解与进展）────
     def _decide(self, state: AgentState) -> dict:
         """决策节点：调 decide_fn 产出下一步 Action，回写语义状态与进展。"""
+        self._set_phase("deciding")
         act = self.decide_fn(state.page_snapshot, state.goal, state)
         # decide_fn 可能直接 mutate state（如 llm_calls += 1），
         # LangGraph 不写回 mutate，这里显式回写计数
@@ -227,6 +258,14 @@ class QARuntime(FinalGateMixin):
             return {
                 "current_action": None,
                 "llm_calls": state.llm_calls,
+                "dom_calls": state.dom_calls,
+                "visual_calls": state.visual_calls,
+                "input_tokens": state.input_tokens,
+                "output_tokens": state.output_tokens,
+                "model_latency_ms": state.model_latency_ms,
+                "decision_mode": state.decision_mode,
+                "spatial_required": state.spatial_required,
+                "visual_budget_exhausted": state.visual_budget_exhausted,
                 "retry_count": state.retry_count + 1,
                 "consecutive_failures": state.consecutive_failures + 1,
             }
@@ -234,6 +273,14 @@ class QARuntime(FinalGateMixin):
         updates: dict = {
             "current_action": act,
             "llm_calls": state.llm_calls,
+            "dom_calls": state.dom_calls,
+            "visual_calls": state.visual_calls,
+            "input_tokens": state.input_tokens,
+            "output_tokens": state.output_tokens,
+            "model_latency_ms": state.model_latency_ms,
+            "decision_mode": state.decision_mode,
+            "spatial_required": state.spatial_required,
+            "visual_budget_exhausted": state.visual_budget_exhausted,
             "retry_count": state.retry_count,
         }
         if act.plan_progress:
@@ -246,19 +293,22 @@ class QARuntime(FinalGateMixin):
     # ── 节点：执行（含两层失败恢复，见设计文档 §5）──────
     def _act(self, state: AgentState) -> dict:
         """执行节点：分发动作到 adapter；失败则回观察重新决策（不盲重试）。"""
+        self._set_phase("acting")
         act = state.current_action
         if act is None:
             # 决策失败 → 路由回 observe 重新观察（护栏兜底）
             return {}
 
         if act.action == "finish":
-            # finish = 终止浏览器操作；verdict = Agent 语义结论（定稿）。
+            self._set_phase("verifying")
+            # finish = 终止浏览器操作；completion_claim 不是最终裁决。
             # finish 也作为轨迹中的一步记录（含语义状态 + 截图 + verdict），
             # 保证执行流程有完整的收尾段，而不是悄悄结束。
             step = RunStep(
                 seq=state.steps_taken + 1,
                 action="finish",
                 element_id=None,
+                observation_id=(state.page_snapshot.observation_id if state.page_snapshot else None),
                 text=None,
                 url=state.page_snapshot.url if state.page_snapshot else "",
                 status="ok",
@@ -266,6 +316,7 @@ class QARuntime(FinalGateMixin):
                 state_summary=act.state_summary,
                 plan_progress=list(state.plan_progress),
                 verdict=act.verdict,
+                completion_claim=act.completion_claim,
             )
             if self.step_screenshots:
                 try:
@@ -279,6 +330,7 @@ class QARuntime(FinalGateMixin):
                 "current_action": act,
                 "action_history": [*state.action_history, step],
                 "agent_verdict": act.verdict,
+                "completion_claim": act.completion_claim or (act.verdict or "").lower(),
                 "agent_evidence": act.evidence,
                 "agent_evidence_refs": [r.model_dump() for r in act.evidence_refs],
                 "screenshots": list(state.screenshots),
@@ -289,6 +341,12 @@ class QARuntime(FinalGateMixin):
             action=act.action,
             element_id=act.element_id,
             target_element_id=act.target_element_id,
+            observation_id=act.observation_id,
+            action_data={
+                "x": act.x,
+                "y": act.y,
+                "path": [point.model_dump() for point in act.path],
+            } if act.action in ("click_at", "drag_path") else {},
             text=act.text,
             url=state.page_snapshot.url if state.page_snapshot else "",
             status="ok",
@@ -322,6 +380,7 @@ class QARuntime(FinalGateMixin):
                 "consecutive_failures": 0,  # 成功后清零（单步语义）
             }
         except Exception as e:
+            self._set_phase("recovering")
             state.retry_count += 1
             err = f"{type(e).__name__}: {e}"
             # 失败信息增强：异常类型 + 元素上下文 + 当前 URL，供 LLM 下一轮换策略
@@ -364,6 +423,7 @@ class QARuntime(FinalGateMixin):
     # ── 节点：评估（final gate：硬断言否决 + Agent 语义结论）──
     def _evaluate(self, state: AgentState) -> dict:
         """评估节点：跑 final gate（硬断言否决+语义结论+视觉融合）。"""
+        self._set_phase("verifying")
         self._final_gate(state)
         return {
             "test_status": state.test_status,
@@ -372,6 +432,15 @@ class QARuntime(FinalGateMixin):
             "agent_verdict": state.agent_verdict,
             "agent_evidence": state.agent_evidence,
             "visual_verdict": state.visual_verdict,
+            "failure_code": state.failure_code,
+            "judgment": state.judgment,
+            "llm_calls": state.llm_calls,
+            "dom_calls": state.dom_calls,
+            "visual_calls": state.visual_calls,
+            "input_tokens": state.input_tokens,
+            "output_tokens": state.output_tokens,
+            "model_latency_ms": state.model_latency_ms,
+            "decision_mode": state.decision_mode,
             "plan_progress": state.plan_progress,
             "replans": state.replans,
         }
@@ -393,12 +462,22 @@ class QARuntime(FinalGateMixin):
     def _execute(self, act: Action, state: AgentState, step: RunStep) -> None:
         """动作分发：把 Action 映射到 adapter 的确定性执行方法。"""
         a = self.adapter
+        if act.action in ("click_at", "drag_path"):
+            current_observation = (
+                state.page_snapshot.observation_id if state.page_snapshot is not None else None
+            )
+            if act.observation_id != current_observation:
+                raise StaleObservationError(
+                    f"观察已变化：动作引用 {act.observation_id}，当前为 {current_observation}"
+                )
         if act.action == "navigate":
             a.navigate(act.text or "/")
         elif act.action == "click":
             if act.dialog_response:
                 a.set_dialog_policy(act.dialog_response)
             a.click(act.element_id)
+        elif act.action == "click_at":
+            a.click_at(act.x, act.y)
         elif act.action == "input":
             a.input(act.element_id, act.text or "")
         elif act.action == "press":
@@ -413,9 +492,19 @@ class QARuntime(FinalGateMixin):
             a.upload(act.element_id, act.text or "")
         elif act.action == "drag":
             a.drag(act.element_id, act.target_element_id)
+        elif act.action == "drag_path":
+            a.drag_path([point.model_dump() for point in act.path])
         elif act.action == "right_click":
             a.right_click(act.element_id)
         elif act.action == "scroll":
             a.scroll(act.text or "down")
         elif act.action == "wait":
             a.wait(int(act.text or 500))
+
+    def _set_phase(self, phase: str) -> None:
+        """向持久化层报告运行阶段；阶段上报失败不得打断测试。"""
+        if self.on_phase is not None:
+            try:
+                self.on_phase(phase)
+            except Exception:
+                pass

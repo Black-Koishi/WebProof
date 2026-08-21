@@ -4,7 +4,20 @@
 """
 from typing import Literal, Optional
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class NormalizedPoint(BaseModel):
+    """A viewport coordinate independent of the current pixel dimensions."""
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+
+
+class BoundingBox(BaseModel):
+    x: float
+    y: float
+    width: float = Field(ge=0)
+    height: float = Field(ge=0)
 
 
 class PageElement(BaseModel):
@@ -22,6 +35,9 @@ class PageElement(BaseModel):
     options: list[dict] = []  # select 的选项列表 [{value, text, selected}]
     frame_id: int = 0  # 所属 frame（0=主文档，iframe 内元素为非 0）
     viewport: str = "in"  # 相对视口位置：in / near（±1 视口）/ far
+    accessible_name: str = ""
+    bbox: Optional[BoundingBox] = None
+    styles: dict[str, str] = Field(default_factory=dict)
 
     def to_llm(self) -> dict:
         """精简序列化：只输出 LLM 决策需要的非空字段（省 token，实测省 ~60%）。
@@ -36,6 +52,8 @@ class PageElement(BaseModel):
             d["text"] = self.text
         if self.placeholder:
             d["placeholder"] = self.placeholder
+        if self.accessible_name and self.accessible_name != self.text:
+            d["accessible_name"] = self.accessible_name
         if self.checked is not None:
             d["checked"] = self.checked
         if self.parent_text:
@@ -48,6 +66,15 @@ class PageElement(BaseModel):
             d["frame_id"] = self.frame_id
         return d
 
+    def to_visual(self) -> dict:
+        """Geometry-rich form for the visual planner; DOM mode stays compact."""
+        data = self.to_llm()
+        if self.bbox is not None:
+            data["bbox"] = self.bbox.model_dump()
+        if self.styles:
+            data["styles"] = self.styles
+        return data
+
 
 class PageSnapshot(BaseModel):
     """一次观察的页面快照：元素列表 + 正文 + 弹窗 + 页面概览。"""
@@ -59,6 +86,8 @@ class PageSnapshot(BaseModel):
     tabs: dict = {}  # 标签页信息 {total, current_index}
     page_info: dict = {}  # 页面概览 {interactive_total, scroll_y, viewports_above/below, scrollable}
     observation_id: int = 0  # 本次观察的 ID（1 起递增；证据引用用它定位事实来源）
+    viewport: dict = Field(default_factory=dict)
+    screenshot_ref: str = ""
 
     def to_llm_json(self) -> str:
         """精简序列化快照供 LLM 决策：元素走 to_llm 精简，省 token。"""
@@ -72,7 +101,16 @@ class PageSnapshot(BaseModel):
             "tabs": self.tabs,
             "page_info": self.page_info,
             "observation_id": self.observation_id,
+            "viewport": self.viewport,
+            "screenshot_ref": self.screenshot_ref,
         }
+        return json.dumps(data, ensure_ascii=False)
+
+    def to_visual_json(self) -> str:
+        """Serialize the observation with geometry for coordinate decisions."""
+        import json
+        data = self.model_dump(exclude={"elements"})
+        data["elements"] = [element.to_visual() for element in self.elements]
         return json.dumps(data, ensure_ascii=False)
 
 
@@ -89,6 +127,14 @@ class EvidenceRef(BaseModel):
     source_type: Literal["element", "url", "title", "body"]
     source_id: Optional[int] = None  # element 时 = 该观察内的元素 index
     claim: str = ""
+    quote: str = ""  # body 引用必须给出可在原始正文中逐字找到的短片段
+
+    @field_validator("claim", "quote", mode="before")
+    @classmethod
+    def normalize_optional_text(cls, value):
+        # JSON 模型常把有默认值的字符串写成 null。这里转换为空字符串
+        # 不会伪造证据；body 的空 quote 仍会在 EvidenceLedger 中判无效。
+        return "" if value is None else value
 
 
 class PlanStep(BaseModel):
@@ -108,18 +154,22 @@ class Action(BaseModel):
     """每轮决策输出：动作 + 贯穿流程的语义状态。
 
     语义理解不是事后评估：LLM 每轮显式输出 state_summary / plan_progress，
-    维护对测试状态的持续认识。finish = 终止浏览器操作，verdict = Agent 对
-    语义结果的判断（PASS/FAIL/REVIEW），两者不在一个枚举里。
+    维护对测试状态的持续认识。finish 只终止浏览器操作并提交完成声明；
+    最终 PASS/FAIL/REVIEW 由独立裁决器决定。
 
     Pydantic 约束：
-      - action != finish → verdict 必须为 None
-      - action == finish → verdict 必须为 PASS/FAIL/REVIEW
+      - 新输出：finish 必须带 completion_claim
+      - 旧记录：仍接受 finish + verdict，但裁决器不会读取它
     """
-    action: Literal["navigate", "click", "input", "press", "hover", "dblclick", "select",
-                    "upload", "drag", "right_click", "scroll", "wait", "finish"]
+    action: Literal["navigate", "click", "click_at", "input", "press", "hover", "dblclick", "select",
+                    "upload", "drag", "drag_path", "right_click", "scroll", "wait", "finish"]
     element_id: Optional[int] = None
     target_element_id: Optional[int] = None  # 仅 drag：拖拽目标元素
     text: Optional[str] = None  # press=按键名；select=选项；upload=文件内容
+    observation_id: Optional[int] = None
+    x: Optional[float] = Field(default=None, ge=0, le=1)
+    y: Optional[float] = Field(default=None, ge=0, le=1)
+    path: list[NormalizedPoint] = Field(default_factory=list)
     reason: str = ""
 
     # ── 贯穿流程的语义状态（每轮显式输出）──
@@ -127,6 +177,7 @@ class Action(BaseModel):
     plan_progress: list[PlanStep] = []               # 子目标进展（completed/in_progress/...）
     replan: Optional[Replan] = None                  # 仅明确新证据时非空
     verdict: Optional[Literal["PASS", "FAIL", "REVIEW"]] = None  # 仅 finish 时非空
+    completion_claim: Optional[Literal["achieved", "blocked", "uncertain"]] = None
     evidence: list[str] = []                         # 自由文本证据（仅展示，不核验）
     evidence_refs: list[EvidenceRef] = []            # 结构化证据引用（系统核验真实性）
     needs_more_evidence: bool = False                # 是否缺乏证据
@@ -134,23 +185,61 @@ class Action(BaseModel):
     dialog_response: Optional[str] = None  # 点击后预期弹窗的响应：
     # "accept"=点确定 / "dismiss"=点取消 / 其他字符串=prompt 弹窗的输入文本
 
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def normalize_evidence(cls, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [value]
+        return value
+
+    @field_validator("evidence_refs", "plan_progress", mode="before")
+    @classmethod
+    def normalize_optional_lists(cls, value):
+        return [] if value is None else value
+
+    @field_validator("reason", "state_summary", mode="before")
+    @classmethod
+    def normalize_optional_text(cls, value):
+        return "" if value is None else value
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_non_finish_metadata(cls, value):
+        # action 是真正要执行的命令。模型若在普通动作上误带结束声明，
+        # 清除声明比终止整条运行安全，也不会改变动作本身的语义。
+        if isinstance(value, dict) and value.get("action") not in (None, "finish"):
+            value = dict(value)
+            value["verdict"] = None
+            value["completion_claim"] = None
+        return value
+
     @model_validator(mode="after")
     def check_verdict(self):
-        """校验：finish 必须带 verdict，非 finish 动作 verdict 必须为 None。"""
+        """Validate new completion claims while accepting legacy planner verdicts."""
         if self.action == "finish":
-            if self.verdict not in ("PASS", "FAIL", "REVIEW"):
-                raise ValueError("finish 必须带 verdict（PASS/FAIL/REVIEW）")
-        elif self.verdict is not None:
-            raise ValueError("非 finish 动作 verdict 必须为 null")
+            if self.completion_claim is None and self.verdict not in ("PASS", "FAIL", "REVIEW"):
+                raise ValueError("finish 必须带 completion_claim")
+        elif self.verdict is not None or self.completion_claim is not None:
+            raise ValueError("非 finish 动作不能带 verdict/completion_claim")
         if self.action == "press" and not self.text:
             raise ValueError("press 必须给出 text（按键名）")
+        if self.action == "click_at":
+            if self.observation_id is None or self.x is None or self.y is None:
+                raise ValueError("click_at 必须携带 observation_id、x 和 y")
+        if self.action == "drag_path":
+            if self.observation_id is None:
+                raise ValueError("drag_path 必须携带 observation_id")
+            if not 2 <= len(self.path) <= 20:
+                raise ValueError("drag_path 必须包含 2 到 20 个路径点")
         return self
 
 
 class Assertion(BaseModel):
-    """硬断言（成功条件）：可选、可为空；代码执行，在最终结果上拥有
-    不可推翻的否决权。语义判断不是配置项——它由 Agent 贯穿流程维护
-    （见 Action.verdict / plan_progress），不是用户填写的断言条目。
+    """确定性校验：可选、可为空；代码执行，在最终结果上拥有
+    不可推翻的否决权。语义判断不是配置项，由独立裁决器读取证据事实完成，
+    不是用户填写的断言条目。
     """
     kind: Literal["url_contains", "text_visible", "element_visible"]
     target: str = ""

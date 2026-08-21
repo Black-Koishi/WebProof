@@ -24,6 +24,8 @@ class RunStep:
     action: str
     element_id: Optional[int]
     target_element_id: Optional[int] = None  # drag 的目标元素
+    observation_id: Optional[int] = None
+    action_data: dict = field(default_factory=dict)
     text: Optional[str] = None
     url: str = ""
     status: str = "ok"  # ok / retried / error
@@ -31,6 +33,7 @@ class RunStep:
     state_summary: str = ""                 # 该步 LLM 对页面状态的理解
     plan_progress: list[PlanStep] = field(default_factory=list)  # 该步子目标进展
     verdict: Optional[str] = None           # 仅 finish 步有（Agent 语义结论）
+    completion_claim: Optional[str] = None  # 新 finish 输出：achieved/blocked/uncertain
     dialogs: list[dict] = field(default_factory=list)  # 该步观察到的弹窗（alert 等）
     screenshot_path: str = ""               # 每步截图路径（决策时看到的画面）
 
@@ -54,16 +57,27 @@ class AgentState:
     initial_summary: str = ""      # 初始状态锚点（第一次观察摘要，供变化判断对比）
     initial_screenshot: str = ""   # 初始截图 base64（视觉裁决的前后对比用）
     llm_calls: int = 0
+    dom_calls: int = 0
+    visual_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    model_latency_ms: int = 0
+    decision_mode: str = "dom"
+    spatial_required: bool = False
+    visual_budget_exhausted: bool = False
     screenshots: list[str] = field(default_factory=list)
     steps_taken: int = 0
     started_at: float = field(default_factory=time.monotonic)
-    test_status: str = "running"  # running / passed / failed / error / review
+    test_status: str = "running"  # running / passed / failed / error / review / cancelled
     fail_reason: str = ""
-    agent_verdict: Optional[str] = None     # Agent 贯穿流程的语义结论（finish 时定稿）
+    agent_verdict: Optional[str] = None     # 旧行动模型预判（兼容读取，独立裁决不会使用）
     agent_evidence: list[str] = field(default_factory=list)
     agent_evidence_refs: list = field(default_factory=list)  # 结构化证据引用（EvidenceRef）
     visual_verdict: Optional[dict] = None  # 视觉独立裁决结果 {verdict, reason, evidence}
     assertion_results: list[tuple] = field(default_factory=list)  # (Assertion, bool) 硬断言
+    completion_claim: str = ""
+    failure_code: str = ""
+    judgment: dict = field(default_factory=dict)
 
     @property
     def elapsed(self) -> float:

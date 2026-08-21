@@ -1,0 +1,212 @@
+import unittest
+from unittest.mock import patch
+
+from pydantic import ValidationError
+
+from backend.domain.contracts import Action, PageElement, PageSnapshot
+from backend.domain.state import AgentState, RunStep
+from backend.reasoning.capabilities import CapabilityRouter
+from backend.reasoning.decision import HybridDecisionAdapter
+from backend.reasoning.model_calls import StructuredOutputError
+from backend.reasoning.rules import make_decide
+from backend.services.runtime import QARuntime, StaleObservationError
+
+
+def snapshot(**page_info):
+    return PageSnapshot(url="http://example.test", title="Example", elements=[], page_info=page_info)
+
+
+class CapabilityRouterTest(unittest.TestCase):
+    def test_spatial_goal_routes_to_visual_mode(self):
+        decision = CapabilityRouter().route(
+            goal="把蓝色方块拖到右侧目标区域",
+            snapshot=snapshot(canvas_count=1),
+            stall_count=0,
+            consecutive_failures=0,
+        )
+
+        self.assertEqual(decision.mode, "visual")
+        self.assertEqual(decision.reason, "spatial_goal")
+
+    def test_form_goal_stays_in_dom_mode(self):
+        decision = CapabilityRouter().route(
+            goal="填写邮箱并提交表单",
+            snapshot=PageSnapshot(
+                url="http://example.test",
+                title="Form",
+                elements=[PageElement(index=0, tag="input", accessible_name="邮箱")],
+            ),
+            stall_count=0,
+            consecutive_failures=0,
+        )
+        self.assertEqual(decision.mode, "dom")
+
+    def test_two_stalls_or_action_failures_escalate_to_visual(self):
+        router = CapabilityRouter()
+        snap = snapshot()
+        self.assertEqual(
+            router.route(goal="完成任务", snapshot=snap, stall_count=2, consecutive_failures=0).reason,
+            "repeated_stall",
+        )
+        self.assertEqual(
+            router.route(goal="完成任务", snapshot=snap, stall_count=0, consecutive_failures=2).reason,
+            "repeated_action_failure",
+        )
+
+    def test_canvas_without_meaningful_dom_target_escalates_to_visual(self):
+        decision = CapabilityRouter().route(
+            goal="完成页面任务",
+            snapshot=snapshot(canvas_count=1),
+            stall_count=0,
+            consecutive_failures=0,
+        )
+        self.assertEqual(decision.mode, "visual")
+        self.assertEqual(decision.reason, "missing_dom_target")
+
+
+class CoordinateActionContractTest(unittest.TestCase):
+    def test_click_at_requires_current_observation_and_normalized_coordinates(self):
+        action = Action(action="click_at", observation_id=3, x=0.25, y=0.75)
+        self.assertEqual(action.observation_id, 3)
+
+        with self.assertRaises(ValidationError):
+            Action(action="click_at", x=0.25, y=0.75)
+        with self.assertRaises(ValidationError):
+            Action(action="click_at", observation_id=3, x=1.1, y=0.5)
+
+    def test_drag_path_has_two_to_twenty_normalized_points(self):
+        Action(
+            action="drag_path",
+            observation_id=2,
+            path=[{"x": 0.1, "y": 0.2}, {"x": 0.8, "y": 0.9}],
+        )
+        with self.assertRaises(ValidationError):
+            Action(action="drag_path", observation_id=2, path=[{"x": 0.1, "y": 0.2}])
+        with self.assertRaises(ValidationError):
+            Action(
+                action="drag_path",
+                observation_id=2,
+                path=[{"x": 0.5, "y": 0.5}] * 21,
+            )
+
+    def test_coordinate_action_rejects_stale_observation(self):
+        class FakeAdapter:
+            def __init__(self):
+                self.clicks = []
+
+            def click_at(self, x, y):
+                self.clicks.append((x, y))
+
+        adapter = FakeAdapter()
+        runtime = QARuntime(adapter, lambda *_: None, vision_evaluator=False)
+        state = AgentState(goal="点击目标", page_snapshot=snapshot().model_copy(update={"observation_id": 4}))
+        action = Action(action="click_at", observation_id=3, x=0.2, y=0.4)
+
+        with self.assertRaises(StaleObservationError):
+            runtime._execute(action, state, RunStep(seq=1, action="click_at", element_id=None))
+        self.assertEqual(adapter.clicks, [])
+
+    def test_coordinate_action_uses_normalized_adapter_interface(self):
+        class FakeAdapter:
+            def __init__(self):
+                self.paths = []
+
+            def drag_path(self, points):
+                self.paths.append(points)
+
+        adapter = FakeAdapter()
+        runtime = QARuntime(adapter, lambda *_: None, vision_evaluator=False)
+        state = AgentState(goal="拖动目标", page_snapshot=snapshot().model_copy(update={"observation_id": 4}))
+        action = Action(
+            action="drag_path",
+            observation_id=4,
+            path=[{"x": 0.1, "y": 0.2}, {"x": 0.7, "y": 0.8}],
+        )
+
+        runtime._execute(action, state, RunStep(seq=1, action="drag_path", element_id=None))
+        self.assertEqual(adapter.paths, [[{"x": 0.1, "y": 0.2}, {"x": 0.7, "y": 0.8}]])
+
+
+class FinishContractTest(unittest.TestCase):
+    def test_finish_submits_a_claim_not_a_final_verdict(self):
+        action = Action(action="finish", completion_claim="achieved", reason="目标已完成")
+        self.assertIsNone(action.verdict)
+        self.assertEqual(action.completion_claim, "achieved")
+
+    def test_finish_without_claim_is_rejected_but_legacy_verdict_is_readable(self):
+        with self.assertRaises(ValidationError):
+            Action(action="finish")
+        legacy = Action(action="finish", verdict="PASS")
+        self.assertEqual(legacy.verdict, "PASS")
+
+
+class DecisionSeamTest(unittest.TestCase):
+    class StubAdapter:
+        def __init__(self, action):
+            self.action = action
+            self.calls = 0
+
+        def decide(self, _context):
+            self.calls += 1
+            return self.action
+
+    def test_hybrid_seam_uses_visual_only_when_router_requests_it(self):
+        dom = self.StubAdapter(Action(action="wait", text="100"))
+        visual = self.StubAdapter(Action(action="click_at", observation_id=1, x=0.4, y=0.5))
+        seam = HybridDecisionAdapter(dom=dom, visual=visual)
+        state = AgentState(goal="拖动蓝色方块")
+        snap = snapshot(canvas_count=1).model_copy(update={"observation_id": 1})
+
+        action = seam.decide(snap, state.goal, state)
+
+        self.assertEqual(action.action, "click_at")
+        self.assertEqual(dom.calls, 0)
+        self.assertEqual(visual.calls, 1)
+        self.assertEqual(state.visual_calls, 1)
+        self.assertTrue(state.spatial_required)
+
+    def test_dom_only_task_never_calls_visual_adapter(self):
+        dom = self.StubAdapter(Action(action="wait", text="100"))
+        visual = self.StubAdapter(Action(action="wait", text="100"))
+        seam = HybridDecisionAdapter(dom=dom, visual=visual)
+        state = AgentState(goal="填写登录表单")
+        snap = PageSnapshot(
+            url="http://example.test",
+            title="Form",
+            elements=[PageElement(index=0, tag="input", accessible_name="邮箱")],
+        )
+
+        seam.decide(snap, state.goal, state)
+
+        self.assertEqual(dom.calls, 1)
+        self.assertEqual(visual.calls, 0)
+        self.assertEqual(state.dom_calls, 1)
+
+    def test_missing_or_exhausted_visual_capability_stops_uncertain(self):
+        dom = self.StubAdapter(Action(action="wait", text="100"))
+        no_visual = HybridDecisionAdapter(dom=dom, visual=None)
+        state = AgentState(goal="选择蓝色方块")
+        snap = snapshot(canvas_count=1).model_copy(update={"observation_id": 1})
+        missing = no_visual.decide(snap, state.goal, state)
+        self.assertEqual(missing.action, "finish")
+        self.assertEqual(missing.completion_claim, "uncertain")
+
+        visual = self.StubAdapter(Action(action="wait", text="100"))
+        exhausted = HybridDecisionAdapter(dom=dom, visual=visual, visual_budget=6)
+        exhausted_state = AgentState(goal="选择蓝色方块", visual_calls=6)
+        stopped = exhausted.decide(snap, exhausted_state.goal, exhausted_state)
+        self.assertEqual(stopped.completion_claim, "uncertain")
+        self.assertTrue(exhausted_state.visual_budget_exhausted)
+        self.assertEqual(visual.calls, 0)
+
+    def test_invalid_structured_action_reobserves_instead_of_crashing_run(self):
+        state = AgentState(goal="点击按钮")
+        snap = snapshot().model_copy(update={"observation_id": 1})
+        with patch(
+            "backend.reasoning.llm.decide",
+            side_effect=StructuredOutputError("Action", "坐标格式无效"),
+        ), patch("backend.reasoning.llm.vision_enabled", return_value=False):
+            decide = make_decide(use_llm=True, fallback_rule=False)
+            action = decide(snap, state.goal, state)
+
+        self.assertIsNone(action)

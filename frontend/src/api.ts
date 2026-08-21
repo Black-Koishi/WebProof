@@ -1,27 +1,78 @@
-// API 客户端：类型 + 请求封装（base 由 vite define 注入）
-// 后端地址；API 全部挂在 /api 前缀下，截图等静态资源挂在根路径
-const BACKEND_BASE: string = (globalThis as any).__API_BASE__ ?? 'http://localhost:8010'
-export const API_BASE: string = `${BACKEND_BASE}/api`
+declare const __API_BASE__: string
 
-export interface TestCase {
+const BACKEND_BASE = typeof __API_BASE__ === 'string' ? __API_BASE__ : 'http://localhost:8010'
+export const API_BASE = `${BACKEND_BASE}/api`
+
+export type RunStatus = 'queued' | 'running' | 'passed' | 'failed' | 'error' | 'review' | 'cancelled'
+export type TaskStatus = RunStatus | 'partial'
+export type RunPhase = 'queued' | 'opening' | 'observing' | 'deciding' | 'acting' | 'recovering' | 'verifying' | 'completed'
+
+export interface AssertionInput {
+  kind: 'url_contains' | 'text_visible' | 'element_visible'
+  target: string
+}
+
+export interface ProjectSummary {
   id: number
-  project_id: number
+  name: string
+  description: string
+  base_url: string
+  created_at: string
+  archived_at: string | null
+  test_count: number
+  passed_count: number
+  failed_count: number
+  review_count: number
+  untested_count: number
+  running_count: number
+  latest_run_at: string | null
+}
+
+export interface ProjectTestCase {
+  id: number
   name: string
   start_url: string
   goal: string
+  timeout: number
+  max_steps: number
+  revision: number
+  archived_at: string | null
+  assertions: AssertionInput[]
+  latest_status: RunStatus | null
+  latest_run_id: number | null
+  latest_run_at: string | null
+}
+
+export interface ProjectOverview {
+  id: number
+  name: string
+  description: string
+  base_url: string
+  created_at: string
+  archived_at: string | null
+  test_cases: ProjectTestCase[]
+  runs_total: number
+  runs_passed: number
+  runs_failed: number
+  runs_review: number
+  latest_run_at: string | null
+}
+
+export interface TestCaseDetail {
+  id: number
+  project_id: number
+  project_name: string
+  project_archived_at: string | null
+  name: string
+  start_url: string
+  goal: string
+  assertions: AssertionInput[]
   max_steps: number
   timeout: number
   revision: number
-}
-
-export interface GlobalStats {
-  projects: number
-  test_cases: number
-  batches: number
-  runs: number
-  running_batches: number
-  running_runs: number
-  case_status: Record<string, number>
+  archived_at: string | null
+  base_url: string
+  created_at: string
 }
 
 export interface TestCaseRevision {
@@ -36,32 +87,55 @@ export interface TestCaseRevision {
   created_at: string
 }
 
-export interface Project {
+export interface TaskResultCounts {
+  queued: number
+  running: number
+  passed: number
+  failed: number
+  review: number
+  error: number
+  cancelled: number
+}
+
+export interface RunTask {
+  ref: string
   id: number
+  display_id: string
+  kind: 'single' | 'batch'
   name: string
   description: string
-  base_url: string
+  project_id: number
+  project_name: string
+  project_archived_at?: string | null
+  test_count: number
+  done_count: number
+  status: TaskStatus
+  created_at: string
+  finished_at: string | null
+  duration: number | null
+  concurrency?: number
+  result_counts: TaskResultCounts
 }
 
-export interface ProjectOverview extends Project {
-  test_cases: {
-    id: number
-    name: string
-    start_url: string
-    goal: string
-    timeout: number
-    max_steps: number
-    latest_status: string | null
-  }[]
-  runs_total: number
-  runs_passed: number
-  runs_failed: number
-  runs_review: number
+export interface RunTaskChild {
+  id: number
+  test_case_id: number
+  test_case_name: string
+  goal: string
+  assertions: AssertionInput[]
+  status: RunStatus
+  phase: RunPhase
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  duration: number | null
+  fail_reason: string
+  tc_snapshot: RunSnapshot | null
 }
 
-export interface AssertionInput {
-  kind: 'url_contains' | 'text_visible' | 'element_visible'
-  target: string
+export interface RunTaskDetail extends RunTask {
+  runs: RunTaskChild[]
+  run_configs?: Record<string, { timeout: number; max_steps: number }>
 }
 
 export interface PlanStep {
@@ -72,14 +146,16 @@ export interface PlanStep {
 
 export interface EvidenceRef {
   observation_id: number
-  source_type: 'element' | 'url' | 'title'
+  source_type: 'element' | 'url' | 'title' | 'body'
   source_id: number | null
   claim: string
+  quote?: string
   resolved?: string | null
 }
 
 export interface AgentResult {
   verdict: 'PASS' | 'FAIL' | 'REVIEW' | null
+  completion_claim?: 'achieved' | 'blocked' | 'uncertain' | null
   evidence: string[]
   evidence_refs: EvidenceRef[]
   visual_verdict?: { verdict: string; reason: string; evidence: string[] } | null
@@ -87,145 +163,214 @@ export interface AgentResult {
   replans: { reason: string; added_steps: string[] }[]
 }
 
-export interface AssertionResults {
-  deterministic: { kind: string; target: string; ok: boolean }[]
-  agent: AgentResult
-}
-
 export interface RunStep {
   seq: number
   action: string
   element_id: number | null
+  observation_id?: number | null
+  action_data?: { x?: number; y?: number; path?: { x: number; y: number }[] }
   text: string | null
   url: string
   status: string
   reason: string
   screenshot_path: string
   semantic: {
-    state_summary: string
-    plan_progress: PlanStep[]
-    verdict: string | null
+    state_summary?: string
+    plan_progress?: PlanStep[]
+    verdict?: string | null
+    completion_claim?: 'achieved' | 'blocked' | 'uncertain' | null
   }
+}
+
+export interface RunSnapshot {
+  project_id?: number
+  project_name?: string
+  base_url?: string
+  revision: number
+  name: string
+  start_url: string
+  goal: string
+  assertions: AssertionInput[]
+  max_steps: number
+  timeout: number
 }
 
 export interface Run {
   id: number
   test_case_id: number
-  batch_id?: number
-  status: 'running' | 'passed' | 'failed' | 'error' | 'review'
-  started_at: string
+  batch_id?: number | null
+  task_ref: string
+  project_id?: number
+  project_name?: string
+  test_case_name?: string
+  goal?: string
+  status: RunStatus
+  phase: RunPhase
+  created_at: string
+  started_at: string | null
   finished_at: string | null
   duration: number | null
-  metrics: { actions?: number; llm_calls?: number; retries?: number }
+  metrics: {
+    actions?: number; llm_calls?: number; dom_calls?: number; visual_calls?: number
+    input_tokens?: number; output_tokens?: number; model_latency_ms?: number
+    decision_mode?: string; retries?: number
+  }
   fail_reason: string
+  failure_code?: string
+  judgment?: {
+    status?: RunStatus
+    failure_code?: string | null
+    reason?: string
+    semantic?: { verdict: 'PASS' | 'FAIL'; confidence: number; reason: string; fact_ids: string[] } | null
+    visual?: { verdict: 'PASS' | 'FAIL'; confidence: number; reason: string; evidence: string[] } | null
+    facts?: { fact_id: string; source_type: string; value: string; claim: string; state?: Record<string, unknown> }[]
+    invalid_evidence?: string[]
+  }
+  oracle?: { available?: boolean; done?: boolean | null; reward?: number | null }
   screenshots: string[]
-  assertions: AssertionResults
+  assertions: {
+    deterministic: { kind: string; target: string; ok: boolean }[]
+    agent: Partial<AgentResult>
+  }
   steps: RunStep[]
   recovery: { seq: number; reason: string; recovered_action: string | null }[]
-  test_case_name?: string
-  project_name?: string
-  goal?: string
-  tc_snapshot?: {
-    revision: number
-    name: string
-    start_url: string
-    goal: string
-    assertions: AssertionInput[]
-    max_steps: number
-    timeout: number
+  tc_snapshot: RunSnapshot | null
+  manual_review: {
+    original_status: 'review'
+    verdict: 'passed' | 'failed'
+    note: string
+    reviewed_at: string
   } | null
 }
 
-export interface TestCaseDetail extends TestCase {
-  assertions: AssertionInput[]
-}
-
-export interface Batch {
-  id: number
-  project_id: number
-  name: string
-  description: string
-  test_case_ids: number[]
-  concurrency: number
-  status: 'running' | 'passed' | 'partial' | 'cancelled'
-  created_at: string
-  finished_at: string | null
-  project_name?: string
-}
-
-export interface BatchRun {
+export interface RunListItem {
   id: number
   test_case_id: number
-  status: string
+  batch_id: number | null
+  status: RunStatus
+  phase: RunPhase
+  created_at: string
   started_at: string | null
   finished_at: string | null
   duration: number | null
   fail_reason: string
+  metrics: Record<string, number | string>
   test_case_name: string
+  project_name: string
+  project_id: number
+  goal: string
 }
 
-export interface BatchDetail extends Batch {
-  runs: BatchRun[]
+export interface DashboardData {
+  period: '24h' | '7d' | '30d'
+  task_count: number
+  completed_test_count: number
+  results: { passed: number; failed: number; review: number; pass_rate: number | null }
+  active_tasks: RunTask[]
+  attention: RunListItem[]
+  recent_tasks: RunTask[]
+}
+
+export interface ModelSetting {
+  kind: 'agent' | 'vision'
+  enabled: boolean
+  model_name: string
+  base_url: string
+  api_key_configured: boolean
+  api_key_hint: string
+  connection_status: string
+  last_error: string
+  last_tested_at: string | null
+  source: 'database' | 'environment'
+}
+
+export class ApiError extends Error {
+  status: number
+  code: string
+
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+  }
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(API_BASE + path, {
+  const response = await fetch(API_BASE + path, {
     headers: { 'Content-Type': 'application/json' },
     ...init,
   })
-  if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`)
-  return resp.json() as Promise<T>
+  const text = await response.text()
+  const payload = text ? JSON.parse(text) : null
+  if (!response.ok) {
+    const detail = payload?.detail ?? payload
+    throw new ApiError(response.status, detail?.code ?? 'REQUEST_FAILED', detail?.message ?? String(detail ?? response.status))
+  }
+  return payload as T
 }
 
+const json = (method: string, body?: unknown): RequestInit => ({
+  method,
+  body: body === undefined ? undefined : JSON.stringify(body),
+})
+
 export const api = {
-  listProjects: () => request<Project[]>('/projects'),
-  createProject: (name: string, baseUrl: string, description: string) =>
-    request<Project>('/projects', { method: 'POST', body: JSON.stringify({ name, base_url: baseUrl, description }) }),
-  getProjectOverview: (id: number) => request<ProjectOverview>(`/projects/${id}`),
-  listTestCases: () => request<TestCase[]>('/test-cases'),
+  listProjects: (scope: 'active' | 'archived' | 'all' = 'active') =>
+    request<ProjectSummary[]>(`/projects?scope=${scope}`),
+  getProject: (id: number, testScope: 'active' | 'archived' = 'active') =>
+    request<ProjectOverview>(`/projects/${id}?test_scope=${testScope}`),
+  createProject: (body: { name: string; base_url: string; description: string }) =>
+    request<ProjectSummary>('/projects', json('POST', body)),
+  updateProject: (id: number, body: { name: string; base_url: string; description: string }) =>
+    request<ProjectSummary>(`/projects/${id}`, json('PUT', body)),
+  archiveProject: (id: number) => request<ProjectSummary>(`/projects/${id}/archive`, json('POST')),
+  restoreProject: (id: number) => request<ProjectSummary>(`/projects/${id}/restore`, json('POST')),
+
   getTestCase: (id: number) => request<TestCaseDetail>(`/test-cases/${id}`),
-  updateTestCase: (id: number, body: {
-    name: string
-    start_url: string
-    goal: string
-    assertions: AssertionInput[]
-    max_steps?: number
-    timeout?: number
-  }) => request<TestCase>(`/test-cases/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
-  listRevisions: (id: number) => request<TestCaseRevision[]>(`/test-cases/${id}/revisions`),
   createTestCase: (body: {
-    project_id: number
-    name: string
-    start_url: string
-    goal: string
-    assertions: AssertionInput[]
-    max_steps?: number
-    timeout?: number
-  }) => request<TestCase>('/test-cases', { method: 'POST', body: JSON.stringify(body) }),
+    project_id: number; name: string; start_url: string; goal: string
+    assertions: AssertionInput[]; max_steps: number; timeout: number
+  }) => request<TestCaseDetail>('/test-cases', json('POST', body)),
+  updateTestCase: (id: number, body: {
+    name: string; start_url: string; goal: string
+    assertions: AssertionInput[]; max_steps: number; timeout: number
+  }) => request<TestCaseDetail>(`/test-cases/${id}`, json('PUT', body)),
+  copyTestCase: (id: number) => request<TestCaseDetail>(`/test-cases/${id}/copy`, json('POST')),
+  archiveTestCase: (id: number) => request<TestCaseDetail>(`/test-cases/${id}/archive`, json('POST')),
+  restoreTestCase: (id: number) => request<TestCaseDetail>(`/test-cases/${id}/restore`, json('POST')),
+  listRevisions: (id: number) => request<TestCaseRevision[]>(`/test-cases/${id}/revisions`),
+
+  listRunTasks: (params: { projectId?: number; status?: string; q?: string } = {}) => {
+    const search = new URLSearchParams()
+    if (params.projectId != null) search.set('project_id', String(params.projectId))
+    if (params.status) search.set('status', params.status)
+    if (params.q) search.set('q', params.q)
+    return request<RunTask[]>(`/run-tasks${search.size ? `?${search}` : ''}`)
+  },
+  createRunTask: (body: {
+    project_id: number; name: string; description: string; concurrency: number
+    test_cases: { test_case_id: number; max_steps?: number; timeout?: number }[]
+  }) => request<{ ref: string; id: number; kind: string; primary_run_id: number | null }>('/run-tasks', json('POST', body)),
+  getRunTask: (ref: string) => request<RunTaskDetail>(`/run-tasks/${ref}`),
+  cancelRunTask: (ref: string) => request<{ ref: string; status: string }>(`/run-tasks/${ref}/cancel`, json('POST')),
+
   listRuns: (testCaseId?: number) =>
-    request<Run[]>(`/runs${testCaseId != null ? `?test_case_id=${testCaseId}` : ''}`),
+    request<RunListItem[]>(`/runs${testCaseId != null ? `?test_case_id=${testCaseId}` : ''}`),
   getRun: (id: number) => request<Run>(`/runs/${id}`),
-  startRun: (testCaseId: number) =>
-    request<{ id: number; status: string }>('/runs', {
-      method: 'POST',
-      body: JSON.stringify({ test_case_id: testCaseId }),
-    }),
-  listBatches: (projectId?: number) =>
-    request<Batch[]>(`/batches${projectId != null ? `?project_id=${projectId}` : ''}`),
-  getStats: () => request<GlobalStats>('/stats'),
-  getBatch: (id: number) => request<BatchDetail>(`/batches/${id}`),
-  createBatch: (body: {
-    project_id: number
-    name: string
-    description: string
-    test_case_ids: number[]
-    concurrency: number
-    run_configs?: Record<string, { timeout?: number; max_steps?: number }>
-  }) => request<Batch>('/batches', { method: 'POST', body: JSON.stringify(body) }),
-  cancelBatch: (id: number) =>
-    request<{ id: number; status: string }>(`/batches/${id}/cancel`, { method: 'POST' }),
+  reviewRun: (id: number, verdict: 'passed' | 'failed', note: string) =>
+    request<Run>(`/runs/${id}/review`, json('POST', { verdict, note })),
+
+  getDashboard: (period: '24h' | '7d' | '30d') => request<DashboardData>(`/dashboard?period=${period}`),
+  getModelSettings: () => request<{ agent: ModelSetting; vision: ModelSetting }>('/settings/models'),
+  testModelSetting: (kind: 'agent' | 'vision', body: {
+    enabled: boolean; model_name: string; base_url: string; api_key: string
+  }) => request<{ ok: boolean; message: string }>(`/settings/models/${kind}/test`, json('POST', body)),
+  saveModelSetting: (kind: 'agent' | 'vision', body: {
+    enabled: boolean; model_name: string; base_url: string; api_key: string
+  }) => request<ModelSetting>(`/settings/models/${kind}`, json('PUT', body)),
 }
 
 export function screenshotUrl(path: string): string {
-  return `${BACKEND_BASE}/${path}`
+  return `${BACKEND_BASE}/${path.replace(/^\//, '')}`
 }

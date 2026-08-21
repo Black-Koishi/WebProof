@@ -1,39 +1,31 @@
-"""Web Test Agent 后端 API（D4 产出，复用项目一 FastAPI 分层）。
+"""FastAPI 表现层：项目、测试、统一运行任务、报告与模型设置。"""
+from __future__ import annotations
 
-路由只做参数校验与 HTTP，业务在 run_service；QARuntime 在后台线程执行
-（MVP runtime，不引任务队列）。
-"""
 from contextlib import asynccontextmanager
-from typing import Optional
+from pathlib import Path
+from typing import Literal, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend.services import run_service
 from backend.infra.db import init_db
+from backend.services import run_service, settings_service
 
 init_db()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """应用生命周期：服务真正启动时回收僵尸 run（import 不触发副作用）。"""
-    # 服务真正启动时才回收僵尸 run（上个进程被杀留下的 running 状态）。
-    # 放在 lifespan 而非模块顶层：import 模块不应有破坏性副作用（否则
-    # 任何 import backend.api 都会把正在执行的 run 误标为 error）。
-    _interrupted = run_service.recover_interrupted_runs()
-    if _interrupted:
-        print(f"[startup] 回收 {_interrupted} 个中断的 run（服务重启前遗留的 running 状态）")
+    interrupted = run_service.recover_interrupted_runs()
+    if interrupted:
+        print(f"[startup] 回收 {interrupted} 个中断的运行")
     yield
 
 
-app = FastAPI(title="Web Test Agent API",
-              description="Project / Test Case / Run / Result 四对象",
-              lifespan=lifespan)
-
-# D5 前端（React dev server）跨域访问
+app = FastAPI(title="AI Web QA API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -41,208 +33,346 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 截图静态目录（Run Detail 页 <img> 加载执行证据）。
-# routes.py 在 backend/api/ 下，parents[2] 才是项目根（分层后多了一层）；
-# run_executor 以相对路径把截图写到项目根/screenshots。
-from pathlib import Path
-_SHOTS_DIR = Path(__file__).resolve().parents[2] / "screenshots"
+_ROOT = Path(__file__).resolve().parents[2]
+_SHOTS_DIR = _ROOT / "screenshots"
 _SHOTS_DIR.mkdir(exist_ok=True)
 app.mount("/screenshots", StaticFiles(directory=str(_SHOTS_DIR)), name="screenshots")
 
-# 前端构建产物静态托管（生产式部署：不再依赖 Vite dev server）
-_FE_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+_FE_DIST = _ROOT / "frontend" / "dist"
 if (_FE_DIST / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=str(_FE_DIST / "assets")), name="assets")
 
 
-# ── 请求模型 ─────────────────────────────────────────
+def _service_error(exc: Exception, *, not_found: bool = False):
+    if isinstance(exc, run_service.ModelNotConfiguredError):
+        raise HTTPException(409, detail={
+            "code": "MODEL_NOT_CONFIGURED",
+            "message": str(exc),
+        })
+    if isinstance(exc, run_service.ConflictError):
+        raise HTTPException(409, detail={"code": "CONFLICT", "message": str(exc)})
+    if not_found:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)})
+    raise HTTPException(400, detail={"code": "INVALID_REQUEST", "message": str(exc)})
+
+
 class ProjectIn(BaseModel):
-    """新建项目的请求体。"""
     name: str = Field(min_length=1)
     description: str = ""
-    base_url: str = "http://localhost:8000"  # 被测网站地址（PRD：用户给出网站地址）
+    base_url: str = Field(default="http://localhost:8000", min_length=1)
 
 
-class TestCaseIn(BaseModel):
-    """新建测试用例的请求体（含护栏参数）。"""
+class TestCaseCreateIn(BaseModel):
     project_id: int
     name: str = Field(min_length=1)
-    start_url: str = ""  # 允许留空：空 = 直接测网站根地址
+    start_url: str = ""
     goal: str = Field(min_length=1)
     assertions: list[dict] = []
     max_steps: int = Field(default=25, ge=1, le=100)
-    timeout: int = Field(default=120, ge=1, le=600)
+    timeout: int = Field(default=120, ge=1, le=3600)
+
+
+class TestCaseUpdateIn(BaseModel):
+    name: str = Field(min_length=1)
+    start_url: str = ""
+    goal: str = Field(min_length=1)
+    assertions: list[dict] = []
+    max_steps: int = Field(default=25, ge=1, le=100)
+    timeout: int = Field(default=120, ge=1, le=3600)
 
 
 class RunIn(BaseModel):
-    """触发一次 run 的请求体。"""
     test_case_id: int
+    max_steps: Optional[int] = Field(default=None, ge=1, le=100)
+    timeout: Optional[int] = Field(default=None, ge=1, le=3600)
 
 
-# ── Project ──────────────────────────────────────────
+class RunTaskCaseIn(BaseModel):
+    test_case_id: int
+    max_steps: Optional[int] = Field(default=None, ge=1, le=100)
+    timeout: Optional[int] = Field(default=None, ge=1, le=3600)
+
+
+class RunTaskIn(BaseModel):
+    project_id: int
+    name: str = ""
+    description: str = ""
+    test_cases: list[RunTaskCaseIn] = Field(min_length=1)
+    concurrency: int = Field(default=1, ge=1, le=20)
+
+
+class BatchIn(BaseModel):
+    project_id: int
+    name: str = Field(min_length=1)
+    description: str = ""
+    test_case_ids: list[int] = Field(min_length=1)
+    concurrency: int = Field(default=1, ge=1, le=20)
+    run_configs: Optional[dict] = None
+
+
+class ReviewIn(BaseModel):
+    verdict: Literal["passed", "failed"]
+    note: str = ""
+
+
+class ModelSettingIn(BaseModel):
+    enabled: bool = True
+    model_name: str = ""
+    base_url: str = ""
+    api_key: str = ""
+
+
 @app.get("/api/health")
 def health() -> dict:
-    """健康检查。"""
     return {"status": "ok"}
 
 
 @app.get("/api/stats")
 def get_stats() -> dict:
-    """GET /stats：全局统计（仪表盘）。"""
     return run_service.get_global_stats()
 
 
+@app.get("/api/dashboard")
+def get_dashboard(period: str = "7d") -> dict:
+    try:
+        return run_service.get_dashboard(period)
+    except ValueError as exc:
+        _service_error(exc)
+
+
+# ── Projects ─────────────────────────────────────────
 @app.post("/api/projects", status_code=201)
 def create_project(body: ProjectIn) -> dict:
-    """POST /projects：创建项目。"""
-    return run_service.create_project(body.name, base_url=body.base_url,
-                                      description=body.description)
+    try:
+        return run_service.create_project(**body.model_dump())
+    except ValueError as exc:
+        _service_error(exc)
 
 
 @app.get("/api/projects")
-def list_projects() -> list[dict]:
-    """GET /projects：列出所有项目。"""
-    return run_service.list_projects()
+def list_projects(scope: str = "active") -> list[dict]:
+    try:
+        return run_service.list_projects(scope)
+    except ValueError as exc:
+        _service_error(exc)
 
 
 @app.get("/api/projects/{project_id}")
-def get_project_overview(project_id: int) -> dict:
-    """GET /projects/{id}：项目概览。"""
-    d = run_service.get_project_overview(project_id)
-    if d is None:
-        raise HTTPException(404, f"project {project_id} not found")
-    return d
+def get_project(project_id: int, test_scope: str = "active") -> dict:
+    result = run_service.get_project_overview(project_id, test_scope)
+    if result is None:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": "项目不存在"})
+    return result
 
 
-# ── Test Case ────────────────────────────────────────
+@app.put("/api/projects/{project_id}")
+def update_project(project_id: int, body: ProjectIn) -> dict:
+    try:
+        return run_service.update_project(project_id, **body.model_dump())
+    except ValueError as exc:
+        _service_error(exc, not_found="not found" in str(exc))
+
+
+@app.post("/api/projects/{project_id}/archive")
+def archive_project(project_id: int) -> dict:
+    try:
+        return run_service.archive_project(project_id)
+    except ValueError as exc:
+        _service_error(exc, not_found="not found" in str(exc))
+
+
+@app.post("/api/projects/{project_id}/restore")
+def restore_project(project_id: int) -> dict:
+    try:
+        return run_service.restore_project(project_id)
+    except ValueError as exc:
+        _service_error(exc, not_found=True)
+
+
+# ── Test cases ───────────────────────────────────────
 @app.post("/api/test-cases", status_code=201)
-def create_test_case(body: TestCaseIn) -> dict:
-    """POST /test-cases：创建测试用例。"""
-    # 校验 project 存在
-    projects = run_service.list_projects()
-    if not any(p["id"] == body.project_id for p in projects):
-        raise HTTPException(404, f"project {body.project_id} not found")
-    return run_service.create_test_case(**body.model_dump())
+def create_test_case(body: TestCaseCreateIn) -> dict:
+    try:
+        return run_service.create_test_case(**body.model_dump())
+    except ValueError as exc:
+        _service_error(exc)
 
 
 @app.get("/api/test-cases")
-def list_test_cases() -> list[dict]:
-    """GET /test-cases：列出所有测试用例。"""
-    return run_service.list_test_cases()
+def list_test_cases(project_id: Optional[int] = None, scope: str = "active") -> list[dict]:
+    return run_service.list_test_cases(project_id=project_id, scope=scope)
 
 
 @app.get("/api/test-cases/{test_case_id}")
 def get_test_case(test_case_id: int) -> dict:
-    """GET /test-cases/{id}：单个测试用例。"""
-    tc = run_service.get_test_case(test_case_id)
-    if tc is None:
-        raise HTTPException(404, f"test_case {test_case_id} not found")
-    return tc
+    result = run_service.get_test_case(test_case_id)
+    if result is None:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": "测试不存在"})
+    return result
 
 
 @app.put("/api/test-cases/{test_case_id}")
-def update_test_case(test_case_id: int, body: TestCaseIn) -> dict:
-    """PUT /test-cases/{id}：编辑测试用例（自动产生新版本，只影响未来运行）。"""
+def update_test_case(test_case_id: int, body: TestCaseUpdateIn) -> dict:
     try:
-        return run_service.update_test_case(test_case_id, **body.model_dump(exclude={"project_id"}))
-    except ValueError as e:
-        raise HTTPException(404, str(e))
+        return run_service.update_test_case(test_case_id, **body.model_dump())
+    except ValueError as exc:
+        _service_error(exc, not_found="not found" in str(exc))
 
 
 @app.get("/api/test-cases/{test_case_id}/revisions")
-def list_test_case_revisions(test_case_id: int) -> list[dict]:
-    """GET /test-cases/{id}/revisions：版本历史。"""
+def list_revisions(test_case_id: int) -> list[dict]:
     return run_service.list_test_case_revisions(test_case_id)
 
 
-# ── Run ──────────────────────────────────────────────
+@app.post("/api/test-cases/{test_case_id}/copy", status_code=201)
+def copy_test_case(test_case_id: int) -> dict:
+    try:
+        return run_service.copy_test_case(test_case_id)
+    except ValueError as exc:
+        _service_error(exc, not_found="not found" in str(exc))
+
+
+@app.post("/api/test-cases/{test_case_id}/archive")
+def archive_test_case(test_case_id: int) -> dict:
+    try:
+        return run_service.archive_test_case(test_case_id)
+    except ValueError as exc:
+        _service_error(exc, not_found="not found" in str(exc))
+
+
+@app.post("/api/test-cases/{test_case_id}/restore")
+def restore_test_case(test_case_id: int) -> dict:
+    try:
+        return run_service.restore_test_case(test_case_id)
+    except ValueError as exc:
+        _service_error(exc, not_found="not found" in str(exc))
+
+
+# ── Unified run tasks ────────────────────────────────
+@app.post("/api/run-tasks", status_code=201)
+def create_run_task(body: RunTaskIn) -> dict:
+    try:
+        return run_service.create_run_task(
+            body.project_id, body.name,
+            [case.model_dump(exclude_none=True) for case in body.test_cases],
+            body.concurrency, body.description,
+        )
+    except ValueError as exc:
+        _service_error(exc)
+
+
+@app.get("/api/run-tasks")
+def list_run_tasks(project_id: Optional[int] = None, status: Optional[str] = None,
+                   q: Optional[str] = None) -> list[dict]:
+    return run_service.list_run_tasks(project_id=project_id, status=status, q=q)
+
+
+@app.get("/api/run-tasks/{task_ref}")
+def get_run_task(task_ref: str) -> dict:
+    result = run_service.get_run_task(task_ref)
+    if result is None:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": "运行任务不存在"})
+    return result
+
+
+@app.post("/api/run-tasks/{task_ref}/cancel")
+def cancel_run_task(task_ref: str) -> dict:
+    if not run_service.cancel_task(task_ref):
+        raise HTTPException(409, detail={"code": "NOT_RUNNING", "message": "运行任务已结束或不存在"})
+    return {"ref": task_ref, "status": "cancelled"}
+
+
+# ── Runs ─────────────────────────────────────────────
 @app.post("/api/runs", status_code=201)
 def start_run(body: RunIn) -> dict:
-    """POST /runs：触发一次 run（后台执行）。"""
     try:
-        return run_service.start_run(body.test_case_id)
-    except ValueError as e:
-        raise HTTPException(404, str(e))
+        return run_service.start_run(body.test_case_id, body.timeout, body.max_steps)
+    except ValueError as exc:
+        _service_error(exc)
 
 
 @app.get("/api/runs")
-def list_runs(
-    test_case_id: Optional[int] = None,
-    project_id: Optional[int] = None,
-    status: Optional[str] = None,
-    batch_id: Optional[int] = None,
-    q: Optional[str] = None,
-) -> list[dict]:
-    """GET /runs：run 列表（可按 test_case/项目/状态/批次/名称过滤）。"""
-    return run_service.list_runs(
-        test_case_id=test_case_id, project_id=project_id,
-        status=status, batch_id=batch_id, q=q,
-    )
+def list_runs(test_case_id: Optional[int] = None, project_id: Optional[int] = None,
+              status: Optional[str] = None, batch_id: Optional[int] = None,
+              q: Optional[str] = None) -> list[dict]:
+    return run_service.list_runs(test_case_id, project_id, status, batch_id, q)
 
 
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: int) -> dict:
-    """GET /runs/{id}：run 详情（含全部步骤）。"""
-    run = run_service.get_run(run_id)
-    if run is None:
-        raise HTTPException(404, f"run {run_id} not found")
-    return run
+    result = run_service.get_run(run_id)
+    if result is None:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": "运行不存在"})
+    return result
 
 
-# ── Batch ────────────────────────────────────────────
-class BatchIn(BaseModel):
-    """创建批次的请求体。"""
-    project_id: int
-    name: str = Field(min_length=1)
-    description: str = ""
-    test_case_ids: list[int] = Field(min_length=1)
-    concurrency: int = Field(default=1, ge=1)
-    run_configs: Optional[dict] = None  # 逐用例执行配置覆盖 {"tc_id": {"timeout":..., "max_steps":...}}
+@app.post("/api/runs/{run_id}/review")
+def review_run(run_id: int, body: ReviewIn) -> dict:
+    try:
+        return run_service.review_run(run_id, body.verdict, body.note)
+    except ValueError as exc:
+        _service_error(exc, not_found="not found" in str(exc))
 
 
+# ── Batch compatibility ─────────────────────────────
 @app.post("/api/batches", status_code=201)
 def create_batch(body: BatchIn) -> dict:
-    """POST /batches：创建批次并启动并行调度。"""
     try:
         return run_service.create_batch(**body.model_dump())
-    except ValueError as e:
-        raise HTTPException(400, str(e))
+    except ValueError as exc:
+        _service_error(exc)
 
 
 @app.get("/api/batches")
 def list_batches(project_id: Optional[int] = None) -> list[dict]:
-    """GET /batches：批次列表（可按项目过滤）。"""
-    return run_service.list_batches(project_id=project_id)
+    return run_service.list_batches(project_id)
 
 
 @app.get("/api/batches/{batch_id}")
 def get_batch(batch_id: int) -> dict:
-    """GET /batches/{id}：批次详情（含子 runs）。"""
-    b = run_service.get_batch(batch_id)
-    if b is None:
-        raise HTTPException(404, f"batch {batch_id} not found")
-    return b
+    result = run_service.get_batch(batch_id)
+    if result is None:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": "批量任务不存在"})
+    return result
 
 
 @app.post("/api/batches/{batch_id}/cancel")
 def cancel_batch(batch_id: int) -> dict:
-    """POST /batches/{id}/cancel：取消批次（立即中断）。"""
     if not run_service.cancel_batch(batch_id):
-        raise HTTPException(404, f"batch {batch_id} not found or not running")
-    return {"id": batch_id, "status": "cancelling"}
+        raise HTTPException(409, detail={"code": "NOT_RUNNING", "message": "任务已结束或不存在"})
+    return {"id": batch_id, "status": "cancelled"}
 
 
-# ── 前端 SPA 托管（构建产物，替代 Vite dev server）─────
-# 必须放在所有 API 路由之后：API（/api/*）优先匹配，其余路径回退到
-# 前端静态文件或 index.html（BrowserRouter 深链接刷新依赖此回退）。
-from fastapi.responses import FileResponse
+# ── Model settings ───────────────────────────────────
+@app.get("/api/settings/models")
+def get_model_settings() -> dict:
+    return settings_service.list_public_settings()
 
 
+@app.post("/api/settings/models/{kind}/test")
+def test_model_setting(kind: Literal["agent", "vision"], body: ModelSettingIn) -> dict:
+    return settings_service.test_connection(kind, **body.model_dump())
+
+
+@app.put("/api/settings/models/{kind}")
+def save_model_setting(kind: Literal["agent", "vision"], body: ModelSettingIn) -> dict:
+    try:
+        result = settings_service.save_setting(kind, **body.model_dump())
+        from backend.reasoning.llm import clear_caches
+        clear_caches()
+        return result
+    except ValueError as exc:
+        _service_error(exc)
+
+
+# ── SPA fallback ─────────────────────────────────────
 @app.get("/{full_path:path}", include_in_schema=False)
 def spa_fallback(full_path: str):
-    """SPA 回退：存在的静态文件直接返回，其余返回 index.html 交给前端路由。"""
     if full_path:
         file = _FE_DIST / full_path
         if file.is_file():
             return FileResponse(file)
-    return FileResponse(_FE_DIST / "index.html")
+    index = _FE_DIST / "index.html"
+    if not index.is_file():
+        raise HTTPException(503, "前端尚未构建")
+    return FileResponse(index)

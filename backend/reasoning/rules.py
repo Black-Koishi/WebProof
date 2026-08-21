@@ -7,6 +7,7 @@
 """
 from backend.domain.contracts import Action
 from backend.domain.state import DecideFn
+from backend.reasoning.model_calls import StructuredOutputError
 
 
 def make_login_rule():
@@ -110,7 +111,13 @@ def make_cart_rule():
     return decide
 
 
-def make_decide(use_llm: bool = True, fault_inject: bool = False, rule=None) -> DecideFn:
+def make_decide(
+    use_llm: bool = True,
+    fault_inject: bool = False,
+    rule=None,
+    fallback_rule: bool = True,
+    browser_adapter=None,
+) -> DecideFn:
     """决策包装：LLM 优先（失败回退规则 stub）。
 
     use_llm=False：纯规则（不依赖网络）。fault_inject=True：首次决策注入
@@ -119,6 +126,25 @@ def make_decide(use_llm: bool = True, fault_inject: bool = False, rule=None) -> 
     """
     rule = rule or make_login_rule()
     faulted = {"done": False}
+    hybrid = None
+    if use_llm:
+        from backend.reasoning.decision import (
+            DOMDecisionAdapter,
+            HybridDecisionAdapter,
+            VisualDecisionAdapter,
+        )
+        from backend.reasoning.llm import decide as llm_decide
+        from backend.reasoning.llm import decide_visual, vision_enabled
+        visual = (
+            VisualDecisionAdapter(decide_visual, browser_adapter)
+            if browser_adapter is not None and vision_enabled()
+            else None
+        )
+        hybrid = HybridDecisionAdapter(
+            dom=DOMDecisionAdapter(llm_decide),
+            visual=visual,
+            visual_budget=5,  # the sixth visual call is reserved for independent judgment
+        )
 
     def decide(snap, goal, state):
         """决策：LLM 优先，失败回退规则 stub（含故障注入）。"""
@@ -127,29 +153,20 @@ def make_decide(use_llm: bool = True, fault_inject: bool = False, rule=None) -> 
             faulted["done"] = True
             return Action(action="click", element_id=999, reason="[故障注入]故意选不存在的元素")
         if use_llm:
-            from backend.reasoning.llm import decide as llm_decide
-            state.llm_calls += 1
-            # 导航检测：上次动作后页面 URL 变化 → 显式提示「导航已发生」
-            nav_hint = ""
-            if state.action_history and state.page_snapshot:
-                last_url = state.action_history[-1].url
-                cur_url = state.page_snapshot.url
-                if last_url and last_url != cur_url:
-                    nav_hint = (
-                        f"\n\n⚠️ 上次动作后页面已跳转：{last_url} → {cur_url}"
-                        "（导航已发生）。若测试目标是「完成跳转」，此刻即已达成。"
-                    )
-            act = llm_decide(
-                snap, goal,
-                history=state.action_history,
-                prev_plan_progress=state.plan_progress,
-                stall_count=state.stall_count,
-                assertions=state.assertions,
-                nav_hint=nav_hint,
-                initial_summary=state.initial_summary,
-            )
+            try:
+                act = hybrid.decide(snap, goal, state)
+            except StructuredOutputError:
+                # 模型已经完成一次 schema-aware 修复仍不合法：本轮不执行任何
+                # 动作，回到 Observe 获取新快照。护栏会把持续异常收敛为 REVIEW。
+                return None
+            except Exception:
+                if not fallback_rule:
+                    raise
+                act = None
             if act is not None:
                 return act
+            if not fallback_rule:
+                raise RuntimeError("模型未能返回有效决策")
         return rule(snap, goal, state)
 
     return decide

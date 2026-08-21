@@ -1,34 +1,70 @@
-"""Run 服务层：Project / Test Case / Run 的 CRUD + 后台执行（MVP runtime）。
+"""项目、测试、运行任务与运行报告的服务层。"""
+from __future__ import annotations
 
-复用项目一分层：路由只做参数校验与 HTTP，业务在 services。
-MVP runtime（设计文档 §8）：后台线程 + 轮询 status，不引 Celery/Redis；
-进程挂掉 Run 丢失可接受。执行时每次 run 创建独立 BrowserAdapter。
-"""
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from backend.infra import db
 from backend.services.run_executor import make_tc_snapshot, start_run_thread
 
 
+class ConflictError(ValueError):
+    """当前对象状态不允许执行该操作。"""
+
+
+class ModelNotConfiguredError(ValueError):
+    """Agent 模型尚未配置。"""
+
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _loads(value, fallback):
+    try:
+        return json.loads(value) if value else fallback
+    except Exception:
+        return fallback
+
+
+def _assertions(value) -> list[dict]:
+    items = value if isinstance(value, list) else []
+    allowed = {"url_contains", "text_visible", "element_visible"}
+    out = []
+    for item in items:
+        kind = str(item.get("kind", ""))
+        target = str(item.get("target", "")).strip()
+        if kind not in allowed:
+            raise ValueError(f"不支持的确定性校验类型: {kind}")
+        if not target:
+            raise ValueError("确定性校验的值不能为空")
+        out.append({"kind": kind, "target": target})
+    return out
+
+
 def recover_interrupted_runs() -> int:
-    """启动时回收僵尸 run：本进程启动时仍处于 running 的 run 必然是上个进程
-    被杀时留下的执行中断（后台线程随进程死亡，无人更新状态）——标记为 error，
-    避免「执行中」状态永久悬挂。返回回收数量。"""
+    """服务重启时回收已失去执行线程的 running/queued 记录。"""
     def _update(conn):
-        """把 running 状态的 run 与批次标记中断（调度线程随进程死亡）。"""
+        now = _now()
         cur = conn.execute(
-            "UPDATE runs SET status = 'error', finished_at = ?, "
-            "fail_reason = '执行中断：服务重启，后台执行线程已终止' "
+            "UPDATE runs SET status = 'error', phase = 'completed', finished_at = ?, "
+            "fail_reason = '执行中断：服务重启，后台执行线程已终止', "
+            "failure_code = 'GUARD_EXHAUSTED', "
+            "judgment_json = '{\"status\":\"error\",\"failure_code\":\"GUARD_EXHAUSTED\","
+            "\"reason\":\"执行中断：服务重启，后台执行线程已终止\"}' "
             "WHERE status = 'running'",
-            (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),),
+            (now,),
         )
-        # 批次同理：running 的批次（调度线程随进程死亡）→ cancelled
+        conn.execute(
+            "UPDATE runs SET status = 'cancelled', phase = 'completed', finished_at = ?, "
+            "fail_reason = '任务未开始：服务重启后原调度队列已失效' WHERE status = 'queued'",
+            (now,),
+        )
         conn.execute(
             "UPDATE test_batches SET status = 'cancelled', finished_at = ? "
             "WHERE status = 'running'",
-            (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),),
+            (now,),
         )
         return cur.rowcount
     return db.write(_update)
@@ -36,429 +72,779 @@ def recover_interrupted_runs() -> int:
 
 # ── Project ──────────────────────────────────────────
 def create_project(name: str, base_url: str = "http://localhost:8000", description: str = "") -> dict:
-    """创建项目（name + description + base_url），返回带 id 的字典。"""
+    name = name.strip()
+    if not name:
+        raise ValueError("项目名称不能为空")
     def _insert(conn):
-        """写入一行并返回自增 id（created_at 存本地时间，与批次/runs 一致）。"""
         cur = conn.execute(
             "INSERT INTO projects (name, description, base_url, created_at) VALUES (?, ?, ?, ?)",
-            (name, description, base_url, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            (name, description.strip(), base_url.strip(), _now()),
         )
         return cur.lastrowid
     pid = db.write(_insert)
-    return {"id": pid, "name": name, "description": description, "base_url": base_url}
+    return get_project(pid)
 
 
-def list_projects() -> list[dict]:
-    """列出所有项目（按创建时间从晚到早，最新在前）。"""
+def get_project(project_id: int) -> Optional[dict]:
+    row = db.query(lambda conn: conn.execute(
+        "SELECT * FROM projects WHERE id = ?", (project_id,)
+    ).fetchone())
+    return dict(row) if row is not None else None
+
+
+def _project_summary(conn, row) -> dict:
+    item = dict(row)
+    active_cases = conn.execute(
+        "SELECT id FROM test_cases WHERE project_id = ? AND archived_at IS NULL ORDER BY id",
+        (item["id"],),
+    ).fetchall()
+    ids = [r["id"] for r in active_cases]
+    statuses: list[str] = []
+    for tid in ids:
+        latest = conn.execute(
+            "SELECT status FROM runs WHERE test_case_id = ? "
+            "AND status NOT IN ('queued','running','cancelled') ORDER BY id DESC LIMIT 1",
+            (tid,),
+        ).fetchone()
+        statuses.append(latest["status"] if latest else "untested")
+    recent = conn.execute(
+        "SELECT MAX(COALESCE(r.finished_at, r.started_at, r.created_at)) AS latest "
+        "FROM runs r JOIN test_cases tc ON tc.id = r.test_case_id WHERE tc.project_id = ?",
+        (item["id"],),
+    ).fetchone()["latest"]
+    running_count = conn.execute(
+        "SELECT COUNT(DISTINCT r.test_case_id) FROM runs r "
+        "JOIN test_cases tc ON tc.id = r.test_case_id "
+        "WHERE tc.project_id = ? AND r.status IN ('queued','running')",
+        (item["id"],),
+    ).fetchone()[0]
+    item.update({
+        "test_count": len(ids),
+        "passed_count": statuses.count("passed"),
+        "failed_count": statuses.count("failed") + statuses.count("error"),
+        "review_count": statuses.count("review"),
+        "untested_count": statuses.count("untested"),
+        "running_count": running_count,
+        "latest_run_at": recent,
+    })
+    return item
+
+
+def list_projects(scope: str = "active") -> list[dict]:
+    if scope not in {"active", "archived", "all"}:
+        raise ValueError("scope 必须为 active、archived 或 all")
     def _query(conn):
-        """在连接上执行查询并返回结果。"""
-        return [dict(r) for r in conn.execute("SELECT * FROM projects ORDER BY created_at DESC, id DESC")]
+        sql = "SELECT * FROM projects"
+        if scope == "active":
+            sql += " WHERE archived_at IS NULL"
+        elif scope == "archived":
+            sql += " WHERE archived_at IS NOT NULL"
+        sql += " ORDER BY created_at DESC, id DESC"
+        return [_project_summary(conn, row) for row in conn.execute(sql).fetchall()]
     return db.query(_query)
+
+
+def update_project(project_id: int, name: str, base_url: str, description: str = "") -> dict:
+    if get_project(project_id) is None:
+        raise ValueError(f"project {project_id} not found")
+    if not name.strip():
+        raise ValueError("项目名称不能为空")
+    db.write(lambda conn: conn.execute(
+        "UPDATE projects SET name = ?, description = ?, base_url = ? WHERE id = ?",
+        (name.strip(), description.strip(), base_url.strip(), project_id),
+    ))
+    return get_project(project_id)
+
+
+def _has_active_project_runs(conn, project_id: int, test_case_id: Optional[int] = None) -> bool:
+    sql = (
+        "SELECT 1 FROM runs r JOIN test_cases tc ON tc.id = r.test_case_id "
+        "WHERE tc.project_id = ? AND r.status IN ('queued','running')"
+    )
+    params: list = [project_id]
+    if test_case_id is not None:
+        sql += " AND tc.id = ?"
+        params.append(test_case_id)
+    sql += " LIMIT 1"
+    return conn.execute(sql, params).fetchone() is not None
+
+
+def archive_project(project_id: int) -> dict:
+    def _write(conn):
+        row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"project {project_id} not found")
+        if _has_active_project_runs(conn, project_id):
+            raise ConflictError("项目仍有正在等待或执行的运行任务")
+        conn.execute("UPDATE projects SET archived_at = ? WHERE id = ?", (_now(), project_id))
+    db.write(_write)
+    return get_project(project_id)
+
+
+def restore_project(project_id: int) -> dict:
+    if get_project(project_id) is None:
+        raise ValueError(f"project {project_id} not found")
+    db.write(lambda conn: conn.execute(
+        "UPDATE projects SET archived_at = NULL WHERE id = ?", (project_id,)
+    ))
+    return get_project(project_id)
 
 
 # ── Test Case ────────────────────────────────────────
-def list_test_cases() -> list[dict]:
-    """列出所有测试用例（不含 assertions 明细）。"""
+def list_test_cases(project_id: Optional[int] = None, scope: str = "active") -> list[dict]:
     def _query(conn):
-        """查询全部测试用例并返回列表。"""
-        rows = conn.execute(
-            "SELECT id, project_id, name, start_url, goal, max_steps, timeout "
-            "FROM test_cases ORDER BY id"
-        ).fetchall()
-        return [dict(r) for r in rows]
+        sql = (
+            "SELECT tc.id, tc.project_id, tc.name, tc.start_url, tc.goal, tc.max_steps, "
+            "tc.timeout, tc.revision, tc.archived_at, p.name AS project_name, p.base_url "
+            "FROM test_cases tc JOIN projects p ON p.id = tc.project_id"
+        )
+        conds: list[str] = []
+        params: list = []
+        if project_id is not None:
+            conds.append("tc.project_id = ?")
+            params.append(project_id)
+        if scope == "active":
+            conds.append("tc.archived_at IS NULL")
+        elif scope == "archived":
+            conds.append("tc.archived_at IS NOT NULL")
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+        sql += " ORDER BY tc.id"
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
     return db.query(_query)
 
 
-def create_test_case(
-    project_id: int,
-    name: str,
-    start_url: str,
-    goal: str,
-    assertions: Optional[list[dict]] = None,
-    max_steps: int = 25,
-    timeout: int = 120,
-) -> dict:
-    """创建测试用例（goal/start_url/断言/护栏参数），返回带 id 的字典。"""
+def create_test_case(project_id: int, name: str, start_url: str, goal: str,
+                     assertions: Optional[list[dict]] = None, max_steps: int = 25,
+                     timeout: int = 120) -> dict:
+    project = get_project(project_id)
+    if project is None:
+        raise ValueError(f"project {project_id} not found")
+    if project.get("archived_at"):
+        raise ConflictError("已归档项目不能创建测试")
+    checked = _assertions(assertions or [])
+    now = _now()
     def _insert(conn):
-        """写入测试用例（revision=1）+ 首条版本记录，返回自增 id。"""
         cur = conn.execute(
             "INSERT INTO test_cases (project_id, name, start_url, goal, assertions_json, "
-            "max_steps, timeout, revision) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
-            (project_id, name, start_url, goal,
-             json.dumps(assertions or [], ensure_ascii=False),
-             max_steps, timeout),
+            "max_steps, timeout, revision, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+            (project_id, name.strip(), start_url.strip(), goal.strip(),
+             json.dumps(checked, ensure_ascii=False), max_steps, timeout, now),
         )
         tid = cur.lastrowid
         conn.execute(
             "INSERT INTO test_case_revisions (test_case_id, revision, name, start_url, goal, "
             "assertions_json, max_steps, timeout, created_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)",
-            (tid, name, start_url, goal,
-             json.dumps(assertions or [], ensure_ascii=False), max_steps, timeout,
-             datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            (tid, name.strip(), start_url.strip(), goal.strip(),
+             json.dumps(checked, ensure_ascii=False), max_steps, timeout, now),
         )
         return tid
-    tid = db.write(_insert)
-    return {"id": tid, "project_id": project_id, "name": name, "start_url": start_url,
-            "goal": goal, "assertions": assertions or [], "max_steps": max_steps,
-            "timeout": timeout, "revision": 1}
+    return get_test_case(db.write(_insert))
 
 
 def get_test_case(test_case_id: int) -> Optional[dict]:
-    """读取单个测试用例（含 base_url 与解析后的 assertions）。"""
     def _query(conn):
-        """查询单个测试用例（连表取 base_url）并解析 assertions。"""
         row = conn.execute(
-            "SELECT tc.*, p.base_url AS base_url "
-            "FROM test_cases tc JOIN projects p ON p.id = tc.project_id "
-            "WHERE tc.id = ?",
+            "SELECT tc.*, p.base_url, p.name AS project_name, p.archived_at AS project_archived_at "
+            "FROM test_cases tc JOIN projects p ON p.id = tc.project_id WHERE tc.id = ?",
             (test_case_id,),
         ).fetchone()
         if row is None:
             return None
-        d = dict(row)
-        d["assertions"] = json.loads(d.pop("assertions_json") or "[]")
-        return d
+        item = dict(row)
+        item["assertions"] = _loads(item.pop("assertions_json"), [])
+        return item
     return db.query(_query)
 
 
-def update_test_case(
-    test_case_id: int,
-    name: str,
-    start_url: str,
-    goal: str,
-    assertions: Optional[list[dict]] = None,
-    max_steps: int = 25,
-    timeout: int = 120,
-) -> dict:
-    """编辑测试用例：更新当前定义并自动产生新版本（revision+1）。
-
-    原则：修改只影响未来运行——历史 Run 各自保存运行时的配置快照（不可变）。
-    """
-    if get_test_case(test_case_id) is None:
+def update_test_case(test_case_id: int, name: str, start_url: str, goal: str,
+                     assertions: Optional[list[dict]] = None, max_steps: int = 25,
+                     timeout: int = 120) -> dict:
+    tc = get_test_case(test_case_id)
+    if tc is None:
         raise ValueError(f"test_case {test_case_id} not found")
-
+    if tc.get("archived_at"):
+        raise ConflictError("已归档测试不能编辑")
+    checked = _assertions(assertions or [])
     def _update(conn):
-        """更新当前定义（revision+1）并追加版本历史。"""
         conn.execute(
-            "UPDATE test_cases SET name = ?, start_url = ?, goal = ?, assertions_json = ?, "
-            "max_steps = ?, timeout = ?, revision = revision + 1 WHERE id = ?",
-            (name, start_url, goal, json.dumps(assertions or [], ensure_ascii=False),
+            "UPDATE test_cases SET name=?, start_url=?, goal=?, assertions_json=?, "
+            "max_steps=?, timeout=?, revision=revision+1 WHERE id=?",
+            (name.strip(), start_url.strip(), goal.strip(), json.dumps(checked, ensure_ascii=False),
              max_steps, timeout, test_case_id),
         )
-        new_rev = conn.execute(
+        revision = conn.execute(
             "SELECT revision FROM test_cases WHERE id = ?", (test_case_id,)
         ).fetchone()["revision"]
         conn.execute(
             "INSERT INTO test_case_revisions (test_case_id, revision, name, start_url, goal, "
             "assertions_json, max_steps, timeout, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (test_case_id, new_rev, name, start_url, goal,
-             json.dumps(assertions or [], ensure_ascii=False), max_steps, timeout,
-             datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            (test_case_id, revision, name.strip(), start_url.strip(), goal.strip(),
+             json.dumps(checked, ensure_ascii=False), max_steps, timeout, _now()),
         )
-        return new_rev
-    rev = db.write(_update)
-    return {"id": test_case_id, "revision": rev, "name": name, "start_url": start_url,
-            "goal": goal, "assertions": assertions or [], "max_steps": max_steps, "timeout": timeout}
+    db.write(_update)
+    return get_test_case(test_case_id)
+
+
+def copy_test_case(test_case_id: int) -> dict:
+    tc = get_test_case(test_case_id)
+    if tc is None:
+        raise ValueError(f"test_case {test_case_id} not found")
+    if tc.get("archived_at") or tc.get("project_archived_at"):
+        raise ConflictError("请先恢复项目和测试后再复制")
+    return create_test_case(
+        tc["project_id"], f"{tc['name']}（副本）", tc["start_url"], tc["goal"],
+        tc["assertions"], tc["max_steps"], tc["timeout"],
+    )
+
+
+def archive_test_case(test_case_id: int) -> dict:
+    tc = get_test_case(test_case_id)
+    if tc is None:
+        raise ValueError(f"test_case {test_case_id} not found")
+    def _write(conn):
+        if _has_active_project_runs(conn, tc["project_id"], test_case_id):
+            raise ConflictError("测试仍有正在等待或执行的运行任务")
+        conn.execute("UPDATE test_cases SET archived_at = ? WHERE id = ?", (_now(), test_case_id))
+    db.write(_write)
+    return get_test_case(test_case_id)
+
+
+def restore_test_case(test_case_id: int) -> dict:
+    tc = get_test_case(test_case_id)
+    if tc is None:
+        raise ValueError(f"test_case {test_case_id} not found")
+    if tc.get("project_archived_at"):
+        raise ConflictError("请先恢复所属项目")
+    db.write(lambda conn: conn.execute(
+        "UPDATE test_cases SET archived_at = NULL WHERE id = ?", (test_case_id,)
+    ))
+    return get_test_case(test_case_id)
 
 
 def list_test_case_revisions(test_case_id: int) -> list[dict]:
-    """测试用例的版本历史（倒序，最新在前）。"""
     def _query(conn):
         rows = conn.execute(
-            "SELECT id, revision, name, start_url, goal, assertions_json, max_steps, timeout, created_at "
-            "FROM test_case_revisions WHERE test_case_id = ? ORDER BY revision DESC",
+            "SELECT id, revision, name, start_url, goal, assertions_json, max_steps, timeout, "
+            "created_at FROM test_case_revisions WHERE test_case_id=? ORDER BY revision DESC",
             (test_case_id,),
         ).fetchall()
         out = []
-        for r in rows:
-            d = dict(r)
-            d["assertions"] = json.loads(d.pop("assertions_json") or "[]")
-            out.append(d)
+        for row in rows:
+            item = dict(row)
+            item["assertions"] = _loads(item.pop("assertions_json"), [])
+            out.append(item)
         return out
     return db.query(_query)
 
 
-# ── Run ──────────────────────────────────────────────
-def start_run(test_case_id: int) -> dict:
-    """创建 run（running）并启动后台线程执行；返回 run 摘要。"""
-    tc = get_test_case(test_case_id)
-    if tc is None:
-        raise ValueError(f"test_case {test_case_id} not found")
-
-    def _insert(conn):
-        """写入 run 一行（running 状态，含配置快照）并返回自增 id。"""
-        cur = conn.execute(
-            "INSERT INTO runs (test_case_id, status, started_at, tc_snapshot_json) "
-            "VALUES (?, 'running', ?, ?)",
-            (test_case_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-             json.dumps(make_tc_snapshot(tc), ensure_ascii=False)),
-        )
-        return cur.lastrowid
-    run_id = db.write(_insert)
-
-    start_run_thread(run_id, tc)
-    return {"id": run_id, "test_case_id": test_case_id, "status": "running"}
-
-
-def get_run(run_id: int) -> Optional[dict]:
-    """Run 详情：run 元数据 + 全部 steps（Run Detail 页即报告页）。"""
+def get_project_overview(project_id: int, test_scope: str = "active") -> Optional[dict]:
+    project = get_project(project_id)
+    if project is None:
+        return None
     def _query(conn):
-        """查询 run 详情（元数据 + 全部 steps + recovery 推导）。"""
-        row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
-        if row is None:
-            return None
-        d = dict(row)
-        d["metrics"] = json.loads(d.pop("metrics_json") or "{}")
-        d["fail_reason"] = d.get("fail_reason") or ""
-        d["screenshots"] = json.loads(d.pop("screenshots_json") or "[]")
-        # 运行时配置快照（历史事实）：展示当时跑的是什么配置
-        d["tc_snapshot"] = json.loads(d.pop("tc_snapshot_json") or "null")
-        # assertions 归一化：running 时为空（NULL→[]）、旧格式为数组、新格式为
-        # {"deterministic": [...], "agent": {...}} —— 统一成新结构，避免前端崩溃
-        raw_assertions = json.loads(d.pop("assertions_json") or "[]")
-        if isinstance(raw_assertions, dict):
-            d["assertions"] = {
-                "deterministic": raw_assertions.get("deterministic", []),
-                "agent": raw_assertions.get("agent") or {},
-            }
-        else:
-            det = [x for x in raw_assertions if isinstance(x, dict) and "ok" in x]
-            d["assertions"] = {"deterministic": det, "agent": {}}
-        steps = []
-        for r in conn.execute(
-            "SELECT seq, action, element_id, target_element_id, text, url, status, reason, "
-            "screenshot_path, state_json "
-            "FROM run_steps WHERE run_id = ? ORDER BY seq", (run_id,)):
-            s = dict(r)
-            try:
-                s["semantic"] = json.loads(s.pop("state_json") or "{}")
-            except Exception:
-                s["semantic"] = {}
-            steps.append(s)
-        d["steps"] = steps
-        # recovery 段落（PRD §6）：从 retried 步骤推导「哪步失败 → 怎么恢复」
-        recovery = []
-        steps = d["steps"]
-        for i, s in enumerate(steps):
-            if s["status"] == "retried":
-                nxt = next((x for x in steps[i + 1:] if x["status"] == "ok"), None)
-                recovery.append({
-                    "seq": s["seq"],
-                    "reason": s["reason"],
-                    "recovered_action": nxt["action"] if nxt else None,
-                })
-        d["recovery"] = recovery
-        return d
+        item = dict(project)
+        cond = "tc.archived_at IS NULL" if test_scope == "active" else "tc.archived_at IS NOT NULL"
+        rows = conn.execute(
+            "SELECT tc.id, tc.name, tc.start_url, tc.goal, tc.timeout, tc.max_steps, tc.revision, "
+            "tc.archived_at, tc.assertions_json, "
+            "(SELECT status FROM runs WHERE test_case_id=tc.id ORDER BY id DESC LIMIT 1) latest_status, "
+            "(SELECT id FROM runs WHERE test_case_id=tc.id ORDER BY id DESC LIMIT 1) latest_run_id, "
+            "(SELECT COALESCE(finished_at,started_at,created_at) FROM runs WHERE test_case_id=tc.id "
+            " ORDER BY id DESC LIMIT 1) latest_run_at "
+            f"FROM test_cases tc WHERE tc.project_id=? AND {cond} ORDER BY tc.id",
+            (project_id,),
+        ).fetchall()
+        tests = []
+        for row in rows:
+            test = dict(row)
+            test["assertions"] = _loads(test.pop("assertions_json"), [])
+            tests.append(test)
+        statuses = [t["latest_status"] for t in tests]
+        item.update({
+            "test_cases": tests,
+            "runs_total": len(tests),
+            "runs_passed": statuses.count("passed"),
+            "runs_failed": statuses.count("failed") + statuses.count("error"),
+            "runs_review": statuses.count("review"),
+            "latest_run_at": max((t["latest_run_at"] or "" for t in tests), default="") or None,
+        })
+        return item
     return db.query(_query)
 
 
-def list_runs(
-    test_case_id: Optional[int] = None,
-    project_id: Optional[int] = None,
-    status: Optional[str] = None,
-    batch_id: Optional[int] = None,
-    q: Optional[str] = None,
-) -> list[dict]:
-    """Run 列表（倒序）：可选按 test_case / 项目 / 状态 / 批次 / 用例名搜索过滤。"""
+# ── Run task creation and aggregation ───────────────
+def _apply_override(tc: dict, config: Optional[dict]) -> dict:
+    item = dict(tc)
+    for key in ("timeout", "max_steps"):
+        value = (config or {}).get(key)
+        if value is not None:
+            item[key] = int(value)
+    return item
+
+
+def create_run_task(project_id: int, name: str, test_items: list[dict], concurrency: int = 1,
+                    description: str = "") -> dict:
+    from backend.services.settings_service import is_agent_configured
+    if not is_agent_configured():
+        raise ModelNotConfiguredError("请先配置 Agent 模型")
+    project = get_project(project_id)
+    if project is None:
+        raise ValueError(f"project {project_id} not found")
+    if project.get("archived_at"):
+        raise ConflictError("已归档项目不能发起运行")
+    if not test_items:
+        raise ValueError("至少选择一个测试")
+
+    prepared: list[dict] = []
+    seen: set[int] = set()
+    for spec in test_items:
+        tid = int(spec["test_case_id"])
+        if tid in seen:
+            continue
+        seen.add(tid)
+        tc = get_test_case(tid)
+        if tc is None or tc["project_id"] != project_id:
+            raise ValueError(f"test_case {tid} 不属于项目 {project_id}")
+        if tc.get("archived_at"):
+            raise ConflictError(f"测试“{tc['name']}”已归档")
+        prepared.append(_apply_override(tc, spec))
+
+    ids = [tc["id"] for tc in prepared]
+    configs = {
+        str(tc["id"]): {"timeout": tc["timeout"], "max_steps": tc["max_steps"]}
+        for tc in prepared
+    }
+    task_name = name.strip() or (prepared[0]["name"] if len(prepared) == 1 else f"批量运行 {_now()}")
+    now = _now()
+
+    def _insert(conn):
+        cur = conn.execute(
+            "INSERT INTO test_batches (project_id,name,description,test_case_ids,concurrency,"
+            "run_configs_json,status,created_at) VALUES (?,?,?,?,?,?,'running',?)",
+            (project_id, task_name, description.strip(), json.dumps(ids), max(1, concurrency),
+             json.dumps(configs, ensure_ascii=False), now),
+        )
+        batch_id = cur.lastrowid
+        run_items: list[tuple[int, dict]] = []
+        for tc in prepared:
+            run_cur = conn.execute(
+                "INSERT INTO runs (test_case_id,batch_id,status,phase,created_at,tc_snapshot_json) "
+                "VALUES (?,?,'queued','queued',?,?)",
+                (tc["id"], batch_id, now,
+                 json.dumps(make_tc_snapshot(tc), ensure_ascii=False)),
+            )
+            run_items.append((run_cur.lastrowid, tc))
+        return batch_id, run_items
+    batch_id, run_items = db.write(_insert)
+
+    from backend.services.batch_executor import start_batch
+    start_batch(batch_id, run_items, max(1, concurrency))
+    return {
+        "ref": f"task-{batch_id}",
+        "id": batch_id,
+        "kind": "single" if len(run_items) == 1 else "batch",
+        "name": task_name,
+        "project_id": project_id,
+        "status": "running",
+        "run_ids": [rid for rid, _ in run_items],
+        "primary_run_id": run_items[0][0] if len(run_items) == 1 else None,
+    }
+
+
+def create_batch(project_id: int, name: str, test_case_ids: list[int], concurrency: int = 1,
+                 description: str = "", run_configs: Optional[dict] = None) -> dict:
+    configs = run_configs or {}
+    items = [
+        {"test_case_id": tid, **(configs.get(str(tid)) or configs.get(tid) or {})}
+        for tid in test_case_ids
+    ]
+    return create_run_task(project_id, name, items, concurrency, description)
+
+
+def start_run(test_case_id: int, timeout: Optional[int] = None,
+              max_steps: Optional[int] = None) -> dict:
+    tc = get_test_case(test_case_id)
+    if tc is None:
+        raise ValueError(f"test_case {test_case_id} not found")
+    spec = {"test_case_id": test_case_id}
+    if timeout is not None:
+        spec["timeout"] = timeout
+    if max_steps is not None:
+        spec["max_steps"] = max_steps
+    task = create_run_task(tc["project_id"], tc["name"], [spec], 1, "")
+    return {"id": task["primary_run_id"], "test_case_id": test_case_id,
+            "status": "queued", "task_ref": task["ref"]}
+
+
+def _duration_seconds(start: Optional[str], finish: Optional[str]) -> Optional[float]:
+    if not start:
+        return None
+    try:
+        a = datetime.fromisoformat(start)
+        b = datetime.fromisoformat(finish) if finish else datetime.now()
+        return round((b - a).total_seconds(), 2)
+    except Exception:
+        return None
+
+
+def _task_from_batch(conn, row) -> dict:
+    batch = dict(row)
+    ids = _loads(batch.pop("test_case_ids"), [])
+    batch["run_configs"] = _loads(batch.pop("run_configs_json"), {})
+    runs = conn.execute(
+        "SELECT id,test_case_id,status,phase,created_at,started_at,finished_at,duration,"
+        "fail_reason,tc_snapshot_json FROM runs WHERE batch_id=? ORDER BY id",
+        (batch["id"],),
+    ).fetchall()
+    children = []
+    for run in runs:
+        child = dict(run)
+        snapshot = _loads(child.pop("tc_snapshot_json"), None)
+        child["tc_snapshot"] = snapshot
+        child["test_case_name"] = (snapshot or {}).get("name") or f"测试 #{child['test_case_id']}"
+        child["goal"] = (snapshot or {}).get("goal", "")
+        child["assertions"] = (snapshot or {}).get("assertions", [])
+        children.append(child)
+    statuses = [child["status"] for child in children]
+    counts = {key: statuses.count(key) for key in (
+        "queued", "running", "passed", "failed", "review", "error", "cancelled"
+    )}
+    kind = "single" if len(ids) == 1 else "batch"
+    display_id = (
+        f"R-{children[0]['id']}" if kind == "single" and children else f"B-{batch['id']}"
+    )
+    return {
+        **batch,
+        "ref": f"task-{batch['id']}",
+        "display_id": display_id,
+        "kind": kind,
+        "test_count": len(ids),
+        "done_count": sum(1 for s in statuses if s not in ("queued", "running")),
+        "result_counts": counts,
+        "duration": _duration_seconds(batch.get("created_at"), batch.get("finished_at")),
+        "runs": children,
+    }
+
+
+def list_run_tasks(project_id: Optional[int] = None, status: Optional[str] = None,
+                   q: Optional[str] = None) -> list[dict]:
     def _query(conn):
-        """查询 run 列表（倒序，多条件过滤）。"""
         sql = (
-            "SELECT r.id, r.test_case_id, r.batch_id, r.status, r.started_at, r.finished_at, "
-            "r.duration, r.metrics_json, r.fail_reason, tc.name AS test_case_name, "
-            "tc.goal AS goal, p.name AS project_name "
-            "FROM runs r JOIN test_cases tc ON tc.id = r.test_case_id "
-            "JOIN projects p ON p.id = tc.project_id "
+            "SELECT b.*,p.name AS project_name,p.archived_at AS project_archived_at "
+            "FROM test_batches b LEFT JOIN projects p ON p.id=b.project_id"
+        )
+        params: list = []
+        if project_id is not None:
+            sql += " WHERE b.project_id=?"
+            params.append(project_id)
+        batches = [_task_from_batch(conn, row) for row in conn.execute(sql, params).fetchall()]
+
+        legacy_sql = (
+            "SELECT r.*,tc.project_id,tc.name current_test_name,p.name project_name,"
+            "p.archived_at project_archived_at FROM runs r "
+            "LEFT JOIN test_cases tc ON tc.id=r.test_case_id "
+            "LEFT JOIN projects p ON p.id=tc.project_id WHERE r.batch_id IS NULL"
+        )
+        legacy_params: list = []
+        if project_id is not None:
+            legacy_sql += " AND tc.project_id=?"
+            legacy_params.append(project_id)
+        legacy = []
+        for row in conn.execute(legacy_sql, legacy_params).fetchall():
+            run = dict(row)
+            snapshot = _loads(run.get("tc_snapshot_json"), None)
+            name = (snapshot or {}).get("name") or run.get("current_test_name") or f"测试 #{run['test_case_id']}"
+            counts = {key: int(run["status"] == key) for key in (
+                "queued", "running", "passed", "failed", "review", "error", "cancelled"
+            )}
+            legacy.append({
+                "ref": f"run-{run['id']}", "id": run["id"], "display_id": f"R-{run['id']}",
+                "kind": "single", "name": name, "description": "", "project_id": run.get("project_id"),
+                "project_name": run.get("project_name") or (snapshot or {}).get("project_name", ""),
+                "project_archived_at": run.get("project_archived_at"), "test_count": 1,
+                "done_count": 0 if run["status"] in ("queued", "running") else 1,
+                "status": run["status"], "created_at": run.get("created_at") or run.get("started_at"),
+                "finished_at": run.get("finished_at"), "duration": run.get("duration"),
+                "result_counts": counts, "runs": [],
+            })
+        items = batches + legacy
+        if status:
+            if status == "attention":
+                items = [x for x in items if x["status"] in ("failed", "partial", "review", "error")]
+            else:
+                items = [x for x in items if x["status"] == status]
+        if q:
+            needle = q.lower()
+            items = [x for x in items if needle in f"{x.get('name','')} {x.get('project_name','')}".lower()]
+        items.sort(key=lambda x: (x.get("created_at") or "", x.get("id") or 0), reverse=True)
+        return items
+    return db.query(_query)
+
+
+def get_run_task(ref: str) -> Optional[dict]:
+    if ref.startswith("task-"):
+        try:
+            bid = int(ref.removeprefix("task-"))
+        except ValueError:
+            return None
+        return get_batch(bid)
+    if ref.startswith("run-"):
+        try:
+            rid = int(ref.removeprefix("run-"))
+        except ValueError:
+            return None
+        run = get_run(rid)
+        if run is None:
+            return None
+        counts = {key: int(run["status"] == key) for key in (
+            "queued", "running", "passed", "failed", "review", "error", "cancelled"
+        )}
+        return {
+            "ref": ref, "id": rid, "display_id": f"R-{rid}", "kind": "single",
+            "name": run.get("test_case_name") or f"测试 #{run['test_case_id']}",
+            "description": "", "project_id": run.get("project_id"),
+            "project_name": run.get("project_name", ""), "test_count": 1,
+            "done_count": 0 if run["status"] in ("queued", "running") else 1,
+            "status": run["status"], "created_at": run.get("created_at") or run.get("started_at"),
+            "finished_at": run.get("finished_at"), "duration": run.get("duration"),
+            "result_counts": counts, "runs": [{
+                "id": run["id"], "test_case_id": run["test_case_id"],
+                "test_case_name": run.get("test_case_name"), "goal": run.get("goal", ""),
+                "status": run["status"], "phase": run.get("phase"),
+                "started_at": run.get("started_at"), "finished_at": run.get("finished_at"),
+                "duration": run.get("duration"), "fail_reason": run.get("fail_reason", ""),
+                "tc_snapshot": run.get("tc_snapshot"),
+                "assertions": (run.get("tc_snapshot") or {}).get("assertions", []),
+            }],
+        }
+    return None
+
+
+def cancel_task(ref: str) -> bool:
+    if ref.startswith("task-"):
+        return cancel_batch(int(ref.removeprefix("task-")))
+    if ref.startswith("run-"):
+        rid = int(ref.removeprefix("run-"))
+        row = db.query(lambda conn: conn.execute(
+            "SELECT batch_id,status FROM runs WHERE id=?", (rid,)
+        ).fetchone())
+        if row is None or row["status"] not in ("queued", "running"):
+            return False
+        if row["batch_id"]:
+            return cancel_batch(row["batch_id"])
+        # 旧的独立运行没有可控的 cancel_event；标记取消后执行线程最终写回时
+        # WHERE/状态保护由 API 场景保证仅用于遗留数据。
+        db.write(lambda conn: conn.execute(
+            "UPDATE runs SET status='cancelled',phase='completed',finished_at=? WHERE id=?",
+            (_now(), rid),
+        ))
+        return True
+    return False
+
+
+# ── Run detail / review ─────────────────────────────
+def get_run(run_id: int) -> Optional[dict]:
+    def _query(conn):
+        row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+        if row is None:
+            return None
+        item = dict(row)
+        item["metrics"] = _loads(item.pop("metrics_json"), {})
+        item["screenshots"] = _loads(item.pop("screenshots_json"), [])
+        item["tc_snapshot"] = _loads(item.pop("tc_snapshot_json"), None)
+        item["judgment"] = _loads(item.pop("judgment_json", None), {})
+        item["oracle"] = _loads(item.pop("oracle_json", None), {})
+        item["failure_code"] = item.get("failure_code") or ""
+        raw = _loads(item.pop("assertions_json"), [])
+        if isinstance(raw, dict):
+            item["assertions"] = {
+                "deterministic": raw.get("deterministic", []),
+                "agent": raw.get("agent") or {},
+            }
+        else:
+            item["assertions"] = {
+                "deterministic": [x for x in raw if isinstance(x, dict) and "ok" in x],
+                "agent": {},
+            }
+        current = conn.execute(
+            "SELECT tc.name,tc.goal,tc.project_id,p.name project_name FROM test_cases tc "
+            "LEFT JOIN projects p ON p.id=tc.project_id WHERE tc.id=?",
+            (item["test_case_id"],),
+        ).fetchone()
+        snap = item["tc_snapshot"] or {}
+        item["test_case_name"] = snap.get("name") or (current["name"] if current else None)
+        item["goal"] = snap.get("goal") or (current["goal"] if current else "")
+        item["project_id"] = snap.get("project_id") or (current["project_id"] if current else None)
+        item["project_name"] = snap.get("project_name") or (current["project_name"] if current else "")
+        item["task_ref"] = f"task-{item['batch_id']}" if item.get("batch_id") else f"run-{item['id']}"
+        steps = []
+        for step_row in conn.execute(
+            "SELECT seq,action,element_id,target_element_id,observation_id,action_data_json,"
+            "text,url,status,reason,screenshot_path,state_json FROM run_steps "
+            "WHERE run_id=? ORDER BY seq",
+            (run_id,),
+        ).fetchall():
+            step = dict(step_row)
+            step["action_data"] = _loads(step.pop("action_data_json"), {})
+            step["semantic"] = _loads(step.pop("state_json"), {})
+            steps.append(step)
+        item["steps"] = steps
+        recovery = []
+        for index, step in enumerate(steps):
+            if step["status"] == "retried":
+                nxt = next((x for x in steps[index + 1:] if x["status"] == "ok"), None)
+                recovery.append({"seq": step["seq"], "reason": step["reason"],
+                                 "recovered_action": nxt["action"] if nxt else None})
+        item["recovery"] = recovery
+        review = conn.execute(
+            "SELECT original_status,verdict,note,reviewed_at FROM run_reviews "
+            "WHERE run_id=? ORDER BY id DESC LIMIT 1", (run_id,),
+        ).fetchone()
+        item["manual_review"] = dict(review) if review else None
+        item["fail_reason"] = item.get("fail_reason") or ""
+        return item
+    return db.query(_query)
+
+
+def list_runs(test_case_id: Optional[int] = None, project_id: Optional[int] = None,
+              status: Optional[str] = None, batch_id: Optional[int] = None,
+              q: Optional[str] = None) -> list[dict]:
+    def _query(conn):
+        sql = (
+            "SELECT r.id,r.test_case_id,r.batch_id,r.status,r.phase,r.created_at,r.started_at,"
+            "r.finished_at,r.duration,r.metrics_json,r.fail_reason,r.failure_code,r.tc_snapshot_json,"
+            "tc.name current_test_name,tc.goal current_goal,tc.project_id,p.name current_project_name "
+            "FROM runs r LEFT JOIN test_cases tc ON tc.id=r.test_case_id "
+            "LEFT JOIN projects p ON p.id=tc.project_id"
         )
         conds: list[str] = []
         params: list = []
         if test_case_id is not None:
-            conds.append("r.test_case_id = ?")
-            params.append(test_case_id)
+            conds.append("r.test_case_id=?"); params.append(test_case_id)
         if project_id is not None:
-            conds.append("p.id = ?")
-            params.append(project_id)
+            conds.append("tc.project_id=?"); params.append(project_id)
         if status is not None:
-            conds.append("r.status = ?")
-            params.append(status)
+            conds.append("r.status=?"); params.append(status)
         if batch_id is not None:
-            conds.append("r.batch_id = ?")
-            params.append(batch_id)
-        if q:
-            conds.append("tc.name LIKE ?")
-            params.append(f"%{q}%")
+            conds.append("r.batch_id=?"); params.append(batch_id)
         if conds:
             sql += " WHERE " + " AND ".join(conds)
         sql += " ORDER BY r.id DESC"
-        rows = conn.execute(sql, params).fetchall()
         out = []
-        for r in rows:
-            d = dict(r)
-            d["metrics"] = json.loads(d.pop("metrics_json") or "{}")
-            out.append(d)
+        for row in conn.execute(sql, params).fetchall():
+            item = dict(row)
+            snapshot = _loads(item.pop("tc_snapshot_json"), None) or {}
+            item["metrics"] = _loads(item.pop("metrics_json"), {})
+            item["test_case_name"] = snapshot.get("name") or item.pop("current_test_name")
+            item["goal"] = snapshot.get("goal") or item.pop("current_goal")
+            item["project_name"] = snapshot.get("project_name") or item.pop("current_project_name")
+            item["project_id"] = snapshot.get("project_id") or item.pop("project_id")
+            if q and q.lower() not in f"{item['test_case_name']} {item['project_name']}".lower():
+                continue
+            out.append(item)
         return out
     return db.query(_query)
 
 
-def get_global_stats() -> dict:
-    """全局统计：项目/用例/批次/run 计数 + 运行中 + 用例最终状态分布。"""
-    def _query(conn):
-        one = lambda sql, *p: conn.execute(sql, p).fetchone()[0]
-        n_projects = one("SELECT COUNT(*) FROM projects")
-        n_cases = one("SELECT COUNT(*) FROM test_cases")
-        n_batches = one("SELECT COUNT(*) FROM test_batches")
-        n_runs = one("SELECT COUNT(*) FROM runs")
-        running_batches = one("SELECT COUNT(*) FROM test_batches WHERE status = 'running'")
-        running_runs = one("SELECT COUNT(*) FROM runs WHERE status = 'running'")
-        # 用例最终状态分布（最近一次 run；没跑过 = untested）
-        rows = conn.execute(
-            "SELECT COALESCE((SELECT status FROM runs WHERE test_case_id = tc.id "
-            "  ORDER BY id DESC LIMIT 1), 'untested') AS latest, COUNT(*) AS n "
-            "FROM test_cases tc GROUP BY latest"
-        ).fetchall()
-        case_status = {r["latest"]: r["n"] for r in rows}
-        return {
-            "projects": n_projects,
-            "test_cases": n_cases,
-            "batches": n_batches,
-            "runs": n_runs,
-            "running_batches": running_batches,
-            "running_runs": running_runs,
-            "case_status": case_status,
-        }
-    return db.query(_query)
-
-
-def get_project_overview(project_id: int) -> Optional[dict]:
-    """项目概览（PRD 首页/项目页）：base_url + test cases（带最近 run 状态）+ 统计。"""
-    def _query(conn):
-        """查询项目概览（base_url + test cases 最新状态 + 通过统计）。"""
-        p = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
-        if p is None:
-            return None
-        d = dict(p)
-        tcs = conn.execute(
-            "SELECT tc.id, tc.name, tc.start_url, tc.goal, tc.timeout, tc.max_steps, "
-            "(SELECT status FROM runs WHERE test_case_id = tc.id ORDER BY id DESC LIMIT 1) "
-            "AS latest_status "
-            "FROM test_cases tc WHERE tc.project_id = ? ORDER BY tc.id",
-            (project_id,),
-        ).fetchall()
-        d["test_cases"] = [dict(r) for r in tcs]
-        # 通过率按「每个测试用例的最终状态」算（最近一次 run），
-        # 而不是按全部 run 记录统计（同一用例的多次 run 会重复计数）
-        stats = conn.execute(
-            "SELECT "
-            "COUNT(*) AS total, "
-            "SUM(CASE WHEN latest = 'passed' THEN 1 ELSE 0 END) AS passed, "
-            "SUM(CASE WHEN latest = 'failed' THEN 1 ELSE 0 END) AS failed, "
-            "SUM(CASE WHEN latest = 'review' THEN 1 ELSE 0 END) AS review, "
-            "SUM(CASE WHEN latest = 'error' THEN 1 ELSE 0 END) AS error "
-            "FROM (SELECT (SELECT status FROM runs WHERE test_case_id = tc.id "
-            "              ORDER BY id DESC LIMIT 1) AS latest "
-            "      FROM test_cases tc WHERE tc.project_id = ?)",
-            (project_id,),
-        ).fetchone()
-        d["runs_total"] = stats["total"] or 0
-        d["runs_passed"] = stats["passed"] or 0
-        d["runs_failed"] = stats["failed"] or 0
-        d["runs_review"] = stats["review"] or 0
-        return d
-    return db.query(_query)
-
-
-# ── Batch ────────────────────────────────────────────
-def create_batch(
-    project_id: int,
-    name: str,
-    test_case_ids: list[int],
-    concurrency: int = 1,
-    description: str = "",
-    run_configs: Optional[dict] = None,
-) -> dict:
-    """创建批次（项目内选中用例）并启动并行调度；用例必须都属于该项目（不跨项目）。
-
-    run_configs：逐用例执行配置覆盖 {"tc_id": {"timeout": 300, "max_steps": 30}}，
-    只影响本批次该用例的 run 快照，不改 Test Case 默认值；未覆盖的用默认。
-    """
-    tcs = []
-    for tid in test_case_ids:
-        tc = get_test_case(tid)
-        if tc is None:
-            raise ValueError(f"test_case {tid} not found")
-        if tc["project_id"] != project_id:
-            raise ValueError(f"test_case {tid} 不属于项目 {project_id}，测试不能跨项目")
-        tcs.append(tc)
-    if not tcs:
-        raise ValueError("批次至少需要一个测试用例")
-
-    run_configs = run_configs or {}
-    for key in run_configs:
-        if int(key) not in test_case_ids:
-            raise ValueError(f"run_configs 中的用例 {key} 不在本批次选中列表内")
-
-    def _insert(conn):
-        cur = conn.execute(
-            "INSERT INTO test_batches (project_id, name, description, test_case_ids, "
-            "concurrency, run_configs_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (project_id, name, description,
-             json.dumps(test_case_ids, ensure_ascii=False), concurrency,
-             json.dumps(run_configs, ensure_ascii=False),
-             datetime.now().strftime("%Y-%m-%d %H:%M:%S")),  # 本地时间（与 runs.started_at 一致）
+def review_run(run_id: int, verdict: str, note: str = "") -> dict:
+    if verdict not in {"passed", "failed"}:
+        raise ValueError("人工复核结果必须为 passed 或 failed")
+    def _write(conn):
+        row = conn.execute("SELECT status,batch_id FROM runs WHERE id=?", (run_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"run {run_id} not found")
+        if row["status"] != "review":
+            raise ConflictError("只有待复核运行可以人工结案")
+        conn.execute(
+            "INSERT INTO run_reviews (run_id,original_status,verdict,note,reviewed_at) "
+            "VALUES (?,'review',?,?,?)", (run_id, verdict, note.strip(), _now()),
         )
-        return cur.lastrowid
-    bid = db.write(_insert)
+        conn.execute("UPDATE runs SET status=? WHERE id=?", (verdict, run_id))
+        return row["batch_id"]
+    batch_id = db.write(_write)
+    if batch_id:
+        from backend.services.batch_executor import recompute_batch_status
+        recompute_batch_status(batch_id)
+    return get_run(run_id)
 
-    from backend.services.batch_executor import start_batch
-    start_batch(bid, tcs, concurrency, run_configs=run_configs)
-    return {"id": bid, "project_id": project_id, "name": name, "status": "running"}
 
-
+# ── Batch compatibility ─────────────────────────────
 def list_batches(project_id: Optional[int] = None) -> list[dict]:
-    """批次列表（倒序，可选按项目过滤）。"""
-    def _query(conn):
-        sql = ("SELECT b.*, p.name AS project_name FROM test_batches b "
-               "JOIN projects p ON p.id = b.project_id")
-        params: tuple = ()
-        if project_id is not None:
-            sql += " WHERE b.project_id = ?"
-            params = (project_id,)
-        sql += " ORDER BY b.id DESC"
-        rows = conn.execute(sql, params).fetchall()
-        out = []
-        for r in rows:
-            d = dict(r)
-            d["test_case_ids"] = json.loads(d.pop("test_case_ids") or "[]")
-            out.append(d)
-        return out
-    return db.query(_query)
+    return [task for task in list_run_tasks(project_id=project_id) if task["ref"].startswith("task-")]
 
 
 def get_batch(batch_id: int) -> Optional[dict]:
-    """批次详情：批次元数据 + 子 runs（用例名/状态/耗时）。"""
     def _query(conn):
         row = conn.execute(
-            "SELECT b.*, p.name AS project_name FROM test_batches b "
-            "JOIN projects p ON p.id = b.project_id WHERE b.id = ?",
+            "SELECT b.*,p.name project_name,p.archived_at project_archived_at "
+            "FROM test_batches b LEFT JOIN projects p ON p.id=b.project_id WHERE b.id=?",
             (batch_id,),
         ).fetchone()
-        if row is None:
-            return None
-        d = dict(row)
-        d["test_case_ids"] = json.loads(d.pop("test_case_ids") or "[]")
-        d["run_configs"] = json.loads(d.pop("run_configs_json") or "{}")
-        runs = conn.execute(
-            "SELECT r.id, r.test_case_id, r.status, r.started_at, r.finished_at, r.duration, "
-            "r.fail_reason, tc.name AS test_case_name "
-            "FROM runs r JOIN test_cases tc ON tc.id = r.test_case_id "
-            "WHERE r.batch_id = ? ORDER BY r.id",
-            (batch_id,),
-        ).fetchall()
-        d["runs"] = [dict(r) for r in runs]
-        return d
+        return _task_from_batch(conn, row) if row else None
     return db.query(_query)
 
 
 def cancel_batch(batch_id: int) -> bool:
-    """取消批次：立即中断 running 的 run（置 error），pending 不再派发。"""
     from backend.services.batch_executor import cancel_batch as _cancel
     return _cancel(batch_id)
+
+
+# ── Dashboard ────────────────────────────────────────
+def get_global_stats() -> dict:
+    def _query(conn):
+        one = lambda sql, *p: conn.execute(sql, p).fetchone()[0]
+        rows = conn.execute(
+            "SELECT status,COUNT(*) n FROM runs WHERE status NOT IN ('queued','running','cancelled') "
+            "GROUP BY status"
+        ).fetchall()
+        return {
+            "projects": one("SELECT COUNT(*) FROM projects WHERE archived_at IS NULL"),
+            "test_cases": one("SELECT COUNT(*) FROM test_cases WHERE archived_at IS NULL"),
+            "batches": one("SELECT COUNT(*) FROM test_batches"),
+            "runs": one("SELECT COUNT(*) FROM runs"),
+            "running_batches": one("SELECT COUNT(*) FROM test_batches WHERE status='running'"),
+            "running_runs": one("SELECT COUNT(*) FROM runs WHERE status='running'"),
+            "case_status": {row["status"]: row["n"] for row in rows},
+        }
+    return db.query(_query)
+
+
+def get_dashboard(period: str = "7d") -> dict:
+    hours = {"24h": 24, "7d": 24 * 7, "30d": 24 * 30}
+    if period not in hours:
+        raise ValueError("period 必须为 24h、7d 或 30d")
+    cutoff = (datetime.now() - timedelta(hours=hours[period])).strftime("%Y-%m-%d %H:%M:%S")
+    def _query(conn):
+        result_rows = conn.execute(
+            "SELECT status,COUNT(*) n FROM runs WHERE finished_at>=? "
+            "AND status IN ('passed','failed','review') GROUP BY status",
+            (cutoff,),
+        ).fetchall()
+        results = {"passed": 0, "failed": 0, "review": 0}
+        for row in result_rows:
+            results[row["status"]] = row["n"]
+        completed = sum(results.values())
+        task_count = conn.execute(
+            "SELECT COUNT(*) FROM test_batches WHERE created_at>=?", (cutoff,)
+        ).fetchone()[0] + conn.execute(
+            "SELECT COUNT(*) FROM runs WHERE batch_id IS NULL AND COALESCE(created_at,started_at)>=?",
+            (cutoff,),
+        ).fetchone()[0]
+        attention = list_runs()
+        attention = [r for r in attention if r["status"] in ("failed", "review", "error")][:5]
+        recent = list_run_tasks()[:6]
+        active = [task for task in list_run_tasks() if task["status"] == "running"][:5]
+        return {
+            "period": period,
+            "task_count": task_count,
+            "completed_test_count": completed,
+            "results": {
+                **results,
+                "pass_rate": round(results["passed"] / completed * 100, 1) if completed else None,
+            },
+            "active_tasks": active,
+            "attention": attention,
+            "recent_tasks": recent,
+        }
+    return db.query(_query)

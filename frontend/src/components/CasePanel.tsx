@@ -54,7 +54,7 @@ export default function CasePanel({ runId }: Props) {
     <div className="case-panel">
       <div className="row" style={{ marginBottom: 10 }}>
         <strong style={{ fontSize: 15 }}>{run.test_case_name ?? `#${run.test_case_id}`}</strong>
-        {isRunning ? <Elapsed since={run.started_at} /> : <StatusBadge status={run.status} />}
+        {isRunning ? <Elapsed since={run.started_at ?? run.created_at} /> : <StatusBadge status={run.status} />}
         <div className="grow" />
         <Link to={`/runs/${run.id}`} className="link" style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4 }}>
           打开完整报告 <ExternalLink size={11} />

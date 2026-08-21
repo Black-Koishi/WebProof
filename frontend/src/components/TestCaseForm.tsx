@@ -1,162 +1,154 @@
 import { useState } from 'react'
-import { Alert, Button, Input, InputNumber, Modal, Select, Space } from 'antd'
+import { Alert, Collapse, Input, InputNumber, Modal, Select } from 'antd'
+import { Plus, X } from 'lucide-react'
 import { api, AssertionInput, TestCaseDetail } from '../api'
 
 const EMPTY_ASSERTION: AssertionInput = { kind: 'url_contains', target: '' }
 
-interface Props {
+export default function TestCaseForm({ projectId, baseUrl, existing, onSaved, onArchived, onCancel }: {
   projectId: number
-  existing?: TestCaseDetail | null  // 编辑模式：预填充 + 保存走 PUT（自动产生新版本）
-  onCreated?: (tcId: number) => void
-  onUpdated?: () => void
+  baseUrl: string
+  existing?: TestCaseDetail | null
+  onSaved: (test: TestCaseDetail) => void
+  onArchived?: () => void
   onCancel: () => void
-}
-
-/** 测试用例表单弹窗：新建 / 编辑（编辑只影响未来运行，历史 Run 保留运行时快照） */
-export default function TestCaseForm({ projectId, existing, onCreated, onUpdated, onCancel }: Props) {
-  const [form, setForm] = useState({
-    name: existing?.name ?? '',
-    start_url: existing?.start_url ?? '',
-    goal: existing?.goal ?? '',
-    max_steps: existing?.max_steps ?? 25,
-    timeout: existing?.timeout ?? 120,
-  })
-  const [assertions, setAssertions] = useState<AssertionInput[]>(
-    existing ? existing.assertions.map((a) => ({ ...a })) : [],
-  )
+}) {
+  const [name, setName] = useState(existing?.name ?? '')
+  const [startUrl, setStartUrl] = useState(existing?.start_url ?? '')
+  const [goal, setGoal] = useState(existing?.goal ?? '')
+  const [maxSteps, setMaxSteps] = useState(existing?.max_steps ?? 25)
+  const [timeoutMinutes, setTimeoutMinutes] = useState(Math.max(1, Math.round((existing?.timeout ?? 120) / 60)))
+  const [assertions, setAssertions] = useState<AssertionInput[]>(existing?.assertions.map((item) => ({ ...item })) ?? [])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   const save = async () => {
-    if (!form.name.trim() || !form.goal.trim()) {
-      setError('名称 / 测试目标 必填')
+    if (!name.trim() || !goal.trim()) {
+      setError('测试名称和测试任务不能为空')
       return
     }
+    const cleanAssertions = assertions.filter((item) => item.target.trim()).map((item) => ({ ...item, target: item.target.trim() }))
     setSaving(true)
+    setError('')
     try {
-      const payload = {
-        ...form,
-        assertions: assertions.filter((a) => a.target.trim() !== ''),
+      const body = {
+        name: name.trim(), start_url: startUrl.trim(), goal: goal.trim(), assertions: cleanAssertions,
+        max_steps: maxSteps, timeout: timeoutMinutes * 60,
       }
-      if (existing) {
-        await api.updateTestCase(existing.id, payload)
-        onUpdated?.()
-      } else {
-        const tc = await api.createTestCase({ project_id: projectId, ...payload })
-        onCreated?.(tc.id)
-      }
+      const result = existing
+        ? await api.updateTestCase(existing.id, body)
+        : await api.createTestCase({ project_id: projectId, ...body })
+      onSaved(result)
     } catch (e) {
-      setError(String(e))
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setSaving(false)
     }
   }
 
+  const archive = () => {
+    if (!existing) return
+    Modal.confirm({
+      title: `归档“${existing.name}”？`,
+      content: '历史运行仍会保留，但归档后不能继续运行该测试。',
+      okText: '确认归档',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        await api.archiveTestCase(existing.id)
+        onArchived?.()
+      },
+    })
+  }
+
+  const updateAssertion = (index: number, patch: Partial<AssertionInput>) => {
+    setAssertions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item))
+  }
+
   return (
     <Modal
-      title={existing ? '编辑测试用例' : '新增测试用例'}
       open
-      onOk={save}
+      title={existing ? '编辑测试' : '新建测试'}
+      width={720}
       onCancel={onCancel}
-      okText={saving ? '保存中…' : '保存'}
+      onOk={save}
+      okText={existing ? '保存更改' : '创建测试'}
       cancelText="取消"
       confirmLoading={saving}
-      width={640}
+      footer={(_, { OkBtn, CancelBtn }) => (
+        <div className="modal-footer-split">
+          <div>{existing && <button type="button" className="danger-text" onClick={archive}>归档测试</button>}</div>
+          <div className="modal-footer-actions"><CancelBtn /><OkBtn /></div>
+        </div>
+      )}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {existing && (
-          <Alert
-            type="info"
-            showIcon
-            message={`当前版本 v${existing.revision}。修改只影响未来运行，已完成的测试将保留运行时的配置。`}
-          />
-        )}
+      <div className="form-stack">
+        {existing && <div className="inline-note">历史运行保留原测试定义 · 当前 v{existing.revision}</div>}
         {error && <Alert type="error" message={error} showIcon />}
-
-        <div>
-          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>名称 *</div>
-          <Input
-            value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-            placeholder="如：登录功能测试"
-          />
+        <div className="form-grid two">
+          <label className="field">
+            <span>测试名称 <b>*</b></span>
+            <Input value={name} onChange={(event) => setName(event.target.value)} autoFocus />
+          </label>
+          <label className="field">
+            <span>起始页面</span>
+            <div className="path-input">
+              <span title={baseUrl}>{baseUrl.replace(/^https?:\/\//, '')}</span>
+              <Input value={startUrl} onChange={(event) => setStartUrl(event.target.value)} placeholder="/" />
+            </div>
+          </label>
         </div>
+        <label className="field">
+          <span>测试任务 <b>*</b></span>
+          <Input.TextArea value={goal} onChange={(event) => setGoal(event.target.value)} rows={4} />
+        </label>
 
-        <div>
-          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>
-            start_url（留空 = 网站根地址）
+        <section className="form-section">
+          <div className="form-section-head">
+            <div><strong>确定性校验</strong><span className="optional-tag">可选</span></div>
+            <button type="button" className="text-button" onClick={() => setAssertions((current) => [...current, { ...EMPTY_ASSERTION }])}>
+              <Plus size={14} /> 添加校验
+            </button>
           </div>
-          <Input
-            value={form.start_url}
-            onChange={(e) => setForm({ ...form, start_url: e.target.value })}
-            placeholder="如 /login.html（可留空）"
-          />
-        </div>
-
-        <div>
-          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>测试目标 *（AI 据此自主决策动作）</div>
-          <Input.TextArea
-            value={form.goal}
-            onChange={(e) => setForm({ ...form, goal: e.target.value })}
-            rows={3}
-            placeholder="如：登录网站：输入邮箱和密码，点击 Sign in，进入 dashboard"
-          />
-        </div>
-
-        <div>
-          <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-            成功条件（可选）
-          </div>
-          {assertions.map((a, i) => (
-            <Space key={i} style={{ display: 'flex', marginBottom: 6 }}>
+          {assertions.length === 0 ? (
+            <div className="form-empty-line">无</div>
+          ) : assertions.map((assertion, index) => (
+            <div className="assertion-row" key={index}>
               <Select
-                value={a.kind}
-                onChange={(v) => {
-                  const next = [...assertions]
-                  next[i] = { ...next[i], kind: v }
-                  setAssertions(next)
-                }}
+                value={assertion.kind}
+                onChange={(kind) => updateAssertion(index, { kind })}
                 options={[
                   { value: 'url_contains', label: 'URL 包含' },
                   { value: 'text_visible', label: '文本可见' },
                   { value: 'element_visible', label: '元素可见' },
                 ]}
-                style={{ width: 130 }}
               />
               <Input
-                value={a.target}
-                onChange={(e) => {
-                  const next = [...assertions]
-                  next[i] = { ...next[i], target: e.target.value }
-                  setAssertions(next)
-                }}
-                placeholder={a.kind === 'url_contains' ? '如：dashboard.html' : '如：Welcome'}
-                style={{ flex: 1 }}
+                value={assertion.target}
+                onChange={(event) => updateAssertion(index, { target: event.target.value })}
+                placeholder={assertion.kind === 'element_visible' ? '.todo-list .completed' : assertion.kind === 'url_contains' ? '/dashboard' : 'Welcome'}
               />
-              <Button size="small" onClick={() => setAssertions(assertions.filter((_, j) => j !== i))}>
-                删除
-              </Button>
-            </Space>
+              <button type="button" className="icon-button" aria-label="删除校验" onClick={() => setAssertions((current) => current.filter((_, itemIndex) => itemIndex !== index))}>
+                <X size={15} />
+              </button>
+            </div>
           ))}
-          <Button size="small" onClick={() => setAssertions([...assertions, { ...EMPTY_ASSERTION }])}>
-            + 加一条断言
-          </Button>
-        </div>
+        </section>
 
-        <Space>
-          <span className="muted" style={{ fontSize: 12 }}>max_steps</span>
-          <InputNumber
-            value={form.max_steps}
-            onChange={(v) => setForm({ ...form, max_steps: v ?? 25 })}
-            style={{ width: 80 }}
-          />
-          <span className="muted" style={{ fontSize: 12 }}>timeout(秒)</span>
-          <InputNumber
-            value={form.timeout}
-            onChange={(v) => setForm({ ...form, timeout: v ?? 120 })}
-            style={{ width: 90 }}
-          />
-        </Space>
+        <Collapse
+          ghost
+          className="limit-collapse"
+          items={[{
+            key: 'limits',
+            label: <span>运行限制 <small>{maxSteps} 步 · {timeoutMinutes} 分钟</small></span>,
+            children: (
+              <div className="form-grid two compact">
+                <label className="field"><span>最大步骤数</span><InputNumber min={1} max={100} value={maxSteps} onChange={(value) => setMaxSteps(value ?? 25)} /></label>
+                <label className="field"><span>超时时间（分钟）</span><InputNumber min={1} max={60} value={timeoutMinutes} onChange={(value) => setTimeoutMinutes(value ?? 2)} /></label>
+              </div>
+            ),
+          }]}
+        />
       </div>
     </Modal>
   )

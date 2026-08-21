@@ -1,84 +1,133 @@
 import { useEffect, useState } from 'react'
+import { Select } from 'antd'
+import { ArrowRight, CheckCircle2, Layers3 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
-import { api, Batch, Run } from '../api'
-import Elapsed from '../components/Elapsed'
+import { api, DashboardData } from '../api'
+import { Breadcrumbs, EmptyState, ErrorBanner } from '../components/Page'
+import StatusBadge from '../components/StatusBadge'
+import { formatDuration, relativeTime } from '../utils'
 
-/** 仪表盘：只放实时监测内容——正在运行的批次与样例（统计归统计，不在这里） */
+type Period = '24h' | '7d' | '30d'
+
 export default function Dashboard() {
   const navigate = useNavigate()
-  const [allRuns, setAllRuns] = useState<Run[]>([])
-  const [allBatches, setAllBatches] = useState<Batch[]>([])
+  const [period, setPeriod] = useState<Period>('7d')
+  const [data, setData] = useState<DashboardData | null>(null)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     let stopped = false
     const load = async () => {
       try {
-        const bs = await api.listBatches()
-        const rs = await api.listRuns()
-        if (!stopped) {
-          setAllBatches(bs)
-          setAllRuns(rs)
-        }
-      } catch {
-        /* 忽略单次轮询失败 */
+        const result = await api.getDashboard(period)
+        if (!stopped) { setData(result); setError('') }
+      } catch (e) {
+        if (!stopped) setError(e instanceof Error ? e.message : String(e))
       }
     }
     load()
-    const t = setInterval(load, 2000)
-    return () => {
-      stopped = true
-      clearInterval(t)
-    }
-  }, [])
+    const timer = window.setInterval(load, 15000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [period])
 
-  const runningBatches = allBatches.filter((b) => b.status === 'running')
-  const runningRuns = allRuns.filter((r) => r.status === 'running')
+  const openAttention = (run: DashboardData['attention'][number]) => {
+    const ref = run.batch_id ? `task-${run.batch_id}` : `run-${run.id}`
+    navigate(`/run-center/${ref}/runs/${run.id}`)
+  }
+
+  const resultTotal = (data?.results.passed ?? 0) + (data?.results.failed ?? 0) + (data?.results.review ?? 0)
 
   return (
-    <div className="page-fill">
-      <div className="page-head">
-        <h1 style={{ margin: 0 }}>仪表盘</h1>
-      </div>
-
-      <div className="dash-panels">
-        <div className="card dash-panel">
-          <h3 style={{ margin: '0 0 8px' }}>正在运行的批次</h3>
-          <div className="table-wrap">
-            {runningBatches.length === 0 && (
-              <div className="muted" style={{ fontSize: 13 }}>当前没有正在运行的批次</div>
-            )}
-            {runningBatches.map((b) => (
-              <div key={b.id} className="monitor-row" onClick={() => navigate(`/batches/${b.id}`)}>
-                <span className="spinner" />
-                <b style={{ fontSize: 13 }}>{b.name}</b>
-                <span className="muted" style={{ fontSize: 12 }}>
-                  {b.test_case_ids.length} 用例 · 并行 {b.concurrency} · {b.project_name}
-                </span>
-                <div className="grow" />
-                <Elapsed since={b.created_at} />
-              </div>
-            ))}
+    <div className="page dashboard-page">
+      <Breadcrumbs items={[{ label: '工作台' }]} />
+      <header className="dashboard-overview">
+        <div className="dashboard-title-block">
+          <h1>工作台</h1>
+          <div className="dashboard-summary-line">
+            <Select<Period>
+              className="period-select"
+              aria-label="统计周期"
+              value={period}
+              onChange={setPeriod}
+              popupClassName="dark-popup"
+              options={[
+                { value: '24h', label: '近 24 小时' },
+                { value: '7d', label: '近 7 天' },
+                { value: '30d', label: '近 30 天' },
+              ]}
+            />
+            <span aria-hidden="true">·</span>
+            <span>{data?.task_count ?? 0} 次运行任务 · {data?.completed_test_count ?? 0} 个已完成测试</span>
           </div>
         </div>
-
-        <div className="card dash-panel">
-          <h3 style={{ margin: '0 0 8px' }}>正在运行的样例</h3>
-          <div className="table-wrap">
-            {runningRuns.length === 0 && (
-              <div className="muted" style={{ fontSize: 13 }}>当前没有正在运行的样例</div>
-            )}
-            {runningRuns.map((r) => (
-              <div key={r.id} className="monitor-row" onClick={() => navigate(`/runs/${r.id}`)}>
-                <span className="spinner" />
-                <b style={{ fontSize: 13 }}>{r.test_case_name ?? `#${r.test_case_id}`}</b>
-                <span className="muted" style={{ fontSize: 12 }}>{r.project_name}</span>
-                <div className="grow" />
-                <Elapsed since={r.started_at} />
-              </div>
-            ))}
+        <div className="dashboard-result-card" aria-label={`通过 ${data?.results.passed ?? 0}，失败 ${data?.results.failed ?? 0}，待复核 ${data?.results.review ?? 0}`}>
+          <div className="dashboard-stat-row">
+            <div className="result-stat is-passed"><i className="result-stat-dot" aria-hidden="true" /><span>通过</span><strong>{data?.results.passed ?? 0}</strong><small>{data?.results.pass_rate == null ? '—' : `${data.results.pass_rate}%`}</small></div>
+            <div className="result-stat is-failed"><i className="result-stat-dot" aria-hidden="true" /><span>失败</span><strong>{data?.results.failed ?? 0}</strong></div>
+            <div className="result-stat is-review"><i className="result-stat-dot" aria-hidden="true" /><span>待复核</span><strong>{data?.results.review ?? 0}</strong></div>
+          </div>
+          <div className="result-stack" aria-hidden="true">
+            <i className="passed" style={{ width: `${resultTotal ? (data?.results.passed ?? 0) / resultTotal * 100 : 0}%` }} />
+            <i className="failed" style={{ width: `${resultTotal ? (data?.results.failed ?? 0) / resultTotal * 100 : 0}%` }} />
+            <i className="review" style={{ width: `${resultTotal ? (data?.results.review ?? 0) / resultTotal * 100 : 0}%` }} />
           </div>
         </div>
+      </header>
+      {error && <ErrorBanner message={error} />}
+
+      <div className="dashboard-grid">
+        <section className="panel dashboard-panel">
+          <div className="panel-heading"><div><span className="panel-title">正在运行</span><small>{data?.active_tasks.length ?? 0}</small></div><button type="button" className="text-button" onClick={() => navigate('/run-center')}>运行中心 <ArrowRight size={13} /></button></div>
+          <div className="panel-list">
+            {data?.active_tasks.length ? data.active_tasks.map((task) => (
+              <button type="button" className="activity-row" key={task.ref} onClick={() => navigate(`/run-center/${task.ref}`)}>
+                <span className="live-dot" />
+                <span className="activity-main"><strong>{task.name}</strong><small>{task.project_name} · {task.kind === 'single' ? '单次' : `${task.test_count} 个测试`}</small></span>
+                <span className="activity-progress"><i><b style={{ width: `${task.test_count ? task.done_count / task.test_count * 100 : 0}%` }} /></i><small>{task.done_count}/{task.test_count}</small></span>
+                <StatusBadge status={task.status} />
+                <ArrowRight size={14} />
+              </button>
+            )) : <EmptyState icon={<Layers3 size={22} />} title="当前没有正在运行的任务" />}
+          </div>
+        </section>
+
+        <section className="panel dashboard-panel attention-panel">
+          <div className="panel-heading"><div><span className="panel-title">需要关注</span><small>{data?.attention.length ?? 0}</small></div></div>
+          <div className="panel-list">
+            {data?.attention.length ? data.attention.map((run) => (
+              <button type="button" className="activity-row" key={run.id} onClick={() => openAttention(run)}>
+                <span className={`attention-dot ${run.status}`} />
+                <span className="activity-main"><strong>{run.test_case_name}</strong><small>{run.project_name} · {relativeTime(run.finished_at)}</small></span>
+                <StatusBadge status={run.status} />
+                <ArrowRight size={14} />
+              </button>
+            )) : <EmptyState icon={<CheckCircle2 size={22} />} title="没有需要处理的结果" />}
+          </div>
+        </section>
       </div>
+
+      <section className="panel recent-activity">
+        <div className="panel-heading">
+          <div><span className="panel-title">最近活动</span></div>
+          <button type="button" className="text-button" onClick={() => navigate('/run-center')}>查看全部 <ArrowRight size={13} /></button>
+        </div>
+        {data?.recent_tasks.length ? (
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead><tr><th>运行任务</th><th>项目</th><th>进度</th><th>结果</th><th>时间</th></tr></thead>
+              <tbody>{data.recent_tasks.map((task) => (
+                <tr key={task.ref} onClick={() => navigate(`/run-center/${task.ref}`)}>
+                  <td><div className="name-cell"><span className="kind-tag">{task.kind === 'single' ? '单次' : '批量'}</span><strong>{task.name}</strong></div></td>
+                  <td>{task.project_name}</td>
+                  <td><span className="muted">{task.done_count}/{task.test_count}</span></td>
+                  <td><StatusBadge status={task.status} /></td>
+                  <td><span className="muted">{task.status === 'running' ? formatDuration(task.duration) : relativeTime(task.finished_at)}</span></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <EmptyState icon={<Layers3 size={22} />} title="还没有运行记录" />}
+      </section>
     </div>
   )
 }

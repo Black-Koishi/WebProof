@@ -1,11 +1,6 @@
-"""批次执行调度：队列 + 并发信号量 + 取消。
+"""运行任务调度：预建 queued 子执行、并发派发与可区分的取消语义。"""
+from __future__ import annotations
 
-- start_batch：起一个调度线程，为每个 test_case 并发派发一个 run
-  （信号量控制并发度，跑完一个补一个）
-- cancel_batch：设置取消事件——running 的 run 下一步即中断（置 error），
-  pending 的 run 不再派发；全部收尾后批次状态聚合为 cancelled
-- 全部完成后聚合状态：全 passed → passed，否则 partial（策略：跑完所有，不停）
-"""
 import threading
 from datetime import datetime
 
@@ -13,94 +8,139 @@ from backend.infra import db
 from backend.services import run_executor
 
 
-class BatchContext:
-    """一个批次的执行上下文（调度状态只存内存，进程重启即失，可接受）。"""
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    def __init__(self, batch_id: int, tc_list: list[dict], concurrency: int,
-                 run_configs: dict | None = None):
+
+class BatchContext:
+    """单个运行任务的进程内调度上下文。"""
+
+    def __init__(self, batch_id: int, run_items: list[tuple[int, dict]], concurrency: int):
         self.batch_id = batch_id
-        self.tc_list = tc_list
+        self.run_items = run_items
         self.concurrency = max(1, concurrency)
-        self.run_configs = run_configs or {}  # {tc_id_str: {timeout?, max_steps?}}
         self.cancel_event = threading.Event()
-        self.finished = 0
 
 
 _batches: dict[int, BatchContext] = {}
 _lock = threading.Lock()
 
 
-def start_batch(batch_id: int, tc_list: list[dict], concurrency: int,
-                run_configs: dict | None = None) -> None:
-    """启动批次调度线程（并发派发每个 tc 一个 run，应用各自的配置覆盖）。"""
-    ctx = BatchContext(batch_id, tc_list, concurrency, run_configs)
+def start_batch(batch_id: int, run_items: list[tuple[int, dict]], concurrency: int) -> None:
+    """启动已经预建子 run 的任务调度线程。"""
+    ctx = BatchContext(batch_id, run_items, concurrency)
     with _lock:
         _batches[batch_id] = ctx
-    t = threading.Thread(target=_run_batch, args=(ctx,), daemon=True)
-    t.start()
+    threading.Thread(target=_run_batch, args=(ctx,), daemon=True).start()
 
 
 def cancel_batch(batch_id: int) -> bool:
-    """取消批次：设置取消事件（running 的 run 下一步即中断，pending 不再派发）。"""
+    """取消任务：完成项保留，queued 立即标取消，running 在下一护栏点退出。"""
     with _lock:
         ctx = _batches.get(batch_id)
     if ctx is None:
-        return False
-    ctx.cancel_event.set()
+        row = db.query(lambda conn: conn.execute(
+            "SELECT status FROM test_batches WHERE id = ?", (batch_id,)
+        ).fetchone())
+        if row is None or row["status"] != "running":
+            return False
+    else:
+        ctx.cancel_event.set()
+
+    def _mark(conn):
+        conn.execute(
+            "UPDATE runs SET status = 'cancelled', phase = 'completed', finished_at = ? "
+            "WHERE batch_id = ? AND status = 'queued'",
+            (_now(), batch_id),
+        )
+        conn.execute(
+            "UPDATE test_batches SET status = 'cancelled' WHERE id = ? AND status = 'running'",
+            (batch_id,),
+        )
+    db.write(_mark)
     return True
 
 
 def _run_batch(ctx: BatchContext) -> None:
-    """调度循环：信号量控制并发，跑完一个补一个；全部完成后聚合状态。"""
+    """信号量控制并发；每个子 run 使用任务创建时已经冻结的配置。"""
     sem = threading.Semaphore(ctx.concurrency)
     threads: list[threading.Thread] = []
 
-    def worker(tc: dict) -> None:
-        """单个用例：跑一个 run（应用该用例的配置覆盖，可被取消事件中断）。"""
+    def worker(run_id: int, tc: dict) -> None:
         try:
             if not ctx.cancel_event.is_set():
-                cfg = ctx.run_configs.get(str(tc["id"]))
-                run_executor.execute_run_in_batch(
-                    tc, ctx.batch_id, ctx.cancel_event,
-                    config_override=cfg,
-                )
+                run_executor.execute_run(run_id, tc, cancel_event=ctx.cancel_event)
         finally:
-            with _lock:
-                ctx.finished += 1
             sem.release()
 
-    for tc in ctx.tc_list:
-        sem.acquire()  # 阻塞直到有并发空位
+    for run_id, tc in ctx.run_items:
+        if ctx.cancel_event.is_set():
+            break
+        sem.acquire()
         if ctx.cancel_event.is_set():
             sem.release()
-            continue
-        t = threading.Thread(target=worker, args=(tc,), daemon=True)
-        threads.append(t)
-        t.start()
+            break
+        thread = threading.Thread(target=worker, args=(run_id, tc), daemon=True)
+        threads.append(thread)
+        thread.start()
 
-    for t in threads:
-        t.join()
+    for thread in threads:
+        thread.join()
 
     _finalize_batch(ctx)
     with _lock:
         _batches.pop(ctx.batch_id, None)
 
 
+def aggregate_status(statuses: list[str], cancelled: bool = False) -> str:
+    """把子执行状态聚合为运行任务状态。"""
+    if cancelled or any(s == "cancelled" for s in statuses):
+        return "cancelled"
+    if not statuses or any(s in ("queued", "running") for s in statuses):
+        return "running"
+    if all(s == "passed" for s in statuses):
+        return "passed"
+    if all(s == "review" for s in statuses):
+        return "review"
+    if all(s == "failed" for s in statuses):
+        return "failed"
+    if all(s == "error" for s in statuses):
+        return "error"
+    if any(s == "review" for s in statuses) and not any(s in ("failed", "error") for s in statuses):
+        return "review"
+    return "partial"
+
+
+def recompute_batch_status(batch_id: int) -> str:
+    """人工复核后重新计算任务状态。"""
+    def _write(conn):
+        batch = conn.execute(
+            "SELECT status FROM test_batches WHERE id = ?", (batch_id,)
+        ).fetchone()
+        if batch is None:
+            return ""
+        statuses = [r["status"] for r in conn.execute(
+            "SELECT status FROM runs WHERE batch_id = ? ORDER BY id", (batch_id,)
+        ).fetchall()]
+        status = aggregate_status(statuses, cancelled=batch["status"] == "cancelled")
+        conn.execute(
+            "UPDATE test_batches SET status = ?, finished_at = CASE WHEN ? = 'running' "
+            "THEN NULL ELSE COALESCE(finished_at, ?) END WHERE id = ?",
+            (status, status, _now(), batch_id),
+        )
+        return status
+    return db.write(_write)
+
+
 def _finalize_batch(ctx: BatchContext) -> None:
-    """聚合批次状态：cancelled / 全 passed / partial。"""
-    if ctx.cancel_event.is_set():
-        status = "cancelled"
-    else:
-        row = db.query(lambda conn: conn.execute(
-            "SELECT COUNT(*) AS total, "
-            "SUM(CASE WHEN status = 'passed' THEN 1 ELSE 0 END) AS passed "
-            "FROM runs WHERE batch_id = ?",
-            (ctx.batch_id,),
-        ).fetchone())
-        total = row["total"] or 0
-        passed = row["passed"] or 0
-        status = "passed" if total > 0 and passed == total else "partial"
-    db.write(lambda conn: conn.execute(
-        "UPDATE test_batches SET status = ?, finished_at = ? WHERE id = ?",
-        (status, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), ctx.batch_id),
-    ))
+    """等待所有已派发线程收尾后写最终任务状态。"""
+    def _write(conn):
+        statuses = [r["status"] for r in conn.execute(
+            "SELECT status FROM runs WHERE batch_id = ? ORDER BY id", (ctx.batch_id,)
+        ).fetchall()]
+        status = aggregate_status(statuses, cancelled=ctx.cancel_event.is_set())
+        conn.execute(
+            "UPDATE test_batches SET status = ?, finished_at = ? WHERE id = ?",
+            (status, _now(), ctx.batch_id),
+        )
+    db.write(_write)

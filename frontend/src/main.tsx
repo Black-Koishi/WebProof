@@ -11,12 +11,19 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       theme={{
         algorithm: theme.darkAlgorithm,
         token: {
-          colorPrimary: '#3b82f6',
-          colorBgBase: '#0f172a',
-          colorBgContainer: '#1e293b',
-          colorBorder: '#334155',
-          colorText: '#e2e8f0',
-          colorTextSecondary: '#94a3b8',
+          colorPrimary: '#5c789d',
+          colorInfo: '#6d89ad',
+          colorSuccess: '#5f9b79',
+          colorWarning: '#b7945d',
+          colorError: '#b76565',
+          colorBgBase: '#0c1118',
+          colorBgContainer: '#141c27',
+          colorBgElevated: '#1b2533',
+          colorBorder: '#293748',
+          colorText: '#e4eaf2',
+          colorTextSecondary: '#8d9bad',
+          borderRadius: 7,
+          fontSize: 14,
         },
       }}
     >

@@ -2,14 +2,20 @@
 
 """
 import json
-import os
 
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
 from backend.domain.contracts import Action, PageSnapshot
-from backend.reasoning.prompts import SYSTEM_PROMPT, VISION_PROMPT
+from backend.reasoning.judgment import SemanticJudgment, VisualJudgment
+from backend.reasoning.model_calls import StructuredOutputError, invoke_structured
+from backend.reasoning.prompts import (
+    SEMANTIC_JUDGE_PROMPT,
+    SYSTEM_PROMPT,
+    VISUAL_DECISION_PROMPT,
+    VISION_PROMPT,
+)
 
 load_dotenv()
 
@@ -27,20 +33,22 @@ def _parse_json_response(content: str) -> dict | list:
 
 
 def get_llm():
-    """按环境变量创建（并缓存）LLM 实例：LLM_MODEL / LLM_BASE_URL / LLM_API_KEY。
-
-    默认 deepseek-v4-pro：官方 API 已停用 deepseek-chat 旧别名（2026-07）。
-    """
-    model = os.getenv("LLM_MODEL", "deepseek-v4-pro")
-    base_url = os.getenv("LLM_BASE_URL", "https://api.deepseek.com") or None
-    api_key = os.getenv("LLM_API_KEY", "")
+    """按本地设置创建（并缓存）Agent LLM；数据库配置优先、环境变量回退。"""
+    from backend.services.settings_service import get_effective_config
+    cfg = get_effective_config("agent")
+    model = cfg.get("model_name") or ""
+    base_url = cfg.get("base_url") or None
+    api_key = cfg.get("api_key") or ""
+    if not model or not api_key:
+        raise RuntimeError("Agent 模型尚未配置")
     key = (model, base_url, api_key)
     if key not in _llm_cache:
         _llm_cache[key] = ChatOpenAI(
             model=model,
-            api_key=api_key or "not-needed",
+            api_key=api_key,
             base_url=base_url,
             request_timeout=60.0,
+            max_retries=0,
         )
     return _llm_cache[key]
 
@@ -56,13 +64,14 @@ def decide(
     assertions: list | None = None,
     nav_hint: str = "",
     initial_summary: str = "",
+    telemetry_sink=None,
 ) -> Action | None:
     """LLM 决策下一步 Action（含语义状态）；失败返回 None（调用方可回退规则 stub）。
 
     history：已执行步骤列表（RunStep）。prev_plan_progress：上轮子目标进展，
     供 LLM 在其基础上更新而非凭空重写（防止 plan 漂移）。
     stall_count：页面连续观察无变化的次数（停滞检测提示）。
-    assertions：硬断言（成功条件）——最终验收标准，LLM 操作方向与 finish 自查依据。
+    assertions：确定性校验——代码级辅助兜底，LLM 操作方向与 finish 自查依据。
     nav_hint：上次动作后页面 URL 变化的提示（导航已发生的显式信号）。
     initial_summary：初始状态锚点（第一次观察摘要，判断变化以此为准而非记忆）。
     """
@@ -131,7 +140,7 @@ def decide(
             parts.append("可滚动探索（scroll 动作）")
         page_hint = "\n\n页面概览：" + "；".join(parts) + "。"
 
-    # 硬断言（成功条件）进上下文：最终验收标准——操作方向与 finish 自查依据
+    # 确定性校验进上下文：代码级辅助兜底——操作方向与 finish 自查依据
     assertions_text = ""
     if assertions:
         lines = []
@@ -143,21 +152,21 @@ def decide(
             elif a.kind == "element_visible":
                 lines.append(f"元素 role='{a.role}' name='{a.name}' 可见")
         assertions_text = (
-            "\n\n成功条件（硬断言，由系统在 finish 后确定性执行，LLM 不可更改）：\n"
+            "\n\n确定性校验（辅助兜底，由系统在 finish 后执行，LLM 不可更改）：\n"
             + "\n".join(f"- {x}" for x in lines)
             + "\n你的操作应以满足这些条件为方向；finish 前自查：这些条件当前是否已满足？"
-              "若目标已达成但成功条件未满足，不要 finish——继续操作直到满足，"
-              "或 finish + verdict=FAIL 并说明哪条未满足。"
+              "若目标已达成但确定性校验未满足，不要 finish——继续操作直到满足，"
+              "或 finish + completion_claim=blocked 并说明哪条未满足。"
         )
     try:
         initial_text = (
             f"\n\n初始状态（第一次观察，判断变化以此锚点为准，勿凭记忆）：\n{initial_summary}"
             if initial_summary else ""
         )
-        # 缓存友好顺序：固定内容（目标/成功条件/初始锚点）前置，变化内容
+        # 缓存友好顺序：固定内容（目标/确定性校验/初始锚点）前置，变化内容
         # （快照/历史/进展/提示）后置——同一 run 内每次决策的 prompt 前缀尽量一致，
         # 最大化 LLM 前缀缓存命中。后续加字段请保持此约束：固定内容不要插到快照之后。
-        response = get_llm().invoke([
+        result = invoke_structured(get_llm(), Action, [
             SystemMessage(content=SYSTEM_PROMPT),
             HumanMessage(
                 content=f"测试目标：{goal}"
@@ -167,28 +176,36 @@ def decide(
                         f"{history_text}{plan_text}{page_hint}{nav_hint}{hint_text}"
             ),
         ])
-        return Action(**_parse_json_response(response.content.strip()))
+        if telemetry_sink is not None:
+            telemetry_sink(result.telemetry)
+        return result.value
+    except StructuredOutputError:
+        # 交给运行时重新观察并重新决策；不要把单轮格式漂移升级为整条运行错误。
+        raise
     except Exception as e:
-        print(f"[llm] 决策失败，回退规则 stub：{e}")
-        return None
+        raise RuntimeError(f"Agent 模型决策失败：{type(e).__name__}: {e}") from e
 
 
-# ── 视觉裁决层（finish 时可选启用，独立于文本决策）────────
+# ── 视觉规划与裁决（共用视觉设置，但上下文完全独立）────────
 # env：VISION_MODEL / VISION_BASE_URL / VISION_API_KEY（OpenAI 兼容，
 # 如硅基流动 Qwen/Qwen2.5-VL-72B-Instruct）；未配置则视觉裁决关闭。
 _vision_cache: dict = {}
 
 
 def vision_enabled() -> bool:
-    """视觉裁决是否启用（已配置 VISION_API_KEY + VISION_MODEL）。"""
-    return bool(os.getenv("VISION_API_KEY") and os.getenv("VISION_MODEL"))
+    """视觉裁决是否启用且配置完整。"""
+    from backend.services.settings_service import get_effective_config
+    cfg = get_effective_config("vision")
+    return bool(cfg.get("enabled") and cfg.get("api_key") and cfg.get("model_name"))
 
 
 def get_vision_llm():
-    """按环境变量创建（并缓存）视觉 LLM 实例。"""
-    model = os.getenv("VISION_MODEL", "")
-    base_url = os.getenv("VISION_BASE_URL", "") or None
-    api_key = os.getenv("VISION_API_KEY", "")
+    """按本地设置创建（并缓存）视觉 LLM 实例。"""
+    from backend.services.settings_service import get_effective_config
+    cfg = get_effective_config("vision")
+    model = cfg.get("model_name") or ""
+    base_url = cfg.get("base_url") or None
+    api_key = cfg.get("api_key") or ""
     key = (model, base_url, api_key)
     if key not in _vision_cache:
         _vision_cache[key] = ChatOpenAI(
@@ -196,23 +213,96 @@ def get_vision_llm():
             api_key=api_key,
             base_url=base_url,
             request_timeout=60.0,
+            max_retries=0,
         )
     return _vision_cache[key]
 
 
+def clear_caches() -> None:
+    """模型设置保存后丢弃旧客户端，下一次调用使用新配置。"""
+    _llm_cache.clear()
+    _vision_cache.clear()
+
+
+
+
+def decide_visual(
+    snapshot: PageSnapshot,
+    goal: str,
+    *,
+    images: dict,
+    history: list | None = None,
+    prev_plan_progress: list | None = None,
+    stall_count: int = 0,
+    assertions: list | None = None,
+    nav_hint: str = "",
+    initial_summary: str = "",
+    telemetry_sink=None,
+) -> Action | None:
+    """Choose an action from raw/annotated screenshots plus current geometry."""
+    history_data = [
+        {"seq": item.seq, "action": item.action, "status": item.status, "reason": item.reason}
+        for item in (history or [])[-5:]
+    ]
+    text = (
+        f"测试目标：{goal}\n当前 observation_id：{snapshot.observation_id}\n"
+        f"初始状态：{initial_summary}\n导航提示：{nav_hint}\n停滞次数：{stall_count}\n"
+        f"历史：{json.dumps(history_data, ensure_ascii=False)}\n"
+        f"上轮计划：{json.dumps([p.model_dump() for p in (prev_plan_progress or [])], ensure_ascii=False)}\n"
+        f"确定性校验：{json.dumps([a.model_dump() for a in (assertions or [])], ensure_ascii=False)}\n"
+        f"含几何信息的快照：{snapshot.to_visual_json()}"
+    )
+    content = [
+        {"type": "text", "text": text},
+        {"type": "text", "text": "原始截图："},
+        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{images['raw']}"}},
+        {"type": "text", "text": "带编号标注截图："},
+        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{images['annotated']}"}},
+    ]
+    try:
+        result = invoke_structured(get_vision_llm(), Action, [
+            SystemMessage(content=VISUAL_DECISION_PROMPT),
+            HumanMessage(content=content),
+        ])
+        if telemetry_sink is not None:
+            telemetry_sink(result.telemetry)
+        return result.value
+    except StructuredOutputError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(f"视觉模型决策失败：{type(exc).__name__}: {exc}") from exc
+
+
+def evaluate_semantic(
+    *,
+    goal: str,
+    facts: list,
+    assertion_context: str = "",
+    plan_progress=None,
+    telemetry_sink=None,
+) -> SemanticJudgment:
+    """Fresh semantic context: goal + deterministic checks + resolved facts only."""
+    fact_payload = [item.model_dump(mode="json") if hasattr(item, "model_dump") else item for item in facts]
+    result = invoke_structured(get_llm(), SemanticJudgment, [
+        SystemMessage(content=SEMANTIC_JUDGE_PROMPT),
+        HumanMessage(content=(
+            f"测试目标：{goal}\n确定性校验：{assertion_context}\n"
+            f"系统解析事实：{json.dumps(fact_payload, ensure_ascii=False)}"
+        )),
+    ])
+    if telemetry_sink is not None:
+        telemetry_sink(result.telemetry)
+    return result.value
 
 
 def evaluate_visual(
+    *,
     images: list | str,
     goal: str,
-    text_verdict: str,
     assertion_context: str = "",
-) -> dict | None:
-    """视觉独立裁决：截图（一张或前后多张）+ 目标 + 文本判断 → PASS/FAIL/REVIEW。
-
-    assertion_context：硬断言结果摘要（确定性验证通道的期望态，图中必须满足）。
-    返回 {"verdict", "reason", "evidence"}；失败返回 None（调用方回退文本判断）。
-    """
+    telemetry_sink=None,
+) -> VisualJudgment | None:
+    """Independent visual judgment that never receives the semantic verdict."""
     if isinstance(images, str):
         images = [images]
     assertion_text = ""
@@ -224,26 +314,19 @@ def evaluate_visual(
     try:
         content: list = [{
             "type": "text",
-            "text": f"测试目标：{goal}\n\n文本 Agent 的判断：{text_verdict}（仅供参考，"
-                    f"以你看到的图为准）{assertion_text}\n\n请根据截图独立裁决。",
+            "text": f"测试目标：{goal}{assertion_text}\n\n请根据截图独立裁决。",
         }]
         for i, img in enumerate(images):
             label = "第一张（初始状态）：" if i == 0 and len(images) > 1 else "当前截图："
             content.append({"type": "text", "text": label})
             content.append({"type": "image_url",
                             "image_url": {"url": f"data:image/png;base64,{img}"}})
-        response = get_vision_llm().invoke([
+        result = invoke_structured(get_vision_llm(), VisualJudgment, [
             SystemMessage(content=VISION_PROMPT),
             HumanMessage(content=content),
         ])
-        data = _parse_json_response(response.content.strip())
-        if data.get("verdict") not in ("PASS", "FAIL", "REVIEW"):
-            raise ValueError(f"非法 verdict: {data.get('verdict')}")
-        return {
-            "verdict": data["verdict"],
-            "reason": data.get("reason", ""),
-            "evidence": data.get("evidence", []),
-        }
+        if telemetry_sink is not None:
+            telemetry_sink(result.telemetry)
+        return result.value
     except Exception as e:
-        print(f"[llm] 视觉裁决失败，回退文本判断：{e}")
-        return None
+        raise RuntimeError(f"视觉模型裁决失败：{type(e).__name__}: {e}") from e
