@@ -170,6 +170,7 @@ export default function RunDetailPage({ context }: { context: 'project' | 'cente
               ) : run.status === 'review' ? (
                 <div className="judgment-body review-body">
                   <ReviewExplanation run={run} agent={agent} />
+                  <ExecutionSummary run={run} agent={agent} />
                   <SignalRows run={run} agent={agent} />
                   <label className="field"><span>复核备注</span><Input.TextArea value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} rows={3} placeholder="记录判断依据（可选）" /></label>
                   <div className="review-actions"><button type="button" className="button review-pass" disabled={reviewing} onClick={() => resolveReview('passed')}><Check size={14} /> 确认通过</button><button type="button" className="button review-fail" disabled={reviewing} onClick={() => resolveReview('failed')}><X size={14} /> 判定失败</button></div>
@@ -310,6 +311,38 @@ function ReviewExplanation({ run, agent }: { run: Run; agent: Partial<AgentResul
         {explanation.details.length > 0 && <ul>{explanation.details.map((detail) => <li key={detail}>{detail}</li>)}</ul>}
       </section>
     </>
+  )
+}
+
+/** 复核页展示 Agent 的实际执行过程：计划进度 + 实际动作序列，供人工核对判断依据。 */
+function ExecutionSummary({ run, agent }: { run: Run; agent: Partial<AgentResult> }) {
+  const plan = agent.plan_progress ?? []
+  const steps = run.steps
+  return (
+    <section className="review-execution-card">
+      <span className="judgment-label">执行过程</span>
+      {plan.length > 0 && (
+        <div className="execution-plan-list">
+          {plan.map((item, index) => (
+            <div className={`plan-row ${item.status}`} key={`${index}-${item.step}`}>
+              <span className="plan-mark">{item.status === 'completed' ? <Check size={12} /> : item.status === 'failed' ? <X size={12} /> : item.status === 'in_progress' ? '…' : index + 1}</span>
+              <span><strong>{humanizePlanStep(item.step)}</strong>{item.evidence && <small>{item.evidence}</small>}</span>
+              <b>{planStatusLabel(item.status)}</b>
+            </div>
+          ))}
+        </div>
+      )}
+      {steps.length > 0 && (
+        <div className="execution-steps">
+          {steps.map((item) => (
+            <span key={`${item.seq}-${item.status}`} className={`exec-step is-${item.status}`}>
+              {item.seq}. {actionLabel(item.action)}{item.status === 'retried' ? ' ↻' : ''}
+            </span>
+          ))}
+        </div>
+      )}
+      {plan.length === 0 && steps.length === 0 && <p className="muted">本次运行没有记录执行步骤。</p>}
+    </section>
   )
 }
 

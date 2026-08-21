@@ -139,6 +139,44 @@ class VerdictEngineTest(unittest.TestCase):
         self.assertEqual(outcome.failure_code, "GOAL_NOT_MET")
         self.assertEqual(outcome.reason, "目标没有完成")
 
+    def test_agreed_action_allows_lower_confidence_to_auto_close(self):
+        # 执行过程与独立判断方向一致时（PASS↔完成、FAIL↔受阻），
+        # 0.6 置信度即可自动结案，无需人工复核。
+        passed = self.engine.fuse(
+            deterministic_passed=True,
+            semantic=self.semantic("PASS", confidence=0.6),
+            evidence_valid=True,
+            action_agrees=True,
+        )
+        self.assertEqual(passed.status, "passed")
+        failed = self.engine.fuse(
+            deterministic_passed=True,
+            semantic=self.semantic("FAIL", confidence=0.6),
+            evidence_valid=True,
+            action_agrees=True,
+        )
+        self.assertEqual(failed.status, "failed")
+        self.assertEqual(failed.failure_code, "GOAL_NOT_MET")
+
+    def test_action_disagreement_keeps_full_threshold(self):
+        # 执行过程说完成、机器判断失败（或反之）时，仍按 0.75 门槛送复核。
+        outcome = self.engine.fuse(
+            deterministic_passed=True,
+            semantic=self.semantic("FAIL", confidence=0.7),
+            evidence_valid=True,
+            action_agrees=False,
+        )
+        self.assertEqual(outcome.status, "review")
+        self.assertEqual(outcome.failure_code, "INSUFFICIENT_EVIDENCE")
+        # 低到 agreed 阈值之下也无法绕过
+        too_low = self.engine.fuse(
+            deterministic_passed=True,
+            semantic=self.semantic("PASS", confidence=0.59),
+            evidence_valid=True,
+            action_agrees=True,
+        )
+        self.assertEqual(too_low.status, "review")
+
 
 class IndependentFinalGateTest(unittest.TestCase):
     class Adapter:

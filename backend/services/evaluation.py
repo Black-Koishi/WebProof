@@ -124,6 +124,16 @@ class FinalGateMixin:
 
         plan_conflict = False
         review_reason = None
+        action_agrees = False
+        if semantic is not None:
+            # 执行过程对目标的结论（finish 时由 Agent 声明；旧记录回退到 agent verdict）
+            completion_claim = state.completion_claim
+            if not completion_claim and state.agent_verdict:
+                completion_claim = "achieved" if state.agent_verdict == "PASS" else "blocked"
+            if semantic.verdict == "PASS":
+                action_agrees = completion_claim == "achieved"
+            else:
+                action_agrees = completion_claim == "blocked"
         if semantic is not None and state.plan_progress:
             if semantic.verdict == "PASS":
                 incomplete_steps = [item for item in state.plan_progress if item.status != "completed"]
@@ -153,9 +163,6 @@ class FinalGateMixin:
             else:
                 # 完成“检查结果”之类的步骤并不等于任务目标已完成。只有执行过程
                 # 明确声称目标已完成、而独立机器判断为失败时，双方才真正冲突。
-                completion_claim = state.completion_claim
-                if not completion_claim and state.agent_verdict:
-                    completion_claim = "achieved" if state.agent_verdict == "PASS" else "blocked"
                 plan_conflict = completion_claim == "achieved"
                 if plan_conflict:
                     summary = (
@@ -180,6 +187,7 @@ class FinalGateMixin:
             visual=visual,
             plan_conflict=plan_conflict,
             model_error=semantic_error or visual_error or bool(state.decision_model_error),
+            action_agrees=action_agrees,
         )
         if failed:
             outcome.reason = (
@@ -188,14 +196,8 @@ class FinalGateMixin:
             )
         elif state.decision_model_error:
             outcome.reason = state.decision_model_error
-        elif (
-            plan_conflict
-            and review_reason is not None
-            and not (semantic_error or visual_error)
-            and evidence_valid
-            and semantic is not None
-            and semantic.confidence >= VerdictEngine().confidence_threshold
-        ):
+        elif plan_conflict and review_reason is not None and not (semantic_error or visual_error) and evidence_valid:
+            # 判断冲突优先于置信度不足作为复核原因，让用户先看到分歧点
             outcome.reason = review_reason["summary"]
         state.failure_code = outcome.failure_code or ""
         state.judgment = outcome.model_dump(mode="json")

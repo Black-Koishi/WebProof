@@ -40,8 +40,12 @@ class VerdictOutcome(BaseModel):
 class VerdictEngine:
     """Implement the complete, deterministic fusion table in one public seam."""
 
-    def __init__(self, confidence_threshold: float = 0.75):
+    def __init__(self, confidence_threshold: float = 0.75,
+                 agreed_confidence_threshold: float = 0.6):
         self.confidence_threshold = confidence_threshold
+        # 执行过程与独立机器判断方向一致时，可放宽自动结案所需的置信度
+        # （执行完成 ↔ PASS、执行受阻 ↔ FAIL，双向一致说明两份独立证据相互印证）。
+        self.agreed_confidence_threshold = agreed_confidence_threshold
 
     def fuse(
         self,
@@ -54,6 +58,7 @@ class VerdictEngine:
         visual: Optional[VisualJudgment] = None,
         plan_conflict: bool = False,
         model_error: bool = False,
+        action_agrees: bool = False,
     ) -> VerdictOutcome:
         if not deterministic_passed:
             return VerdictOutcome(
@@ -79,11 +84,12 @@ class VerdictEngine:
                 semantic=semantic,
                 visual=visual,
             )
-        if semantic.confidence < self.confidence_threshold:
+        threshold = self.agreed_confidence_threshold if action_agrees else self.confidence_threshold
+        if semantic.confidence < threshold:
             return VerdictOutcome(
                 status="review",
                 failure_code="INSUFFICIENT_EVIDENCE",
-                reason=f"机器判断置信度 {semantic.confidence:.2f} 低于自动结案要求 {self.confidence_threshold:.2f}",
+                reason=f"机器判断置信度 {semantic.confidence:.2f} 低于自动结案要求 {threshold:.2f}",
                 semantic=semantic,
                 visual=visual,
             )
