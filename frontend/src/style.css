@@ -160,6 +160,9 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .name-cell { min-width: 0; display: flex; align-items: center; gap: 8px; }
 .name-cell strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kind-tag { flex: 0 0 auto; padding: 3px 7px; border: 1px solid #3b4d61; border-radius: 4px; color: #9eb0c5; background: #1d2937; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
+/* 批量任务状态后的通过率（通过数 ÷ 用例数） */
+.status-pass-rate { margin-left: 7px; color: var(--muted); font-size: 11px; font-weight: 650; }
+.status-pass-rate::before { content: '·'; margin-right: 7px; color: #3b4d61; }
 .kind-tag.is-single { color: #9fc8ee; border-color: rgba(101,156,205,.55); background: rgba(72,125,172,.2); }
 .kind-tag.is-batch { color: #c5b7f3; border-color: rgba(147,125,212,.58); background: rgba(118,94,184,.2); }
 .row-actions { display: flex; justify-content: flex-end; align-items: center; gap: 5px; }

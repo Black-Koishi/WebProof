@@ -134,7 +134,7 @@ export default function Dashboard() {
                   <td><div className="name-cell"><span className={`kind-tag is-${task.kind}`}>{task.kind === 'single' ? '单次' : '批量'}</span><strong>{task.name}</strong></div></td>
                   <td>{task.project_name}</td>
                   <td><span className="muted">{task.done_count}/{task.test_count}</span></td>
-                  <td><StatusIndicator status={task.status} runningLabel={task.status === 'running' ? <Elapsed since={task.created_at} /> : undefined} /></td>
+                  <td><StatusIndicator status={task.status} runningLabel={task.status === 'running' ? <Elapsed since={task.created_at} /> : undefined} />{task.kind === 'batch' && task.test_count > 0 && <span className="status-pass-rate">{Math.round(task.result_counts.passed / task.test_count * 100)}%</span>}</td>
                   <td><span className="muted">{task.status === 'running' ? '—' : relativeTime(task.finished_at)}</span></td>
                 </tr>
               ))}</tbody>
