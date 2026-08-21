@@ -97,8 +97,8 @@ export default function ProjectsPage() {
                 <tbody>{pageProjects.map((project) => (
                   <tr key={project.id} onClick={() => navigate(`/projects/${project.id}`)}>
                     <td><strong>{project.name}</strong>{project.description && <small>{project.description}</small>}</td>
-                    <td onClick={(event) => event.stopPropagation()}>
-                      <a className="project-url-link" href={project.base_url} target="_blank" rel="noopener noreferrer" title={`在新标签页打开 ${project.base_url}`}>
+                    <td>
+                      <a className="project-url-link" href={project.base_url} target="_blank" rel="noopener noreferrer" title={`在新标签页打开 ${project.base_url}`} onClick={(event) => event.stopPropagation()}>
                         <span>{project.base_url}</span><ExternalLink size={13} aria-hidden="true" />
                       </a>
                     </td>
