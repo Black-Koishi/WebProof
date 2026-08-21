@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Dropdown, Input, Modal, Pagination, Segmented } from 'antd'
+import { Dropdown, Input, InputNumber, Modal, Pagination, Segmented } from 'antd'
 import { ArchiveRestore, Copy, ExternalLink, MoreHorizontal, Play, Plus, Search } from 'lucide-react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, ProjectOverview, ProjectTestCase, TestCaseDetail } from '../api'
@@ -66,6 +66,8 @@ export default function ProjectDetailPage() {
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [editingProject, setEditingProject] = useState(false)
   const [editingTest, setEditingTest] = useState<TestCaseDetail | null | undefined>(undefined)
+  // 运行限制行内编辑：哪个用例的哪个字段正在编辑（最大步数 / 超时时间）
+  const [editingLimit, setEditingLimit] = useState<{ id: number; field: 'max_steps' | 'timeout'; value: number } | null>(null)
   const [runTests, setRunTests] = useState<RunnableTest[] | null>(null)
   const [runName, setRunName] = useState<string | undefined>()
   const restoredDraft = useRef(false)
@@ -132,6 +134,59 @@ export default function ProjectDetailPage() {
   const openEditTest = async (test: ProjectTestCase) => {
     try { setEditingTest(await api.getTestCase(test.id)) }
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+  }
+
+  const startEditLimit = (test: ProjectTestCase, field: 'max_steps' | 'timeout') => {
+    setEditingLimit({ id: test.id, field, value: test[field] })
+  }
+
+  const saveLimit = async () => {
+    if (!editingLimit) return
+    const { id, field, value } = editingLimit
+    setEditingLimit(null)
+    try {
+      // 后端更新需要完整字段：先取当前用例再只改对应运行限制
+      const full = await api.getTestCase(id)
+      await api.updateTestCase(id, {
+        name: full.name, start_url: full.start_url, goal: full.goal,
+        assertions: full.assertions,
+        max_steps: field === 'max_steps' ? value : full.max_steps,
+        timeout: field === 'timeout' ? value : full.timeout,
+      })
+      await load()
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+  }
+
+  // 运行限制单元格：未编辑时显示可点击文本，编辑时原地变成输入框
+  const renderLimitEditor = (test: ProjectTestCase, field: 'max_steps' | 'timeout', unit: string) => {
+    const editing = editingLimit != null && editingLimit.id === test.id && editingLimit.field === field
+    if (editing) {
+      return (
+        <InputNumber
+          size="small"
+          min={field === 'max_steps' ? 1 : 60}
+          max={field === 'max_steps' ? 100 : 3600}
+          step={field === 'timeout' ? 60 : 1}
+          value={editingLimit!.value}
+          autoFocus
+          style={{ width: 76 }}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(value) => setEditingLimit((current) => current ? { ...current, value: value ?? current.value } : current)}
+          onBlur={saveLimit}
+          onPressEnter={saveLimit}
+        />
+      )
+    }
+    return (
+      <button
+        type="button"
+        className="limit-edit-cell"
+        title={`点击修改${field === 'max_steps' ? '最大步数' : '超时时间'}`}
+        onClick={() => startEditLimit(test, field)}
+      >
+        {test[field]} {unit}
+      </button>
+    )
   }
 
   const copyTest = async (test: ProjectTestCase) => {
@@ -248,7 +303,7 @@ export default function ProjectDetailPage() {
               <>
                 <div className="data-table-wrap">
                   <table className="data-table test-table">
-                  <thead><tr><th className="check-cell"><input type="checkbox" aria-label="选择本页测试" checked={pageTests.length > 0 && pageTests.every((test) => selected.has(test.id))} onChange={(event) => selectPage(event.target.checked)} /></th><th>测试用例</th><th>相对地址</th><th>最近结果</th><th>最近运行</th><th className="align-right">操作</th></tr></thead>
+                  <thead><tr><th className="check-cell"><input type="checkbox" aria-label="选择本页测试" checked={pageTests.length > 0 && pageTests.every((test) => selected.has(test.id))} onChange={(event) => selectPage(event.target.checked)} /></th><th>测试用例</th><th>相对地址</th><th>最大步数</th><th>超时时间</th><th>最近结果</th><th>最近运行</th><th className="align-right">操作</th></tr></thead>
                   <tbody>{pageTests.map((test) => (
                     <tr key={test.id} onClick={() => openTestDetail(test.id)}>
                       <td className="check-cell" onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`选择 ${test.name}`} checked={selected.has(test.id)} onChange={(event) => setSelected((current) => { const next = new Set(current); event.target.checked ? next.add(test.id) : next.delete(test.id); return next })} /></td>
@@ -258,6 +313,8 @@ export default function ProjectDetailPage() {
                           <span>{relativeTestPath(test.start_url, project.base_url)}</span><ExternalLink size={12} aria-hidden="true" />
                         </a>
                       </td>
+                      <td onClick={(event) => event.stopPropagation()}>{renderLimitEditor(test, 'max_steps', '步')}</td>
+                      <td onClick={(event) => event.stopPropagation()}>{renderLimitEditor(test, 'timeout', '秒')}</td>
                       <td><StatusIndicator status={test.latest_status ?? 'unrun'} runningLabel={test.latest_status === 'running' && (test.latest_run_started_at ?? test.latest_run_at) ? <Elapsed since={(test.latest_run_started_at ?? test.latest_run_at)!} /> : undefined} /></td>
                       <td><span className="muted">{relativeTime(test.latest_run_at)}</span></td>
                       <td className="align-right" onClick={(event) => event.stopPropagation()}>

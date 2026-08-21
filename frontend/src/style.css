@@ -696,6 +696,9 @@ body { background: #080d16; font-size: 13px; }
 .test-url-link svg { flex: 0 0 auto; color: #7688aa; }
 .test-url-link:hover { color: #c5c9ff; }
 .test-url-link:hover svg { color: #9298ef; }
+/* 测试列表运行限制：行内可点击编辑（点击变输入框，失焦/回车保存） */
+.limit-edit-cell { padding: 2px 7px; border: 1px solid transparent; border-radius: 5px; color: #c3cfdd; background: transparent; font-size: 12px; font-weight: 600; cursor: pointer; }
+.limit-edit-cell:hover { border-color: rgba(109,136,170,.35); background: rgba(109,136,170,.12); color: #e0e7ef; }
 
 /* Test details */
 .test-detail-workspace { min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(350px, 38%); gap: 10px; }
