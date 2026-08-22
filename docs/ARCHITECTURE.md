@@ -40,7 +40,7 @@
 │   prompts           决策 / 视觉 / 语义裁决提示词与证据规则   │
 │   judgment          VerdictEngine：确定性融合判定表          │
 │   evidence          EvidenceLedger：证据引用溯源核验         │
-│   rules             规则回退 stub（无模型时可用）            │
+│   decision_factory  生产决策 Adapter 的装配入口              │
 └──────────────────────────┬─────────────────────────────────┘
 ┌──────────────────────────▼─────────────────────────────────┐
 │ backend/persistence/sqlite/  持久化层                       │

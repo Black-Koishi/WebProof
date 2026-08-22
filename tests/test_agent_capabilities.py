@@ -7,8 +7,8 @@ from backend.domain.contracts import Action, PageElement, PageSnapshot
 from backend.domain.state import AgentState, RunStep
 from backend.reasoning.capabilities import CapabilityRouter
 from backend.reasoning.decision import HybridDecisionAdapter
+from backend.reasoning.decision_factory import make_decide
 from backend.reasoning.model_calls import StructuredOutputError
-from backend.reasoning.rules import make_decide
 from backend.services.runtime import QARuntime, StaleObservationError
 
 
@@ -242,10 +242,22 @@ class DecisionSeamTest(unittest.TestCase):
             "backend.reasoning.llm.decide",
             side_effect=StructuredOutputError("Action", "坐标格式无效"),
         ), patch("backend.reasoning.llm.vision_enabled", return_value=False):
-            decide = make_decide(use_llm=True, fallback_rule=False)
+            decide = make_decide()
             action = decide(snap, state.goal, state)
 
         self.assertIsNone(action)
+
+    def test_production_decision_factory_never_falls_back_to_demo_rules(self):
+        state = AgentState(goal="完成任意真实网站任务")
+        snap = snapshot().model_copy(update={"observation_id": 1})
+        with patch(
+            "backend.reasoning.llm.decide",
+            side_effect=RuntimeError("模型认证失败"),
+        ), patch("backend.reasoning.llm.vision_enabled", return_value=False):
+            decide = make_decide()
+
+            with self.assertRaisesRegex(RuntimeError, "模型认证失败"):
+                decide(snap, state.goal, state)
 
     def test_visual_timeout_stops_uncertain_instead_of_crashing_run(self):
         dom = self.StubAdapter(Action(action="wait", text="100"))

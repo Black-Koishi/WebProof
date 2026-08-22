@@ -7,7 +7,7 @@ from backend.infra.browser_adapter import BrowserAdapter
 from backend.domain.contracts import Assertion
 from backend.domain.run_task import make_run_snapshot
 from backend.persistence.sqlite import run_store
-from backend.reasoning.rules import make_decide
+from backend.reasoning.decision_factory import make_decide
 from backend.services.runtime import QARuntime
 
 _running_runs: dict[int, threading.Thread] = {}
@@ -59,7 +59,7 @@ def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = 
         adapter = BrowserAdapter(headless=True, base_url=base_url)
         runtime = QARuntime(
             adapter=adapter,
-            decide_fn=make_decide(use_llm=True, fallback_rule=False, browser_adapter=adapter),
+            decide_fn=make_decide(browser_adapter=adapter),
             max_steps=tc["max_steps"],
             timeout_seconds=tc["timeout"],
             step_screenshots=True,          # 每步截图（Artifacts）

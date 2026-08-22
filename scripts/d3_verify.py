@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 
 from backend.infra.browser_adapter import BrowserAdapter
 from backend.domain.contracts import Assertion
-from backend.reasoning.rules import make_decide
+from scripts.support.dev_rules import make_dev_decide
 from backend.services.runtime import QARuntime
 
 
@@ -47,7 +47,7 @@ def main() -> int:
     try:
         runtime = QARuntime(
             adapter=adapter,
-            decide_fn=make_decide(use_llm, fault_inject),
+            decide_fn=make_dev_decide(use_llm, fault_inject),
             max_steps=tc["max_steps"],
             timeout_seconds=tc["timeout"],
         )

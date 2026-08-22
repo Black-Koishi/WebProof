@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from backend.infra.browser_adapter import BrowserAdapter
 from backend.domain.contracts import Assertion
-from backend.reasoning.rules import make_decide
+from scripts.support.dev_rules import make_dev_decide
 from backend.services.runtime import QARuntime
 
 
@@ -28,7 +28,7 @@ def main() -> int:
 
     adapter = BrowserAdapter(headless=True)
     try:
-        runtime = QARuntime(adapter=adapter, decide_fn=make_decide(use_llm))
+        runtime = QARuntime(adapter=adapter, decide_fn=make_dev_decide(use_llm))
         state = runtime.run(
             goal="登录 demo 网站：输入邮箱和密码，点击 Sign in，进入 dashboard",
             start_url="/login.html",
