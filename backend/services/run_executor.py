@@ -3,14 +3,14 @@
 run_service.py 只负责 CRUD + 触发；执行细节（BrowserAdapter / QARuntime / 落库）
 独立成模块，职责分离。
 """
-import json
 import threading
 from datetime import datetime
 from pathlib import Path
 
-from backend.infra import db
 from backend.infra.browser_adapter import BrowserAdapter
 from backend.domain.contracts import Assertion
+from backend.domain.run_task import make_run_snapshot
+from backend.persistence.sqlite import run_store
 from backend.reasoning.rules import make_decide
 from backend.services.runtime import QARuntime
 
@@ -36,18 +36,13 @@ def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = 
     adapter = None
     try:
         if cancel_event is not None and cancel_event.is_set():
-            db.write(lambda conn: conn.execute(
-                "UPDATE runs SET status = 'cancelled', phase = 'completed', finished_at = ? "
-                "WHERE id = ? AND status = 'queued'",
-                (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), run_id),
-            ))
+            run_store.cancel_queued_run(
+                run_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            )
             return
         started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        db.write(lambda conn: conn.execute(
-            "UPDATE runs SET status = 'running', phase = 'opening', started_at = ? "
-            "WHERE id = ? AND status IN ('queued', 'running')",
-            (started, run_id),
-        ))
+        if not run_store.claim_run(run_id, started):
+            return
         adapter = BrowserAdapter(headless=True, base_url=base_url)
         runtime = QARuntime(
             adapter=adapter,
@@ -77,10 +72,7 @@ def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = 
             pass
         oracle = adapter.get_benchmark_oracle()
 
-        def _persist(conn):
-            """把最终结果写回 runs 表（含证据引用解析）。"""
-            # 只更新 runs 元数据（steps 已由 on_step 实时落库）
-            metrics = {
+        metrics = {
                 "actions": state.steps_taken,
                 "llm_calls": state.llm_calls,
                 "dom_calls": state.dom_calls,
@@ -92,41 +84,36 @@ def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = 
                 "decision_model_failures": state.decision_model_failures,
                 "retries": state.retry_count,
             }
-            # 证据引用解析：把引用的真实内容（元素文本/URL/标题）附带落库，供前端展示
-            refs = []
-            for r in state.agent_evidence_refs:
-                entry = dict(r)
-                oid = r.get("observation_id")
-                if isinstance(oid, int) and 1 <= oid <= len(state.observations):
-                    snap = state.observations[oid - 1]
-                    stype = r.get("source_type")
-                    if stype == "element":
-                        el = next((e for e in snap.elements
-                                   if e.index == r.get("source_id")), None)
-                        entry["resolved"] = el.text if el else None
-                    elif stype == "url":
-                        entry["resolved"] = snap.url
-                    elif stype == "title":
-                        entry["resolved"] = snap.title
-                    elif stype == "body":
-                        quote = str(r.get("quote") or "")
-                        entry["resolved"] = quote if quote and quote in snap.body_text else None
-                refs.append(entry)
-            conn.execute(
-                "UPDATE runs SET status = ?, phase = 'completed', finished_at = ?, duration = ?, "
-                "metrics_json = ?, fail_reason = ?, failure_code = ?, judgment_json = ?, "
-                "oracle_json = ?, screenshots_json = ?, assertions_json = ? "
-                "WHERE id = ?",
-                (state.test_status,
-                 datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                 round(state.elapsed, 2),
-                 json.dumps(metrics),
-                 state.fail_reason or "",
-                 state.failure_code or "",
-                 json.dumps(state.judgment, ensure_ascii=False),
-                 json.dumps(oracle, ensure_ascii=False),
-                 json.dumps(state.screenshots),
-                 json.dumps({
+        # 证据引用解析：把引用的真实内容（元素文本/URL/标题）附带落库，供前端展示
+        refs = []
+        for r in state.agent_evidence_refs:
+            entry = dict(r)
+            oid = r.get("observation_id")
+            if isinstance(oid, int) and 1 <= oid <= len(state.observations):
+                snap = state.observations[oid - 1]
+                stype = r.get("source_type")
+                if stype == "element":
+                    el = next((e for e in snap.elements if e.index == r.get("source_id")), None)
+                    entry["resolved"] = el.text if el else None
+                elif stype == "url":
+                    entry["resolved"] = snap.url
+                elif stype == "title":
+                    entry["resolved"] = snap.title
+                elif stype == "body":
+                    quote = str(r.get("quote") or "")
+                    entry["resolved"] = quote if quote and quote in snap.body_text else None
+            refs.append(entry)
+        run_store.complete_run(run_id, {
+            "status": state.test_status,
+            "finished_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "duration": round(state.elapsed, 2),
+            "metrics": metrics,
+            "fail_reason": state.fail_reason,
+            "failure_code": state.failure_code,
+            "judgment": state.judgment,
+            "oracle": oracle,
+            "screenshots": state.screenshots,
+            "assertions": {
                      "deterministic": [
                          {"kind": a.kind, "target": a.target, "ok": ok}
                          for a, ok in state.assertion_results
@@ -140,10 +127,8 @@ def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = 
                          "plan_progress": [p.model_dump() for p in state.plan_progress],
                          "replans": state.replans,
                      },
-                 }, ensure_ascii=False),
-                 run_id),
-            )
-        db.write(_persist)
+            },
+        })
     except Exception as e:
         # 线程内未捕获异常 → run 置 error 并记录原因
         error_text = f"{type(e).__name__}: {e}"
@@ -153,24 +138,17 @@ def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = 
             failure_code = "ACTION_UNSUPPORTED"
         else:
             failure_code = "GOAL_NOT_MET"
-        def _mark_error(conn):
-            """异常时把 run 标记为 error。"""
-            conn.execute(
-                "UPDATE runs SET status = 'error', phase = 'completed', finished_at = ?, "
-                "fail_reason = ?, failure_code = ?, judgment_json = ? WHERE id = ?",
-                (
-                    datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    error_text,
-                    failure_code,
-                    json.dumps({
+        run_store.mark_run_error(
+            run_id,
+            finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            reason=error_text,
+            failure_code=failure_code,
+            judgment={
                         "status": "error",
                         "failure_code": failure_code,
                         "reason": error_text,
-                    }, ensure_ascii=False),
-                    run_id,
-                ),
-            )
-        db.write(_mark_error)
+            },
+        )
     finally:
         if adapter is not None:
             try:
@@ -185,18 +163,7 @@ def make_tc_snapshot(tc: dict) -> dict:
 
     Test Case 可被编辑（产生新 revision），但已开始的 Run 永远引用这份快照。
     """
-    return {
-        "project_id": tc.get("project_id"),
-        "project_name": tc.get("project_name", ""),
-        "base_url": tc.get("base_url", ""),
-        "revision": tc.get("revision", 1),
-        "name": tc["name"],
-        "start_url": tc["start_url"],
-        "goal": tc["goal"],
-        "assertions": tc.get("assertions") or [],
-        "max_steps": tc.get("max_steps", 25),
-        "timeout": tc.get("timeout", 120),
-    }
+    return make_run_snapshot(tc)
 
 
 def execute_run_in_batch(tc: dict, batch_id: int, cancel_event,
@@ -208,26 +175,17 @@ def execute_run_in_batch(tc: dict, batch_id: int, cancel_event,
             v = config_override.get(key)
             if v is not None and v > 0:
                 tc[key] = v
-    snapshot = json.dumps(make_tc_snapshot(tc), ensure_ascii=False)
-
-    def _insert(conn):
-        cur = conn.execute(
-            "INSERT INTO runs (test_case_id, batch_id, status, phase, created_at, tc_snapshot_json) "
-            "VALUES (?, ?, 'queued', 'queued', ?, ?)",
-            (tc["id"], batch_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), snapshot),
-        )
-        return cur.lastrowid
-    run_id = db.write(_insert)
+    run_id = run_store.create_child_run(
+        tc["id"], batch_id, make_tc_snapshot(tc),
+        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    )
     execute_run(run_id, tc, cancel_event=cancel_event)
 
 
 def make_phase_persister(run_id: int):
     """生成运行阶段持久化回调，供详情页展示 AI 当前状态。"""
     def persist(phase: str) -> None:
-        db.write(lambda conn: conn.execute(
-            "UPDATE runs SET phase = ? WHERE id = ? AND status = 'running'",
-            (phase, run_id),
-        ))
+        run_store.set_phase(run_id, phase)
     return persist
 
 
@@ -238,26 +196,26 @@ def make_step_persister(run_id: int):
     """
     def persist(step, state) -> None:
         """on_step 回调：每步实时落库。"""
-        def _write(conn):
-            """写入 run_steps 一行 + 刷新 runs 指标。"""
-            conn.execute(
-                "INSERT INTO run_steps (run_id, seq, action, element_id, target_element_id, "
-                "observation_id, action_data_json, text, url, status, reason, screenshot_path, state_json) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (run_id, step.seq, step.action, step.element_id, step.target_element_id,
-                 step.observation_id, json.dumps(step.action_data),
-                 step.text, step.url, step.status, step.reason, step.screenshot_path or "",
-                 json.dumps({
+        run_store.append_step(run_id, {
+            "seq": step.seq,
+            "action": step.action,
+            "element_id": step.element_id,
+            "target_element_id": step.target_element_id,
+            "observation_id": step.observation_id,
+            "action_data": step.action_data,
+            "text": step.text,
+            "url": step.url,
+            "status": step.status,
+            "reason": step.reason,
+            "screenshot_path": step.screenshot_path,
+            "semantic": {
                      "state_summary": step.state_summary,
                      "plan_progress": [p.model_dump() for p in step.plan_progress],
                      "verdict": step.verdict,
                      "completion_claim": step.completion_claim,
                      "dialogs": step.dialogs,
-                 }, ensure_ascii=False)),
-            )
-            conn.execute(
-                "UPDATE runs SET metrics_json = ? WHERE id = ?",
-                (json.dumps({
+            },
+        }, {
                     # finish 是收尾步，不计入 actions
                     "actions": state.steps_taken + (
                         0 if step.action == "finish" else (1 if step.status == "ok" else 0)
@@ -271,7 +229,5 @@ def make_step_persister(run_id: int):
                     "decision_mode": state.decision_mode,
                     "decision_model_failures": state.decision_model_failures,
                     "retries": state.retry_count,
-                }), run_id),
-            )
-        db.write(_write)
+        })
     return persist

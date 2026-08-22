@@ -282,3 +282,17 @@ class FinalGateMixin:
         """设置最终状态与失败原因。"""
         state.test_status = status
         state.fail_reason = reason
+
+
+class FinalGate(FinalGateMixin):
+    """显式最终裁决 Module；保留 FinalGateMixin 仅兼容旧测试与调用。"""
+
+    def __init__(self, adapter, semantic_evaluator, vision_evaluator=None,
+                 max_visual_calls: int = 6):
+        self.adapter = adapter
+        self.semantic_evaluator = semantic_evaluator
+        self.vision_evaluator = vision_evaluator
+        self.max_visual_calls = max_visual_calls
+
+    def evaluate(self, state: AgentState) -> None:
+        self._final_gate(state)

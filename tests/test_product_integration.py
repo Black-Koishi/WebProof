@@ -434,6 +434,71 @@ class ProductIntegrationTest(unittest.TestCase):
         self.assertEqual(detail["result_counts"]["failed"], 0)
         self.assertEqual(run_service.get_dashboard("24h")["completed_test_count"], 0)
 
+    def test_cancelled_run_cannot_be_overwritten_by_late_worker_result(self) -> None:
+        project, first, _ = self._seed_project()
+        self._configure_agent()
+        with patch("backend.services.batch_executor.start_batch"):
+            task = run_service.create_run_task(
+                project["id"], "取消竞态", [{"test_case_id": first["id"]}], 1
+            )
+        run_id = task["primary_run_id"]
+        self.assertTrue(run_service.cancel_task(task["ref"]))
+
+        class FakeAdapter:
+            def __init__(self, **_kwargs):
+                pass
+
+            def screenshot(self, path):
+                return path
+
+            def get_benchmark_oracle(self):
+                return {}
+
+            def close(self):
+                pass
+
+        state = AgentState(goal=first["goal"])
+        state.test_status = "passed"
+
+        class FakeRuntime:
+            def __init__(self, **_kwargs):
+                pass
+
+            def run(self, **_kwargs):
+                return state
+
+        with patch.object(run_executor, "BrowserAdapter", FakeAdapter), patch.object(
+            run_executor, "QARuntime", FakeRuntime
+        ):
+            run_executor.execute_run(run_id, first)
+
+        self.assertEqual(run_service.get_run(run_id)["status"], "cancelled")
+
+    def test_review_and_task_aggregation_rollback_together(self) -> None:
+        project, first, _ = self._seed_project()
+        self._configure_agent()
+        with patch("backend.services.batch_executor.start_batch"):
+            task = run_service.create_run_task(
+                project["id"], "复核事务", [{"test_case_id": first["id"]}], 1
+            )
+        run_id = task["primary_run_id"]
+        db.write(lambda conn: conn.execute(
+            "UPDATE runs SET status='review',phase='completed' WHERE id=?", (run_id,)
+        ))
+        from backend.services.batch_executor import recompute_batch_status
+        recompute_batch_status(task["id"])
+        db.write(lambda conn: conn.execute(
+            "CREATE TRIGGER reject_task_status_update BEFORE UPDATE ON test_batches "
+            "BEGIN SELECT RAISE(ABORT, 'blocked task update'); END"
+        ))
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            run_service.review_run(run_id, "passed", "应该整体回滚")
+
+        saved = run_service.get_run(run_id)
+        self.assertEqual(saved["status"], "review")
+        self.assertIsNone(saved["manual_review"])
+
     def test_restart_recovery_and_css_selector_assertion(self) -> None:
         project, first, second = self._seed_project()
         self._configure_agent()

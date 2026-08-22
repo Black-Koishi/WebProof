@@ -12,17 +12,23 @@
 └──────────────────────────┬─────────────────────────────────┘
                            │ HTTP /api/*
 ┌──────────────────────────▼─────────────────────────────────┐
-│ backend/api/routes.py   FastAPI                            │
-│   业务路由 /api/* + SPA 静态托管（构建产物 + 深链接回退）     │
+│ backend/api/  FastAPI 接口层                               │
+│   app            应用装配、生命周期、SPA 静态托管与深链接回退 │
+│   routers/*      按系统/项目/测试/运行任务/执行/设置拆分路由   │
+│   errors/schemas 统一错误映射与输入模型                     │
 └──────────────────────────┬─────────────────────────────────┘
 ┌──────────────────────────▼─────────────────────────────────┐
-│ backend/services/  业务与运行调度                           │
-│   run_service       项目/用例/运行任务的 CRUD 与聚合序列化   │
-│   batch_executor    批量任务并发调度（线程池 + 写锁）        │
-│   run_executor      单次执行的装配：快照配置 → 驱动运行 →    │
-│                     结果/指标/证据引用落库                  │
-│   runtime           QARuntime：LangGraph 状态机（核心循环） │
-│   evaluation        FinalGateMixin：最终判定门（独立裁决）  │
+│ backend/application/  应用用例层                            │
+│   catalog/dashboard 项目、测试用例和工作台查询              │
+│   run_tasks/reviews  运行任务命令和人工复核事务              │
+│   system_capacity   系统能力状态                            │
+└──────────────────────────┬─────────────────────────────────┘
+┌──────────────────────────▼─────────────────────────────────┐
+│ backend/services/ + backend/execution/  执行与模型能力      │
+│   batch_executor/run_executor 线程调度与单次执行装配         │
+│   runtime           LangGraph 流程编排                      │
+│   observation_tracker/action_executor 观察与确定性动作       │
+│   evaluation        独立最终裁决                            │
 │   settings_service  模型配置、客户端工厂、连接测试          │
 └──────────────────────────┬─────────────────────────────────┘
 ┌──────────────────────────▼─────────────────────────────────┐
@@ -37,8 +43,11 @@
 │   rules             规则回退 stub（无模型时可用）            │
 └──────────────────────────┬─────────────────────────────────┘
 ┌──────────────────────────▼─────────────────────────────────┐
-│ backend/infra/    基础设施                                  │
-│   db               SQLite（单写者锁 + 迁移）                 │
+│ backend/persistence/sqlite/  持久化层                       │
+│   database/schema  连接、事务锁与增量迁移                   │
+│   stores/queries   领域写入与查询投影                       │
+│ backend/infra/    外部能力适配                              │
+│   db               旧导入路径的数据库兼容门面               │
 │   browser_adapter  Playwright 浏览器适配（观察/动作/断言/截图）│
 └──────────────────────────┬─────────────────────────────────┘
 ┌──────────────────────────▼─────────────────────────────────┐
@@ -48,7 +57,7 @@
 
 ## 2. 核心循环：Observe → Decide → Act → Evaluate
 
-一次运行由 `QARuntime`（`services/runtime.py`）驱动，编排用 **LangGraph StateGraph**（v2 起），节点返回 updates dict 写回状态：
+一次测试执行由 `QARuntime`（`services/runtime.py`）驱动，编排用 **LangGraph StateGraph**（v2 起），节点返回 updates dict 写回状态。运行时只负责编排，观察跟踪、动作执行和最终裁决分别由独立 Module 完成：
 
 ```text
 START → observe → (decide | end)
@@ -61,7 +70,7 @@ START → observe → (decide | end)
 ### observe（观察节点）
 
 1. **护栏检查**（每次进入先查）：步数上限（默认 25）、LLM 调用上限（30）、超时（默认 120s，可逐用例覆盖）、单步重试上限（3）、取消标记。任一触顶 → 自动 REVIEW / cancelled 并保存现场截图。
-2. 通过 Playwright 抓取 `PageSnapshot`：URL、标题、元素列表（tag/文本/可访问名/几何信息）、正文、弹窗、页面统计（viewports_below 等）。
+2. `ObservationTracker` 通过 Playwright 抓取 `PageSnapshot`：URL、标题、元素列表（tag/文本/可访问名/几何信息）、正文、弹窗、页面统计（viewports_below 等）。
 3. 分配 **observation_id**（自 1 递增，存入不可变观察列表）——证据引用的锚点。
 4. 计算**差分**（元素数/正文长度变化，判断滚动是否加载新内容）与**停滞指纹**（URL+元素+正文摘要的哈希，连续不变 → stall_count 递增，用于切换决策策略；滚动探索豁免，见 DESIGN.md）。
 
@@ -74,7 +83,7 @@ START → observe → (decide | end)
 
 ### act（执行节点）
 
-- 执行动作；失败后**重新观察 → 重新决策**（绝不对同一动作盲目重试，防止重复下单/重复删除等真实副作用），单步最多恢复 3 次。
+- `ActionExecutor` 执行确定性动作；失败后**重新观察 → 重新决策**（绝不对同一动作盲目重试，防止重复下单/重复删除等真实副作用），单步最多恢复 3 次。
 - `finish` 动作只表示"停止操作"，提交 `completion_claim`（achieved / blocked / uncertain），**永远不代表最终判定**——最终判定在 evaluate。
 
 ### evaluate（最终判定门，`services/evaluation.py`）
@@ -83,7 +92,7 @@ START → observe → (decide | end)
 
 ## 3. 判定引擎（可信度核心）
 
-`FinalGateMixin._final_gate` 顺序执行，`VerdictEngine.fuse` 提供**确定性融合表**：
+`FinalGate.evaluate` 顺序执行，`VerdictEngine.fuse` 提供**确定性融合表**。`FinalGateMixin` 仅为旧测试和旧导入保留兼容：
 
 ```text
 1. 确定性断言（代码执行）          任一失败 → FAIL（DETERMINISTIC_CHECK_FAILED）
@@ -111,19 +120,22 @@ START → observe → (decide | end)
 
 ```text
 用户点击运行
-  → POST /api/run-tasks：写 test_batches + 逐用例 runs（status=queued）
+  → POST /api/run-tasks：application.run_tasks 创建 Run Task 和逐用例 Test Run
+  → run_store 在同一事务写 test_batches + runs（status=queued）
   → batch_executor：按并发度起线程，每个 run 交给 run_executor
   → run_executor：
       读取用例 → 生成不可变快照 tc_snapshot（历史一致性）
       → QARuntime.run()：导航 → LangGraph 循环
       → 每步实时落库 run_steps（前端轮询可见）
       → 循环结束（finish / 护栏 / 异常）
-      → _final_gate：判定 → 写回 runs（status/phase/failure_code/
+      → FinalGate：判定 → run_store 写回 runs（status/phase/failure_code/
         metrics/judgment/assertions/截图清单/证据引用解析结果）
   → 前端轮询更新：运行中心 / 任务页 / 运行详情
 ```
 
-批量任务维度：`test_batches` 聚合子 run 状态 → 任务级 status（running/passed/partial/cancelled）、done_count、result_counts；单次任务与历史遗留 run（batch_id IS NULL）以 `run-{id}` 呈现。
+领域中的统一名称是 **Run Task（运行任务）**，其中包含一个或多个 **Test Run（测试执行）**。`test_batches` 只是为旧数据库兼容保留的物理表名，不代表产品仍有两套运行模型。历史遗留的无任务执行（`batch_id IS NULL`）仍以 `run-{id}` 兼容呈现。
+
+任务与执行状态不由路由或线程自行拼接：合法状态转换和任务聚合规则集中在 `domain/run_task.py`；持久化更新使用带前置状态的条件写入，已取消的执行不会被迟到的工作线程覆盖。人工复核与任务状态重算在同一数据库事务内完成。
 
 ## 5. 数据模型（SQLite）
 
@@ -137,10 +149,12 @@ runs                 单次执行（status / phase / 时间 / duration / metrics
 run_steps            逐步轨迹（seq / action / 元素 / 观察 ID / URL / 状态 / 语义状态）
 test_batches         批量任务（用例列表 / 并发度 / 逐用例配置覆盖 / 聚合状态）
 run_reviews          人工复核记录（original_status / verdict / note）
-model_settings       模型配置（kind / provider / 协议 / base_url / 密钥脱敏存储）
+model_settings       模型配置（kind / 协议 / base_url / 服务端密钥）
 ```
 
-写入通过全局单写者锁串行化（SQLite 单文件），读取无锁；时间统一存本地时间。
+连接与增量迁移由 `SQLiteDatabase`/`schema.py` 管理；所有 SQL 只存在于 `persistence/sqlite`。写入通过单写者锁串行化并显式提交/回滚，读取使用独立连接；时间统一存本地时间。API、应用用例和执行服务不直接操作 SQL。
+
+`infra/db.py` 是迁移期兼容门面，保留旧脚本对 `DB_PATH`、`query`、`write` 和 `init_db` 的使用；新业务代码不得在该门面中增加查询。
 
 ## 6. 前端结构
 

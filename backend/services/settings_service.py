@@ -12,7 +12,7 @@ from langchain_openai import ChatOpenAI
 from dotenv import load_dotenv
 
 from backend.domain.contracts import Action
-from backend.infra import db
+from backend.persistence.sqlite import settings_store
 from backend.reasoning.model_calls import clear_structured_output_cache, invoke_structured
 
 load_dotenv()
@@ -44,12 +44,9 @@ def _env_config(kind: str) -> dict:
 
 
 def _db_config(kind: str) -> Optional[dict]:
-    row = db.query(lambda conn: conn.execute(
-        "SELECT * FROM model_settings WHERE kind = ?", (kind,)
-    ).fetchone())
-    if row is None:
+    out = settings_store.get_model_setting(kind)
+    if out is None:
         return None
-    out = dict(row)
     out["enabled"] = bool(out["enabled"])
     out["source"] = "database"
     return out
@@ -211,17 +208,15 @@ def save_setting(kind: str, *, enabled: bool, model_name: str, base_url: str,
     status = "connected" if verified else ("disabled" if not enabled else "untested")
     tested_at = _now() if verified else None
 
-    def _write(conn):
-        conn.execute(
-            "INSERT INTO model_settings "
-            "(kind, enabled, model_name, base_url, api_key, protocol, connection_status, last_error, "
-            "last_tested_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?) "
-            "ON CONFLICT(kind) DO UPDATE SET enabled=excluded.enabled, "
-            "model_name=excluded.model_name, base_url=excluded.base_url, api_key=excluded.api_key, "
-            "protocol=excluded.protocol, connection_status=excluded.connection_status, last_error='', "
-            "last_tested_at=excluded.last_tested_at, updated_at=excluded.updated_at",
-            (kind, int(enabled), candidate["model_name"], candidate["base_url"],
-             candidate["api_key"], candidate["protocol"], status, tested_at, _now()),
-        )
-    db.write(_write)
+    settings_store.save_model_setting(
+        kind=kind,
+        enabled=enabled,
+        model_name=candidate["model_name"],
+        base_url=candidate["base_url"],
+        api_key=candidate["api_key"],
+        protocol=candidate["protocol"],
+        connection_status=status,
+        last_tested_at=tested_at,
+        updated_at=_now(),
+    )
     return _public_config(get_effective_config(kind))

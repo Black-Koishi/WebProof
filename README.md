@@ -43,15 +43,16 @@ AI 测试最大的问题是"凭什么相信它说的通过"。本项目用三层
 ```text
 frontend/  React + Vite + antd（构建产物由 FastAPI 托管）
 backend/
-  api/routes.py        FastAPI：/api/* 业务路由 + SPA 静态托管
-  services/            运行调度（batch_executor / run_executor）、
-                       LangGraph 状态机（runtime）、最终判定门（evaluation）、
-                       业务与模型设置
+  api/                 FastAPI 应用装配、分业务路由、错误映射与 SPA 托管
+  application/         项目、运行任务、复核和工作台应用用例
+  services/            运行调度、LangGraph 编排、最终判定与模型设置
+  execution/           页面观察跟踪与确定性动作执行
   reasoning/           模型调用与结构化输出（llm / model_calls）、提示词（prompts）、
                        独立判定引擎（judgment）、证据溯源（evidence）、
                        决策适配（decision：DOM/视觉路由）
-  infra/               SQLite（db）、Playwright 浏览器适配（browser_adapter）
-  domain/              Action / PageSnapshot / AgentState 数据契约
+  persistence/sqlite/  数据库连接、迁移、领域写入与查询投影
+  infra/               旧数据库兼容门面与 Playwright 浏览器适配
+  domain/              数据契约、运行任务状态与领域错误
 demo_site/             本地被测演示站
 tests/                 产品集成测试（临时库，不碰业务数据）
 ```
@@ -85,11 +86,14 @@ python -m compileall -q backend
 ```text
 backend/
   api/                 FastAPI 路由与前端托管
-  domain/              Agent 状态和数据契约（Action / Snapshot / State）
-  infra/               SQLite 与 Playwright 适配器
+  application/         应用用例与事务边界
+  domain/              Agent 状态、数据契约和运行任务规则
+  execution/           观察与动作执行 Module
+  persistence/sqlite/  SQLite 持久化与增量迁移
+  infra/               外部适配器与旧入口兼容
   reasoning/           模型调用、提示词、判定引擎、证据溯源、决策路由
   evals/               MiniWoB + 本地业务流程评测与验收报告
-  services/            运行调度、执行、评估、业务与模型设置
+  services/            运行调度、编排、评估与模型设置
 frontend/
   src/components/      公共布局、弹窗和状态组件
   src/pages/           工作台、项目、测试、运行中心、运行详情和设置

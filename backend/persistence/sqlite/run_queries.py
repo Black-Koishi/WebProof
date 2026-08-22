@@ -1,0 +1,374 @@
+"""运行中心、运行任务和测试执行详情的 SQLite 只读投影。"""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Optional
+
+from backend.infra import db
+
+RESULT_STATUSES = ("queued", "running", "passed", "failed", "review", "error", "cancelled")
+
+
+def _loads(value, fallback):
+    try:
+        return json.loads(value) if value else fallback
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _duration_seconds(start: Optional[str], finish: Optional[str]) -> Optional[float]:
+    if not start:
+        return None
+    try:
+        started = datetime.fromisoformat(start)
+        ended = datetime.fromisoformat(finish) if finish else datetime.now()
+        return round((ended - started).total_seconds(), 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def _live_duration(status: str, start: Optional[str], stored: Optional[float] = None):
+    return _duration_seconds(start, None) if status == "running" else stored
+
+
+def _task_from_batch(conn, row) -> dict:
+    task = dict(row)
+    test_case_ids = _loads(task.pop("test_case_ids"), [])
+    task["run_configs"] = _loads(task.pop("run_configs_json"), {})
+    rows = conn.execute(
+        "SELECT id,test_case_id,status,phase,created_at,started_at,finished_at,duration,"
+        "fail_reason,tc_snapshot_json FROM runs WHERE batch_id=? ORDER BY id",
+        (task["id"],),
+    ).fetchall()
+    children = []
+    for row in rows:
+        child = dict(row)
+        child["duration"] = _live_duration(
+            child["status"], child.get("started_at") or child.get("created_at"),
+            child.get("duration"),
+        )
+        snapshot = _loads(child.pop("tc_snapshot_json"), None)
+        child["tc_snapshot"] = snapshot
+        child["test_case_name"] = (snapshot or {}).get("name") or f"测试 #{child['test_case_id']}"
+        child["goal"] = (snapshot or {}).get("goal", "")
+        child["assertions"] = (snapshot or {}).get("assertions", [])
+        children.append(child)
+    statuses = [child["status"] for child in children]
+    counts = {status: statuses.count(status) for status in RESULT_STATUSES}
+    kind = "single" if len(test_case_ids) == 1 else "batch"
+    display_id = f"R-{children[0]['id']}" if kind == "single" and children else f"B-{task['id']}"
+    return {
+        **task,
+        "ref": f"task-{task['id']}",
+        "display_id": display_id,
+        "kind": kind,
+        "test_count": len(test_case_ids),
+        "done_count": sum(status not in ("queued", "running") for status in statuses),
+        "result_counts": counts,
+        "duration": _duration_seconds(task.get("created_at"), task.get("finished_at")),
+        "runs": children,
+    }
+
+
+def _filter_tasks(items: list[dict], status: Optional[str] = None,
+                  q: Optional[str] = None, kind: Optional[str] = None) -> list[dict]:
+    if status:
+        if status == "attention":
+            items = [item for item in items if item["status"] in ("failed", "partial", "review", "error")]
+        elif status == "completed":
+            items = [item for item in items if item["status"] not in ("queued", "running")]
+        else:
+            items = [item for item in items if item["status"] == status]
+    if kind in ("single", "batch"):
+        items = [item for item in items if item["kind"] == kind]
+    needle = (q or "").strip().lower()
+    if needle:
+        items = [
+            item for item in items
+            if needle in f"{item.get('name', '')} {item.get('project_name', '')}".lower()
+        ]
+    return items
+
+
+def list_tasks(project_id: Optional[int] = None, status: Optional[str] = None,
+               q: Optional[str] = None, kind: Optional[str] = None) -> list[dict]:
+    def _query(conn):
+        sql = (
+            "SELECT b.*,p.name AS project_name,p.archived_at AS project_archived_at "
+            "FROM test_batches b LEFT JOIN projects p ON p.id=b.project_id"
+        )
+        params: list = []
+        if project_id is not None:
+            sql += " WHERE b.project_id=?"
+            params.append(project_id)
+        tasks = [_task_from_batch(conn, row) for row in conn.execute(sql, params).fetchall()]
+
+        legacy_sql = (
+            "SELECT r.*,tc.project_id,tc.name current_test_name,p.name project_name,"
+            "p.archived_at project_archived_at FROM runs r "
+            "LEFT JOIN test_cases tc ON tc.id=r.test_case_id "
+            "LEFT JOIN projects p ON p.id=tc.project_id WHERE r.batch_id IS NULL"
+        )
+        legacy_params: list = []
+        if project_id is not None:
+            legacy_sql += " AND tc.project_id=?"
+            legacy_params.append(project_id)
+        for row in conn.execute(legacy_sql, legacy_params).fetchall():
+            run = dict(row)
+            snapshot = _loads(run.get("tc_snapshot_json"), None)
+            name = (snapshot or {}).get("name") or run.get("current_test_name") or f"测试 #{run['test_case_id']}"
+            counts = {value: int(run["status"] == value) for value in RESULT_STATUSES}
+            tasks.append({
+                "ref": f"run-{run['id']}", "id": run["id"], "display_id": f"R-{run['id']}",
+                "kind": "single", "name": name, "description": "",
+                "project_id": run.get("project_id"),
+                "project_name": run.get("project_name") or (snapshot or {}).get("project_name", ""),
+                "project_archived_at": run.get("project_archived_at"), "test_count": 1,
+                "done_count": 0 if run["status"] in ("queued", "running") else 1,
+                "status": run["status"],
+                "created_at": run.get("created_at") or run.get("started_at"),
+                "finished_at": run.get("finished_at"),
+                "duration": _live_duration(
+                    run["status"], run.get("started_at") or run.get("created_at"),
+                    run.get("duration"),
+                ),
+                "result_counts": counts, "runs": [],
+            })
+        tasks = _filter_tasks(tasks, status=status, q=q, kind=kind)
+        tasks.sort(key=lambda item: (item.get("created_at") or "", item.get("id") or 0), reverse=True)
+        return tasks
+    return db.query(_query)
+
+
+def list_tasks_page(project_id: Optional[int] = None, status: Optional[str] = None,
+                    q: Optional[str] = None, kind: Optional[str] = None,
+                    page: int = 1, page_size: int = 20) -> dict:
+    page = max(1, int(page))
+    page_size = min(100, max(1, int(page_size)))
+    all_items = list_tasks(project_id=project_id)
+    today = datetime.now().strftime("%Y-%m-%d")
+    summary = {
+        "total": len(all_items),
+        "running": sum(item["status"] in ("queued", "running") for item in all_items),
+        "attention": sum(item["status"] in ("failed", "partial", "review", "error") for item in all_items),
+        "today": sum(str(item.get("created_at") or "").startswith(today) for item in all_items),
+    }
+    filtered = _filter_tasks(all_items, status=status, q=q, kind=kind)
+    total = len(filtered)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    start = (page - 1) * page_size
+    return {
+        "items": filtered[start:start + page_size], "page": page,
+        "page_size": page_size, "total": total, "pages": pages, "summary": summary,
+    }
+
+
+def get_task(ref: str) -> Optional[dict]:
+    if ref.startswith("task-"):
+        try:
+            return get_batch(int(ref.removeprefix("task-")))
+        except ValueError:
+            return None
+    if not ref.startswith("run-"):
+        return None
+    try:
+        run_id = int(ref.removeprefix("run-"))
+    except ValueError:
+        return None
+    run = get_run(run_id)
+    if run is None:
+        return None
+    counts = {status: int(run["status"] == status) for status in RESULT_STATUSES}
+    return {
+        "ref": ref, "id": run_id, "display_id": f"R-{run_id}", "kind": "single",
+        "name": run.get("test_case_name") or f"测试 #{run['test_case_id']}",
+        "description": "", "project_id": run.get("project_id"),
+        "project_name": run.get("project_name", ""), "test_count": 1,
+        "done_count": 0 if run["status"] in ("queued", "running") else 1,
+        "status": run["status"], "created_at": run.get("created_at") or run.get("started_at"),
+        "finished_at": run.get("finished_at"),
+        "duration": _live_duration(
+            run["status"], run.get("started_at") or run.get("created_at"), run.get("duration"),
+        ),
+        "result_counts": counts,
+        "runs": [{
+            "id": run["id"], "test_case_id": run["test_case_id"],
+            "test_case_name": run.get("test_case_name"), "goal": run.get("goal", ""),
+            "status": run["status"], "phase": run.get("phase"),
+            "started_at": run.get("started_at"), "finished_at": run.get("finished_at"),
+            "duration": _live_duration(
+                run["status"], run.get("started_at") or run.get("created_at"), run.get("duration"),
+            ),
+            "fail_reason": run.get("fail_reason", ""), "tc_snapshot": run.get("tc_snapshot"),
+            "assertions": (run.get("tc_snapshot") or {}).get("assertions", []),
+        }],
+    }
+
+
+def get_task_page(ref: str, page: int = 1, page_size: int = 20,
+                  status: Optional[str] = None) -> Optional[dict]:
+    task = get_task(ref)
+    if task is None:
+        return None
+    page = max(1, int(page))
+    page_size = min(100, max(1, int(page_size)))
+    runs = task.get("runs", [])
+    if status and status != "all":
+        runs = [run for run in runs if run.get("status") == status]
+    total = len(runs)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    start = (page - 1) * page_size
+    return {
+        **task, "runs": runs[start:start + page_size], "runs_page": page,
+        "runs_page_size": page_size, "runs_total": total, "runs_pages": pages,
+    }
+
+
+def get_run(run_id: int) -> Optional[dict]:
+    def _query(conn):
+        row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+        if row is None:
+            return None
+        item = dict(row)
+        item["duration"] = _live_duration(
+            item.get("status"), item.get("started_at") or item.get("created_at"),
+            item.get("duration"),
+        )
+        item["metrics"] = _loads(item.pop("metrics_json"), {})
+        item["screenshots"] = _loads(item.pop("screenshots_json"), [])
+        item["tc_snapshot"] = _loads(item.pop("tc_snapshot_json"), None)
+        item["judgment"] = _loads(item.pop("judgment_json", None), {})
+        item["oracle"] = _loads(item.pop("oracle_json", None), {})
+        item["failure_code"] = item.get("failure_code") or ""
+        raw_assertions = _loads(item.pop("assertions_json"), [])
+        if isinstance(raw_assertions, dict):
+            item["assertions"] = {
+                "deterministic": raw_assertions.get("deterministic", []),
+                "agent": raw_assertions.get("agent") or {},
+            }
+        else:
+            item["assertions"] = {
+                "deterministic": [
+                    value for value in raw_assertions
+                    if isinstance(value, dict) and "ok" in value
+                ],
+                "agent": {},
+            }
+        current = conn.execute(
+            "SELECT tc.name,tc.goal,tc.project_id,p.name project_name FROM test_cases tc "
+            "LEFT JOIN projects p ON p.id=tc.project_id WHERE tc.id=?",
+            (item["test_case_id"],),
+        ).fetchone()
+        snapshot = item["tc_snapshot"] or {}
+        item["test_case_name"] = snapshot.get("name") or (current["name"] if current else None)
+        item["goal"] = snapshot.get("goal") or (current["goal"] if current else "")
+        item["project_id"] = snapshot.get("project_id") or (current["project_id"] if current else None)
+        item["project_name"] = snapshot.get("project_name") or (current["project_name"] if current else "")
+        item["task_ref"] = f"task-{item['batch_id']}" if item.get("batch_id") else f"run-{item['id']}"
+        steps = []
+        for step_row in conn.execute(
+            "SELECT seq,action,element_id,target_element_id,observation_id,action_data_json,"
+            "text,url,status,reason,screenshot_path,state_json FROM run_steps "
+            "WHERE run_id=? ORDER BY seq", (run_id,),
+        ).fetchall():
+            step = dict(step_row)
+            step["action_data"] = _loads(step.pop("action_data_json"), {})
+            step["semantic"] = _loads(step.pop("state_json"), {})
+            steps.append(step)
+        item["steps"] = steps
+        item["recovery"] = [
+            {
+                "seq": step["seq"], "reason": step["reason"],
+                "recovered_action": next(
+                    (candidate["action"] for candidate in steps[index + 1:]
+                     if candidate["status"] == "ok"), None,
+                ),
+            }
+            for index, step in enumerate(steps) if step["status"] == "retried"
+        ]
+        review = conn.execute(
+            "SELECT original_status,verdict,note,reviewed_at FROM run_reviews "
+            "WHERE run_id=? ORDER BY id DESC LIMIT 1", (run_id,),
+        ).fetchone()
+        item["manual_review"] = dict(review) if review else None
+        item["fail_reason"] = item.get("fail_reason") or ""
+        return item
+    return db.query(_query)
+
+
+def list_runs(test_case_id: Optional[int] = None, project_id: Optional[int] = None,
+              status: Optional[str] = None, batch_id: Optional[int] = None,
+              q: Optional[str] = None) -> list[dict]:
+    def _query(conn):
+        sql = (
+            "SELECT r.id,r.test_case_id,r.batch_id,r.status,r.phase,r.created_at,r.started_at,"
+            "r.finished_at,r.duration,r.metrics_json,r.fail_reason,r.failure_code,r.tc_snapshot_json,"
+            "tc.name current_test_name,tc.goal current_goal,tc.project_id,p.name current_project_name "
+            "FROM runs r LEFT JOIN test_cases tc ON tc.id=r.test_case_id "
+            "LEFT JOIN projects p ON p.id=tc.project_id"
+        )
+        conditions: list[str] = []
+        params: list = []
+        if test_case_id is not None:
+            conditions.append("r.test_case_id=?"); params.append(test_case_id)
+        if project_id is not None:
+            conditions.append("tc.project_id=?"); params.append(project_id)
+        if status is not None:
+            conditions.append("r.status=?"); params.append(status)
+        if batch_id is not None:
+            conditions.append("r.batch_id=?"); params.append(batch_id)
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
+        sql += " ORDER BY r.id DESC"
+        result = []
+        for row in conn.execute(sql, params).fetchall():
+            item = dict(row)
+            item["duration"] = _live_duration(
+                item["status"], item.get("started_at") or item.get("created_at"),
+                item.get("duration"),
+            )
+            snapshot = _loads(item.pop("tc_snapshot_json"), None) or {}
+            item["metrics"] = _loads(item.pop("metrics_json"), {})
+            item["test_case_name"] = snapshot.get("name") or item.pop("current_test_name")
+            item["goal"] = snapshot.get("goal") or item.pop("current_goal")
+            item["project_name"] = snapshot.get("project_name") or item.pop("current_project_name")
+            item["project_id"] = snapshot.get("project_id") or item.pop("project_id")
+            if q and q.lower() not in f"{item['test_case_name']} {item['project_name']}".lower():
+                continue
+            result.append(item)
+        return result
+    return db.query(_query)
+
+
+def list_runs_page(test_case_id: Optional[int] = None, project_id: Optional[int] = None,
+                   status: Optional[str] = None, batch_id: Optional[int] = None,
+                   q: Optional[str] = None, page: int = 1, page_size: int = 20) -> dict:
+    page = max(1, int(page))
+    page_size = min(100, max(1, int(page_size)))
+    items = list_runs(test_case_id, project_id, status, batch_id, q)
+    total = len(items)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    start = (page - 1) * page_size
+    return {
+        "items": items[start:start + page_size], "page": page, "page_size": page_size,
+        "total": total, "pages": pages, "latest": items[0] if items else None,
+    }
+
+
+def list_batches(project_id: Optional[int] = None) -> list[dict]:
+    return [task for task in list_tasks(project_id=project_id) if task["ref"].startswith("task-")]
+
+
+def get_batch(batch_id: int) -> Optional[dict]:
+    def _query(conn):
+        row = conn.execute(
+            "SELECT b.*,p.name project_name,p.archived_at project_archived_at "
+            "FROM test_batches b LEFT JOIN projects p ON p.id=b.project_id WHERE b.id=?",
+            (batch_id,),
+        ).fetchone()
+        return _task_from_batch(conn, row) if row else None
+    return db.query(_query)

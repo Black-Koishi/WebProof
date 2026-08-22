@@ -4,7 +4,8 @@ from __future__ import annotations
 import threading
 from datetime import datetime
 
-from backend.infra import db
+from backend.domain.run_task import aggregate_task_status
+from backend.persistence.sqlite import run_store
 from backend.services import run_executor
 
 
@@ -39,26 +40,11 @@ def cancel_batch(batch_id: int) -> bool:
     with _lock:
         ctx = _batches.get(batch_id)
     if ctx is None:
-        row = db.query(lambda conn: conn.execute(
-            "SELECT status FROM test_batches WHERE id = ?", (batch_id,)
-        ).fetchone())
-        if row is None or row["status"] != "running":
+        if run_store.task_status(batch_id) != "running":
             return False
     else:
         ctx.cancel_event.set()
-
-    def _mark(conn):
-        conn.execute(
-            "UPDATE runs SET status = 'cancelled', phase = 'completed', finished_at = ? "
-            "WHERE batch_id = ? AND status = 'queued'",
-            (_now(), batch_id),
-        )
-        conn.execute(
-            "UPDATE test_batches SET status = 'cancelled' WHERE id = ? AND status = 'running'",
-            (batch_id,),
-        )
-    db.write(_mark)
-    return True
+    return run_store.cancel_task(batch_id, _now())
 
 
 def _run_batch(ctx: BatchContext) -> None:
@@ -94,53 +80,16 @@ def _run_batch(ctx: BatchContext) -> None:
 
 def aggregate_status(statuses: list[str], cancelled: bool = False) -> str:
     """把子执行状态聚合为运行任务状态。"""
-    if cancelled or any(s == "cancelled" for s in statuses):
-        return "cancelled"
-    if not statuses or any(s in ("queued", "running") for s in statuses):
-        return "running"
-    if all(s == "passed" for s in statuses):
-        return "passed"
-    if all(s == "review" for s in statuses):
-        return "review"
-    if all(s == "failed" for s in statuses):
-        return "failed"
-    if all(s == "error" for s in statuses):
-        return "error"
-    if any(s == "review" for s in statuses) and not any(s in ("failed", "error") for s in statuses):
-        return "review"
-    return "partial"
+    return aggregate_task_status(statuses, cancelled=cancelled)
 
 
 def recompute_batch_status(batch_id: int) -> str:
     """人工复核后重新计算任务状态。"""
-    def _write(conn):
-        batch = conn.execute(
-            "SELECT status FROM test_batches WHERE id = ?", (batch_id,)
-        ).fetchone()
-        if batch is None:
-            return ""
-        statuses = [r["status"] for r in conn.execute(
-            "SELECT status FROM runs WHERE batch_id = ? ORDER BY id", (batch_id,)
-        ).fetchall()]
-        status = aggregate_status(statuses, cancelled=batch["status"] == "cancelled")
-        conn.execute(
-            "UPDATE test_batches SET status = ?, finished_at = CASE WHEN ? = 'running' "
-            "THEN NULL ELSE COALESCE(finished_at, ?) END WHERE id = ?",
-            (status, status, _now(), batch_id),
-        )
-        return status
-    return db.write(_write)
+    return run_store.recompute_task_status(batch_id, _now())
 
 
 def _finalize_batch(ctx: BatchContext) -> None:
     """等待所有已派发线程收尾后写最终任务状态。"""
-    def _write(conn):
-        statuses = [r["status"] for r in conn.execute(
-            "SELECT status FROM runs WHERE batch_id = ? ORDER BY id", (ctx.batch_id,)
-        ).fetchall()]
-        status = aggregate_status(statuses, cancelled=ctx.cancel_event.is_set())
-        conn.execute(
-            "UPDATE test_batches SET status = ?, finished_at = ? WHERE id = ?",
-            (status, _now(), ctx.batch_id),
-        )
-    db.write(_write)
+    run_store.finalize_task(
+        ctx.batch_id, cancelled=ctx.cancel_event.is_set(), finished_at=_now(),
+    )

@@ -1,0 +1,142 @@
+"""运行任务命令：提交、取消、恢复与旧入口兼容。"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+
+from backend.application.system_capacity import MAX_CONCURRENCY, get_system_capacity
+from backend.domain.errors import ConflictError, ModelNotConfiguredError, NotFoundError
+from backend.domain.run_task import make_run_snapshot
+from backend.persistence.sqlite import catalog_store, run_store
+
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _apply_override(test_case: dict, config: Optional[dict]) -> dict:
+    result = dict(test_case)
+    for key in ("timeout", "max_steps"):
+        value = (config or {}).get(key)
+        if value is not None:
+            result[key] = int(value)
+    return result
+
+
+def submit(project_id: int, name: str, test_items: list[dict], concurrency: int = 1,
+           description: str = "") -> dict:
+    from backend.services.settings_service import is_agent_configured
+    if not is_agent_configured():
+        raise ModelNotConfiguredError("请先配置 Agent 模型")
+    project = catalog_store.get_project(project_id)
+    if project is None:
+        raise NotFoundError(f"project {project_id} not found")
+    if project.get("archived_at"):
+        raise ConflictError("已归档项目不能发起运行")
+    if not test_items:
+        raise ValueError("至少选择一个测试")
+
+    prepared: list[dict] = []
+    seen: set[int] = set()
+    for spec in test_items:
+        test_case_id = int(spec["test_case_id"])
+        if test_case_id in seen:
+            continue
+        seen.add(test_case_id)
+        test_case = catalog_store.get_test_case(test_case_id)
+        if test_case is None or test_case["project_id"] != project_id:
+            raise ValueError(f"test_case {test_case_id} 不属于项目 {project_id}")
+        if test_case.get("archived_at"):
+            raise ConflictError(f"测试“{test_case['name']}”已归档")
+        prepared.append(_apply_override(test_case, spec))
+
+    now = _now()
+    task_name = name.strip() or (
+        prepared[0]["name"] if len(prepared) == 1 else f"批量运行 {now}"
+    )
+    capacity = get_system_capacity()
+    if capacity["max_concurrency"] < MAX_CONCURRENCY:
+        concurrency = min(max(1, concurrency), capacity["max_concurrency"])
+    concurrency = max(1, concurrency)
+    persisted = [
+        {
+            "id": item["id"],
+            "timeout": item["timeout"],
+            "max_steps": item["max_steps"],
+            "snapshot": make_run_snapshot(item),
+            "test_case": item,
+        }
+        for item in prepared
+    ]
+    task_id, run_items = run_store.create_task(
+        project_id, task_name, description.strip(), persisted, concurrency, now,
+    )
+
+    from backend.services.batch_executor import start_batch
+    start_batch(task_id, run_items, concurrency)
+    return {
+        "ref": f"task-{task_id}",
+        "id": task_id,
+        "kind": "single" if len(run_items) == 1 else "batch",
+        "name": task_name,
+        "project_id": project_id,
+        "status": "running",
+        "run_ids": [run_id for run_id, _ in run_items],
+        "primary_run_id": run_items[0][0] if len(run_items) == 1 else None,
+    }
+
+
+def submit_batch(project_id: int, name: str, test_case_ids: list[int],
+                 concurrency: int = 1, description: str = "",
+                 run_configs: Optional[dict] = None) -> dict:
+    configs = run_configs or {}
+    items = [
+        {"test_case_id": test_case_id,
+         **(configs.get(str(test_case_id)) or configs.get(test_case_id) or {})}
+        for test_case_id in test_case_ids
+    ]
+    return submit(project_id, name, items, concurrency, description)
+
+
+def submit_single(test_case_id: int, timeout: Optional[int] = None,
+                  max_steps: Optional[int] = None) -> dict:
+    test_case = catalog_store.get_test_case(test_case_id)
+    if test_case is None:
+        raise NotFoundError(f"test_case {test_case_id} not found")
+    item = {"test_case_id": test_case_id}
+    if timeout is not None:
+        item["timeout"] = timeout
+    if max_steps is not None:
+        item["max_steps"] = max_steps
+    task = submit(test_case["project_id"], test_case["name"], [item], 1, "")
+    return {
+        "id": task["primary_run_id"],
+        "test_case_id": test_case_id,
+        "status": "queued",
+        "task_ref": task["ref"],
+    }
+
+
+def cancel(ref: str) -> bool:
+    from backend.services.batch_executor import cancel_batch
+    if ref.startswith("task-"):
+        try:
+            return cancel_batch(int(ref.removeprefix("task-")))
+        except ValueError:
+            return False
+    if not ref.startswith("run-"):
+        return False
+    try:
+        run_id = int(ref.removeprefix("run-"))
+    except ValueError:
+        return False
+    lifecycle = run_store.run_lifecycle(run_id)
+    if lifecycle is None or lifecycle["status"] not in ("queued", "running"):
+        return False
+    if lifecycle["batch_id"]:
+        return cancel_batch(lifecycle["batch_id"])
+    return run_store.cancel_legacy_run(run_id, _now())
+
+
+def recover_interrupted() -> int:
+    return run_store.recover_interrupted(_now())

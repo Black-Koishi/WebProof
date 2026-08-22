@@ -23,7 +23,9 @@ from langgraph.graph import END, START, StateGraph
 
 from backend.infra.browser_adapter import BrowserAdapter
 from backend.domain.contracts import Action, Assertion, PageSnapshot
-from backend.services.evaluation import FinalGateMixin
+from backend.execution.action_executor import ActionExecutor, StaleObservationError
+from backend.execution.observation_tracker import ObservationTracker, snapshot_fingerprint
+from backend.services.evaluation import FinalGate
 from backend.domain.state import AgentState, DecideFn, RunStep, StepCallback
 
 # ── 护栏 ──────────────────────────────────────────────
@@ -36,11 +38,7 @@ TIMEOUT_SECONDS = 120
 RECURSION_LIMIT = 300
 
 
-class StaleObservationError(RuntimeError):
-    """A coordinate action targeted a screenshot that is no longer current."""
-
-
-class QARuntime(FinalGateMixin):
+class QARuntime:
     """LangGraph 循环图：观察 → 决策（语义理解贯穿）→ 执行 → 评估（final gate）。"""
 
     def __init__(
@@ -86,6 +84,14 @@ class QARuntime(FinalGateMixin):
         else:
             from backend.reasoning.llm import evaluate_semantic
             self.semantic_evaluator = evaluate_semantic
+        self.observation_tracker = ObservationTracker(adapter)
+        self.action_executor = ActionExecutor(adapter)
+        self.final_gate = FinalGate(
+            adapter,
+            semantic_evaluator=self.semantic_evaluator,
+            vision_evaluator=self.vision_evaluator,
+            max_visual_calls=self.max_visual_calls,
+        )
         self.graph = self._build_graph()
 
     # ── 图构建（Observe→Decide→Act→Evaluate 循环图）──
@@ -158,84 +164,12 @@ class QARuntime(FinalGateMixin):
                     "judgment": state.judgment,
                     "screenshots": list(state.screenshots)}
 
-        snap = self.adapter.observe()
-        # Observation ID（1 起递增）：证据引用用它锚定事实来源（index 瞬态，
-        # 但 (observation_id, element index) 永久可追溯）
-        snap = snap.model_copy(
-            update={
-                "observation_id": len(state.observations) + 1,
-                "screenshot_ref": f"observation-{len(state.observations) + 1}",
-            }
-        )
-        # 初始状态锚点：第一次观察时生成摘要，后续每轮随 prompt 提供——
-        # 判断「相对初始状态的变化」（拖拽交换/排序/内容增减）不能凭 LLM 记忆
-        initial_summary = state.initial_summary
-        if not initial_summary:
-            elems = "; ".join(
-                f"[{e.index}]{e.tag}={e.text[:30]}" for e in snap.elements[:30] if e.text
-            )
-            initial_summary = (
-                f"URL: {snap.url}；标题: {snap.title}；正文前 200 字: {snap.body_text[:200]}；"
-                f"元素: {elems}"
-            )
-        # 初始截图（视觉裁决前后对比的锚点）
-        initial_screenshot = state.initial_screenshot
-        if not initial_screenshot:
-            try:
-                initial_screenshot = self.adapter.screenshot_base64()
-            except Exception:
-                initial_screenshot = ""
-        # 观察差分：相对上一轮观察的客观变化（元素数/正文长度增减）——
-        # 判断「滚动是否触发新内容」等动态加载场景时，以该数值为准而非凭记忆。
-        # 注意用全文长度（page_info.text_len），body_text 有 3000 字符截断，
-        # 截断后长度不变会导致 text_delta 恒 0 的假象。
-        if state.page_snapshot is not None:
-            prev_info = state.page_snapshot.page_info or {}
-            prev_body = state.page_snapshot.body_text or ""
-            delta = {
-                "elements_delta": len(snap.elements) - len(state.page_snapshot.elements),
-                "text_delta": (snap.page_info or {}).get("text_len", 0)
-                - prev_info.get("text_len", 0),
-                # 正文内容变化（长度可能相同，如拖拽交换 A/B 顺序）
-                "text_changed": (snap.body_text or "") != prev_body,
-            }
-            snap = snap.model_copy(
-                update={"page_info": {**(snap.page_info or {}), "delta": delta}}
-            )
-        # 停滞检测：归一化指纹（URL + 交互元素摘要 + 正文摘要 + 弹窗），
-        # 排除动画/时间戳类动态噪声；连续不变 → 判定停滞（nudge 换策略）。
-        # 例外：上一动作是 scroll 且页面仍有剩余视口（viewports_below>0）时，
-        # 视口移动而 DOM 不变是正常的滚动探索（静态大页面），不算停滞——
-        # 否则假停滞会把任务切到 visual 模式，每轮消耗一次视觉预算直至耗尽。
-        fp = self._fingerprint(snap)
-        prev_action = state.action_history[-1].action if state.action_history else None
-        if fp == state.last_fingerprint:
-            if prev_action == "scroll" and (snap.page_info or {}).get("viewports_below", 0) > 0:
-                stall = 0
-            else:
-                stall = state.stall_count + 1
-        else:
-            stall = 0
-        return {
-            "page_snapshot": snap,
-            "observations": [*state.observations, snap],
-            "last_fingerprint": fp,
-            "stall_count": stall,
-            "initial_summary": initial_summary,
-            "initial_screenshot": initial_screenshot,
-        }
+        return self.observation_tracker.capture(state)
 
     @staticmethod
     def _fingerprint(snap: PageSnapshot) -> str:
         """计算页面归一化指纹（URL+元素+正文+弹窗），用于停滞检测。"""
-        import hashlib
-        parts = [snap.url]
-        for el in snap.elements[:200]:
-            parts.append(f"{el.tag}:{el.type}:{el.text[:20]}:{el.checked}")
-        parts.append(snap.body_text[:500])
-        parts.append("|".join(d.get("type", "") + d.get("message", "")[:40]
-                              for d in snap.dialogs))
-        return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+        return snapshot_fingerprint(snap)
 
     def _guards(self, state: AgentState):
         """护栏检查：返回触顶的 (tag, 原因) 列表。"""
@@ -435,7 +369,7 @@ class QARuntime(FinalGateMixin):
     def _evaluate(self, state: AgentState) -> dict:
         """评估节点：跑 final gate（硬断言否决+语义结论+视觉融合）。"""
         self._set_phase("verifying")
-        self._final_gate(state)
+        self.final_gate.evaluate(state)
         return {
             "test_status": state.test_status,
             "fail_reason": state.fail_reason,
@@ -474,45 +408,22 @@ class QARuntime(FinalGateMixin):
     # ── 执行层（动作分发，Playwright 只做确定性执行）──
     def _execute(self, act: Action, state: AgentState, step: RunStep) -> None:
         """动作分发：把 Action 映射到 adapter 的确定性执行方法。"""
-        a = self.adapter
-        if act.action in ("click_at", "drag_path"):
-            current_observation = (
-                state.page_snapshot.observation_id if state.page_snapshot is not None else None
-            )
-            if act.observation_id != current_observation:
-                raise StaleObservationError(
-                    f"观察已变化：动作引用 {act.observation_id}，当前为 {current_observation}"
-                )
-        if act.action == "navigate":
-            a.navigate(act.text or "/")
-        elif act.action == "click":
-            if act.dialog_response:
-                a.set_dialog_policy(act.dialog_response)
-            a.click(act.element_id)
-        elif act.action == "click_at":
-            a.click_at(act.x, act.y)
-        elif act.action == "input":
-            a.input(act.element_id, act.text or "")
-        elif act.action == "press":
-            a.press(act.text or "Enter", element_id=act.element_id)
-        elif act.action == "hover":
-            a.hover(act.element_id)
-        elif act.action == "dblclick":
-            a.dblclick(act.element_id)
-        elif act.action == "select":
-            a.select_option(act.element_id, act.text or "")
-        elif act.action == "upload":
-            a.upload(act.element_id, act.text or "")
-        elif act.action == "drag":
-            a.drag(act.element_id, act.target_element_id)
-        elif act.action == "drag_path":
-            a.drag_path([point.model_dump() for point in act.path])
-        elif act.action == "right_click":
-            a.right_click(act.element_id)
-        elif act.action == "scroll":
-            a.scroll(act.text or "down")
-        elif act.action == "wait":
-            a.wait(int(act.text or 500))
+        self.action_executor.execute(act, state, step)
+
+    def _save_scene(self, state: AgentState, tag: str) -> None:
+        """护栏触顶或异常时保存现场，截图失败不影响状态收尾。"""
+        try:
+            path = f"screenshots/run_fail_{tag}.png"
+            self.adapter.screenshot(path)
+            state.screenshots.append(path)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _stop(state: AgentState, status: str, reason: str) -> None:
+        """设置运行终态与对应原因。"""
+        state.test_status = status
+        state.fail_reason = reason
 
     def _set_phase(self, phase: str) -> None:
         """向持久化层报告运行阶段；阶段上报失败不得打断测试。"""
