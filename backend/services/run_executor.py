@@ -1,8 +1,4 @@
-"""后台执行层（从 run_service.py 抽出）：QARuntime 跑测试目标 + 每步实时落库。
-
-run_service.py 只负责 CRUD + 触发；执行细节（BrowserAdapter / QARuntime / 落库）
-独立成模块，职责分离。
-"""
+"""单次 Test Run 执行装配：浏览器、决策器、运行时与实时持久化。"""
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -166,25 +162,10 @@ def make_tc_snapshot(tc: dict) -> dict:
     return make_run_snapshot(tc)
 
 
-def execute_run_in_batch(tc: dict, batch_id: int, cancel_event,
-                         config_override: dict | None = None) -> None:
-    """批次内的一个 run：应用该用例的配置覆盖（timeout/max_steps）→ 快照落库 → 执行。"""
-    tc = dict(tc)
-    if config_override:
-        for key in ("timeout", "max_steps"):
-            v = config_override.get(key)
-            if v is not None and v > 0:
-                tc[key] = v
-    run_id = run_store.create_child_run(
-        tc["id"], batch_id, make_tc_snapshot(tc),
-        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-    )
-    execute_run(run_id, tc, cancel_event=cancel_event)
-
-
 def make_phase_persister(run_id: int):
     """生成运行阶段持久化回调，供详情页展示 AI 当前状态。"""
     def persist(phase: str) -> None:
+        """仅更新仍处于 running 状态的执行阶段。"""
         run_store.set_phase(run_id, phase)
     return persist
 

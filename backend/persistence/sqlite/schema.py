@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS run_reviews (
 );
 """
 
+# ── 初始化与增量迁移 ────────────────────────────────
 
 def migrate(conn: sqlite3.Connection) -> None:
     """建立当前结构并对旧数据库执行幂等升级。"""
@@ -191,9 +192,11 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    """读取现有表字段，用于幂等判断旧库缺少的列。"""
     return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
 
 
 def _add_missing(conn: sqlite3.Connection, columns: set[str], name: str, sql: str) -> None:
+    """仅在字段不存在时执行对应 ALTER TABLE。"""
     if name not in columns:
         conn.execute(sql)

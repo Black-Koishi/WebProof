@@ -44,10 +44,9 @@
 └──────────────────────────┬─────────────────────────────────┘
 ┌──────────────────────────▼─────────────────────────────────┐
 │ backend/persistence/sqlite/  持久化层                       │
-│   database/schema  连接、事务锁与增量迁移                   │
+│   database/schema  默认数据库、连接、事务锁与增量迁移        │
 │   stores/queries   领域写入与查询投影                       │
 │ backend/infra/    外部能力适配                              │
-│   db               旧导入路径的数据库兼容门面               │
 │   browser_adapter  Playwright 浏览器适配（观察/动作/断言/截图）│
 └──────────────────────────┬─────────────────────────────────┘
 ┌──────────────────────────▼─────────────────────────────────┐
@@ -92,7 +91,7 @@ START → observe → (decide | end)
 
 ## 3. 判定引擎（可信度核心）
 
-`FinalGate.evaluate` 顺序执行，`VerdictEngine.fuse` 提供**确定性融合表**。`FinalGateMixin` 仅为旧测试和旧导入保留兼容：
+`FinalGate.evaluate` 顺序执行，`VerdictEngine.fuse` 提供**确定性融合表**：
 
 ```text
 1. 确定性断言（代码执行）          任一失败 → FAIL（DETERMINISTIC_CHECK_FAILED）
@@ -152,9 +151,7 @@ run_reviews          人工复核记录（original_status / verdict / note）
 model_settings       模型配置（kind / 协议 / base_url / 服务端密钥）
 ```
 
-连接与增量迁移由 `SQLiteDatabase`/`schema.py` 管理；所有 SQL 只存在于 `persistence/sqlite`。写入通过单写者锁串行化并显式提交/回滚，读取使用独立连接；时间统一存本地时间。API、应用用例和执行服务不直接操作 SQL。
-
-`infra/db.py` 是迁移期兼容门面，保留旧脚本对 `DB_PATH`、`query`、`write` 和 `init_db` 的使用；新业务代码不得在该门面中增加查询。
+连接、进程默认数据库和增量迁移由 `database.py`/`schema.py` 管理；所有 SQL 只存在于 `persistence/sqlite`。写入通过单写者锁串行化并显式提交/回滚，读取使用独立连接；时间统一存本地时间。API、应用用例和执行 Module 不直接操作 SQL。
 
 ## 6. 前端结构
 

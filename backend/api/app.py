@@ -9,8 +9,8 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.api.errors import install_exception_handlers
 from backend.api.routers import projects, run_tasks, runs, settings, system, test_cases
-from backend.infra.db import init_db
-from backend.services import run_service
+from backend.application import run_tasks as run_task_commands
+from backend.persistence.sqlite import database
 
 ROOT = Path(__file__).resolve().parents[2]
 SCREENSHOTS_DIR = ROOT / "screenshots"
@@ -19,14 +19,16 @@ FRONTEND_DIST = ROOT / "frontend" / "dist"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    init_db()
-    interrupted = run_service.recover_interrupted_runs()
+    """初始化数据库，并在服务启动时回收异常中断的执行。"""
+    database.initialize()
+    interrupted = run_task_commands.recover_interrupted()
     if interrupted:
         print(f"[startup] 回收 {interrupted} 个中断的运行")
     yield
 
 
 def create_app() -> FastAPI:
+    """装配并返回完整 FastAPI 应用。"""
     application = FastAPI(title="AI Web QA API", lifespan=lifespan)
     application.add_middleware(
         CORSMiddleware,
@@ -49,6 +51,7 @@ def create_app() -> FastAPI:
 
     @application.get("/{full_path:path}", include_in_schema=False)
     def spa_fallback(full_path: str):
+        """返回静态文件；其他前端路由统一回退到 SPA 入口。"""
         if full_path:
             file = FRONTEND_DIST / full_path
             if file.is_file():

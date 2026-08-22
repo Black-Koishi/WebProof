@@ -19,16 +19,24 @@ class DecisionContext:
 
 
 class DecisionAdapter(Protocol):
-    def decide(self, context: DecisionContext) -> Optional[Action]: ...
+    """DOM 与视觉决策器共同遵守的最小接口。"""
 
+    def decide(self, context: DecisionContext) -> Optional[Action]:
+        """根据同一决策上下文生成下一动作。"""
+        ...
+
+
+# ── 共享上下文与指标 ────────────────────────────────
 
 def _record_telemetry(state: AgentState, telemetry) -> None:
+    """把一次模型调用指标累计到当前运行状态。"""
     state.input_tokens += int(getattr(telemetry, "input_tokens", 0) or 0)
     state.output_tokens += int(getattr(telemetry, "output_tokens", 0) or 0)
     state.model_latency_ms += int(getattr(telemetry, "latency_ms", 0) or 0)
 
 
 def _planner_context(context: DecisionContext) -> dict:
+    """组装 DOM 与视觉规划器共享的历史、计划和导航提示。"""
     state = context.state
     nav_hint = ""
     if state.action_history and state.page_snapshot:
@@ -48,10 +56,14 @@ def _planner_context(context: DecisionContext) -> dict:
 
 
 class DOMDecisionAdapter:
+    """使用结构化 DOM 快照调用普通规划器。"""
+
     def __init__(self, planner):
+        """绑定 DOM 规划函数。"""
         self.planner = planner
 
     def decide(self, context: DecisionContext) -> Optional[Action]:
+        """生成 DOM 动作，并在调用方未上报时补记延迟。"""
         before = context.state.model_latency_ms
         started = time.monotonic()
         try:
@@ -66,11 +78,15 @@ class DOMDecisionAdapter:
 
 
 class VisualDecisionAdapter:
+    """向视觉规划器提供原始截图、标注截图和 DOM 几何。"""
+
     def __init__(self, planner, browser_adapter):
+        """绑定视觉规划器与截图来源。"""
         self.planner = planner
         self.browser_adapter = browser_adapter
 
     def decide(self, context: DecisionContext) -> Optional[Action]:
+        """生成视觉动作，并在调用方未上报时补记延迟。"""
         images = {
             "raw": self.browser_adapter.screenshot_base64(),
             "annotated": self.browser_adapter.annotated_screenshot_base64(),
@@ -101,6 +117,7 @@ class HybridDecisionAdapter:
         visual_budget: int = 6,
         total_budget: int = 30,
     ):
+        """装配能力路由、两种 Adapter 及各自调用预算。"""
         self.dom = dom
         self.visual = visual
         self.router = router or CapabilityRouter()
@@ -108,9 +125,11 @@ class HybridDecisionAdapter:
         self.total_budget = total_budget
 
     def __call__(self, snapshot: PageSnapshot, goal: str, state: AgentState) -> Optional[Action]:
+        """兼容 QARuntime 使用的可调用决策函数接口。"""
         return self.decide(snapshot, goal, state)
 
     def decide(self, snapshot: PageSnapshot, goal: str, state: AgentState) -> Optional[Action]:
+        """按能力和预算选择决策模式，并处理可恢复模型故障。"""
         route = self.router.route(
             goal=goal,
             snapshot=snapshot,
@@ -121,18 +140,12 @@ class HybridDecisionAdapter:
         state.spatial_required = state.spatial_required or route.spatial
         context = DecisionContext(snapshot=snapshot, goal=goal, state=state)
         if route.mode == "dom":
-            if state.llm_calls >= self.total_budget - 1:  # reserve independent semantic judge
-                return self._uncertain(snapshot, f"模型调用达到上限 {self.total_budget}")
-            state.dom_calls += 1
-            state.llm_calls += 1
-            try:
-                return self.dom.decide(context)
-            except Exception as exc:
-                if not is_transient_model_error(exc):
-                    raise
-                return self._model_unavailable(state, snapshot, "Agent")
+            return self._decide_dom(context)
         if self.visual is None:
-            return self._uncertain(snapshot, "任务需要视觉能力，但视觉模型未配置")
+            # 视觉能力是增强项。未配置时继续使用同一 DOM 决策链，最终是否需要
+            # 复核仍由可核验事实、语义置信度和执行记录决定。
+            state.decision_mode = "dom"
+            return self._decide_dom(context)
         if state.llm_calls >= self.total_budget - 2:  # reserve semantic + visual judges
             return self._uncertain(snapshot, f"模型调用达到上限 {self.total_budget}")
         if state.visual_calls >= self.visual_budget:
@@ -140,17 +153,8 @@ class HybridDecisionAdapter:
             # 视觉预算耗尽不自动 uncertain：回退 DOM 模式继续决策，
             # 避免把「工具调用达到上限」误判为「页面证据不足」——
             # 只要 DOM 证据充分，仍应基于页面继续操作或给出完成声明。
-            if state.llm_calls >= self.total_budget - 1:  # reserve independent semantic judge
-                return self._uncertain(snapshot, f"模型调用达到上限 {self.total_budget}")
             state.decision_mode = "dom"
-            state.dom_calls += 1
-            state.llm_calls += 1
-            try:
-                return self.dom.decide(context)
-            except Exception as exc:
-                if not is_transient_model_error(exc):
-                    raise
-                return self._model_unavailable(state, snapshot, "Agent")
+            return self._decide_dom(context)
         state.visual_calls += 1
         state.llm_calls += 1
         try:
@@ -160,10 +164,25 @@ class HybridDecisionAdapter:
                 raise
             return self._model_unavailable(state, snapshot, "视觉")
 
+    def _decide_dom(self, context: DecisionContext) -> Optional[Action]:
+        """统一执行普通 DOM 决策以及视觉不可用时的降级决策。"""
+        state = context.state
+        if state.llm_calls >= self.total_budget - 1:  # reserve independent semantic judge
+            return self._uncertain(context.snapshot, f"模型调用达到上限 {self.total_budget}")
+        state.dom_calls += 1
+        state.llm_calls += 1
+        try:
+            return self.dom.decide(context)
+        except Exception as exc:
+            if not is_transient_model_error(exc):
+                raise
+            return self._model_unavailable(state, context.snapshot, "Agent")
+
     @classmethod
     def _model_unavailable(
         cls, state: AgentState, snapshot: PageSnapshot, model_label: str,
     ) -> Action:
+        """将瞬态模型故障转换为带现场证据的待复核声明。"""
         state.decision_model_failures += 1
         state.decision_model_error = (
             f"{model_label}模型请求超时或服务暂时不可用，"
@@ -173,6 +192,7 @@ class HybridDecisionAdapter:
 
     @staticmethod
     def _uncertain(snapshot: PageSnapshot, reason: str) -> Action:
+        """生成无法继续自动执行时的保守结束动作。"""
         if snapshot.body_text.strip():
             quote = snapshot.body_text.strip()[:80]
             evidence = [EvidenceRef(

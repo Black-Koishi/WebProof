@@ -21,12 +21,15 @@ load_dotenv()
 KINDS = {"agent", "vision"}
 _verified_configs: dict[str, str] = {}
 
+# ── 配置来源与展示 ──────────────────────────────────
 
 def _now() -> str:
+    """返回配置测试与更新时间使用的本地时间。"""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _env_config(kind: str) -> dict:
+    """读取环境变量中的兼容配置。"""
     prefix = "LLM" if kind == "agent" else "VISION"
     base_url = os.getenv(f"{prefix}_BASE_URL", "")
     return {
@@ -44,6 +47,7 @@ def _env_config(kind: str) -> dict:
 
 
 def _db_config(kind: str) -> Optional[dict]:
+    """读取数据库配置，并标记其来源。"""
     out = settings_store.get_model_setting(kind)
     if out is None:
         return None
@@ -60,6 +64,7 @@ def get_effective_config(kind: str) -> dict:
 
 
 def _public_config(config: dict) -> dict:
+    """删除完整密钥，只保留是否配置和尾号提示。"""
     key = config.get("api_key") or ""
     return {
         "kind": config["kind"],
@@ -77,6 +82,7 @@ def _public_config(config: dict) -> dict:
 
 
 def list_public_settings() -> dict:
+    """返回设置页展示所需的两套脱敏配置。"""
     return {
         "agent": _public_config(get_effective_config("agent")),
         "vision": _public_config(get_effective_config("vision")),
@@ -84,12 +90,14 @@ def list_public_settings() -> dict:
 
 
 def is_agent_configured() -> bool:
+    """判断执行测试所需的 Agent 模型是否完整可用。"""
     cfg = get_effective_config("agent")
     return bool(cfg.get("enabled") and cfg.get("model_name") and cfg.get("api_key"))
 
 
 def _digest(kind: str, enabled: bool, model_name: str, base_url: str, api_key: str,
             protocol: str = "openai") -> str:
+    """生成候选配置指纹，用于确认保存前是否已测试。"""
     raw = json.dumps([kind, enabled, model_name.strip(), base_url.strip(), api_key, protocol],
                      ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -97,6 +105,7 @@ def _digest(kind: str, enabled: bool, model_name: str, base_url: str, api_key: s
 
 def _merge_candidate(kind: str, enabled: bool, model_name: str, base_url: str,
                      api_key: str = "", protocol: str = "openai") -> dict:
+    """合并候选值与原密钥，空密钥表示继续保留原值。"""
     current = get_effective_config(kind)
     return {
         "kind": kind,
@@ -109,6 +118,7 @@ def _merge_candidate(kind: str, enabled: bool, model_name: str, base_url: str,
 
 
 def _friendly_error(exc: Exception) -> str:
+    """把常见供应商异常转换为设置页可理解的提示。"""
     text = str(exc)
     low = text.lower()
     if "401" in text or "unauthorized" in low or "invalid api key" in low:
@@ -129,6 +139,8 @@ def _is_anthropic(base_url: str) -> bool:
     url = (base_url or "").casefold()
     return "anthropic.com" in url or "anthropic" in url
 
+
+# ── 客户端与连接测试 ────────────────────────────────
 
 def build_client(kind: str, *, protocol: str = "openai", model_name: str, base_url: str, api_key: str,
                  request_timeout: float = 60.0, max_retries: int = 0):
@@ -196,6 +208,7 @@ def test_connection(kind: str, *, enabled: bool, model_name: str, base_url: str,
 
 def save_setting(kind: str, *, enabled: bool, model_name: str, base_url: str,
                  api_key: str = "", protocol: str = "openai") -> dict:
+    """校验并保存模型配置，保留最近一次连接测试状态。"""
     if kind not in KINDS:
         raise ValueError(f"unknown model kind: {kind}")
     candidate = _merge_candidate(kind, enabled, model_name, base_url, api_key, protocol)

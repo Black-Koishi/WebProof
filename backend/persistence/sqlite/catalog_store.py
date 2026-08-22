@@ -5,25 +5,31 @@ import json
 from collections import defaultdict
 from typing import Optional
 
-from backend.infra import db
+from backend.persistence.sqlite import database
 
+# ── 序列化辅助 ──────────────────────────────────────
 
 def _loads(value, fallback):
+    """容错解析旧记录中的 JSON 字段。"""
     try:
         return json.loads(value) if value else fallback
     except (TypeError, ValueError):
         return fallback
 
 
+# ── 项目持久化 ──────────────────────────────────────
+
 def create_project(name: str, description: str, base_url: str, created_at: str) -> int:
-    return db.write(lambda conn: conn.execute(
+    """写入项目并返回主键。"""
+    return database.write(lambda conn: conn.execute(
         "INSERT INTO projects (name,description,base_url,created_at) VALUES (?,?,?,?)",
         (name, description, base_url, created_at),
     ).lastrowid)
 
 
 def get_project(project_id: int) -> Optional[dict]:
-    row = db.query(lambda conn: conn.execute(
+    """按主键读取项目。"""
+    row = database.query(lambda conn: conn.execute(
         "SELECT * FROM projects WHERE id=?", (project_id,)
     ).fetchone())
     return dict(row) if row else None
@@ -32,6 +38,7 @@ def get_project(project_id: int) -> Optional[dict]:
 def list_projects(scope: str) -> list[dict]:
     """以固定次数查询生成全部项目摘要，避免逐项目、逐测试查询。"""
     def _query(conn):
+        """在同一读连接中组装项目、结果和活动统计。"""
         sql = "SELECT * FROM projects"
         if scope == "active":
             sql += " WHERE archived_at IS NULL"
@@ -74,18 +81,21 @@ def list_projects(scope: str) -> list[dict]:
                 "latest_run_at": recent.get("latest_run_at"),
             })
         return projects
-    return db.query(_query)
+    return database.query(_query)
 
 
 def update_project(project_id: int, name: str, description: str, base_url: str) -> None:
-    db.write(lambda conn: conn.execute(
+    """更新项目的当前可编辑字段。"""
+    database.write(lambda conn: conn.execute(
         "UPDATE projects SET name=?,description=?,base_url=? WHERE id=?",
         (name, description, base_url, project_id),
     ))
 
 
 def has_active_runs(project_id: int, test_case_id: Optional[int] = None) -> bool:
+    """检查项目或指定测试是否仍有排队、执行中的记录。"""
     def _query(conn):
+        """只探测首条活动执行，避免无意义的全量计数。"""
         sql = (
             "SELECT 1 FROM runs r JOIN test_cases tc ON tc.id=r.test_case_id "
             "WHERE tc.project_id=? AND r.status IN ('queued','running')"
@@ -95,17 +105,22 @@ def has_active_runs(project_id: int, test_case_id: Optional[int] = None) -> bool
             sql += " AND tc.id=?"
             params.append(test_case_id)
         return conn.execute(sql + " LIMIT 1", params).fetchone() is not None
-    return db.query(_query)
+    return database.query(_query)
 
 
 def set_project_archived(project_id: int, archived_at: Optional[str]) -> None:
-    db.write(lambda conn: conn.execute(
+    """设置或清除项目归档时间。"""
+    database.write(lambda conn: conn.execute(
         "UPDATE projects SET archived_at=? WHERE id=?", (archived_at, project_id)
     ))
 
 
+# ── 测试定义与版本 ──────────────────────────────────
+
 def list_test_cases(project_id: Optional[int], scope: str) -> list[dict]:
+    """按项目和归档范围读取测试定义摘要。"""
     def _query(conn):
+        """动态拼装可选过滤条件并执行列表查询。"""
         sql = (
             "SELECT tc.id,tc.project_id,tc.name,tc.start_url,tc.goal,tc.max_steps,"
             "tc.timeout,tc.revision,tc.archived_at,p.name AS project_name,p.base_url "
@@ -123,11 +138,13 @@ def list_test_cases(project_id: Optional[int], scope: str) -> list[dict]:
         if conditions:
             sql += " WHERE " + " AND ".join(conditions)
         return [dict(row) for row in conn.execute(sql + " ORDER BY tc.id", params).fetchall()]
-    return db.query(_query)
+    return database.query(_query)
 
 
 def create_test_case(record: dict, created_at: str) -> int:
+    """在一个事务内写入测试定义及其第一个版本。"""
     def _write(conn):
+        """共享事务，避免定义成功但版本记录缺失。"""
         assertions_json = json.dumps(record["assertions"], ensure_ascii=False)
         row = conn.execute(
             "INSERT INTO test_cases (project_id,name,start_url,goal,assertions_json,max_steps,"
@@ -147,11 +164,13 @@ def create_test_case(record: dict, created_at: str) -> int:
             ),
         )
         return test_case_id
-    return db.write(_write)
+    return database.write(_write)
 
 
 def get_test_case(test_case_id: int) -> Optional[dict]:
+    """读取测试定义，并解析校验规则与项目上下文。"""
     def _query(conn):
+        """关联项目后还原对应用例所需的字典结构。"""
         row = conn.execute(
             "SELECT tc.*,p.base_url,p.name AS project_name,"
             "p.archived_at AS project_archived_at FROM test_cases tc "
@@ -163,11 +182,13 @@ def get_test_case(test_case_id: int) -> Optional[dict]:
         item = dict(row)
         item["assertions"] = _loads(item.pop("assertions_json"), [])
         return item
-    return db.query(_query)
+    return database.query(_query)
 
 
 def update_test_case(test_case_id: int, record: dict, updated_at: str) -> None:
+    """在一个事务内更新测试并追加版本快照。"""
     def _write(conn):
+        """保证当前版本号和历史版本记录同步增长。"""
         assertions_json = json.dumps(record["assertions"], ensure_ascii=False)
         conn.execute(
             "UPDATE test_cases SET name=?,start_url=?,goal=?,assertions_json=?,max_steps=?,"
@@ -188,17 +209,20 @@ def update_test_case(test_case_id: int, record: dict, updated_at: str) -> None:
                 assertions_json, record["max_steps"], record["timeout"], updated_at,
             ),
         )
-    db.write(_write)
+    database.write(_write)
 
 
 def set_test_case_archived(test_case_id: int, archived_at: Optional[str]) -> None:
-    db.write(lambda conn: conn.execute(
+    """设置或清除测试用例归档时间。"""
+    database.write(lambda conn: conn.execute(
         "UPDATE test_cases SET archived_at=? WHERE id=?", (archived_at, test_case_id)
     ))
 
 
 def list_revisions(test_case_id: int) -> list[dict]:
+    """按版本倒序返回测试用例历史。"""
     def _query(conn):
+        """读取并解析所有版本中的确定性校验 JSON。"""
         result = []
         for row in conn.execute(
             "SELECT id,revision,name,start_url,goal,assertions_json,max_steps,timeout,created_at "
@@ -209,15 +233,17 @@ def list_revisions(test_case_id: int) -> list[dict]:
             item["assertions"] = _loads(item.pop("assertions_json"), [])
             result.append(item)
         return result
-    return db.query(_query)
+    return database.query(_query)
 
 
 def project_overview(project_id: int, test_scope: str) -> Optional[dict]:
+    """生成项目详情页使用的测试与最近结果投影。"""
     project = get_project(project_id)
     if project is None:
         return None
 
     def _query(conn):
+        """在一次查询中读取测试及其最近执行摘要。"""
         condition = "tc.archived_at IS NULL" if test_scope == "active" else "tc.archived_at IS NOT NULL"
         rows = conn.execute(
             "SELECT tc.id,tc.name,tc.start_url,tc.goal,tc.timeout,tc.max_steps,tc.revision,"
@@ -246,4 +272,4 @@ def project_overview(project_id: int, test_scope: str) -> Optional[dict]:
             "runs_error": statuses.count("error"),
             "latest_run_at": max((test["latest_run_at"] or "" for test in tests), default="") or None,
         }
-    return db.query(_query)
+    return database.query(_query)

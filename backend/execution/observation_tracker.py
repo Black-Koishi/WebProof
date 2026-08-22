@@ -9,10 +9,14 @@ from backend.infra.browser_adapter import BrowserAdapter
 
 
 class ObservationTracker:
+    """把浏览器快照转换为运行状态可消费的观察更新。"""
+
     def __init__(self, browser: BrowserAdapter):
+        """绑定当前测试执行独占的浏览器 Adapter。"""
         self.browser = browser
 
     def capture(self, state: AgentState) -> dict:
+        """编号新观察，并计算初始锚点、页面差分与停滞次数。"""
         snapshot = self.browser.observe()
         observation_id = len(state.observations) + 1
         snapshot = snapshot.model_copy(update={
@@ -71,6 +75,7 @@ class ObservationTracker:
 
 
 def snapshot_fingerprint(snapshot: PageSnapshot) -> str:
+    """生成忽略瞬态噪声的页面摘要，用于连续停滞检测。"""
     parts = [snapshot.url]
     for element in snapshot.elements[:200]:
         parts.append(f"{element.tag}:{element.type}:{element.text[:20]}:{element.checked}")

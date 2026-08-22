@@ -19,9 +19,9 @@ class CapabilityRouter:
     """Route ordinary semantic work to DOM and spatial work to vision."""
 
     SPATIAL_TERMS = (
-        "颜色", "形状", "位置", "坐标", "画线", "画一条", "拖拽", "拖动",
-        "滑块", "方块", "圆形", "三角形", "左侧", "右侧", "上方", "下方",
-        "color", "shape", "position", "coordinate", "draw", "drag", "slider",
+        "颜色", "形状", "坐标", "画线", "画一条", "拖拽", "拖动",
+        "滑块", "方块", "圆形", "三角形",
+        "color", "shape", "coordinate", "draw", "drag", "slider",
         "canvas",
     )
 
@@ -33,6 +33,7 @@ class CapabilityRouter:
         stall_count: int,
         consecutive_failures: int,
     ) -> CapabilityDecision:
+        """根据目标、页面能力和停滞信号选择 DOM 或视觉决策。"""
         normalized_goal = goal.casefold()
         if any(term in normalized_goal for term in self.SPATIAL_TERMS):
             return CapabilityDecision("visual", "spatial_goal", spatial=True)

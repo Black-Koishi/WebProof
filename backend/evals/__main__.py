@@ -4,10 +4,11 @@ import json
 from pathlib import Path
 
 from backend.evals.runner import ProductSuiteRunner, ensure_business_suite, load_miniwob_suite
-from backend.infra.db import init_db
+from backend.persistence.sqlite import database
 
 
 def main() -> None:
+    """解析 CLI 参数、运行混合评测并保存 JSON 报告。"""
     parser = argparse.ArgumentParser(description="运行 Agent 混合评测集")
     parser.add_argument("--suite", choices=("miniwob", "business", "mixed"), default="mixed")
     parser.add_argument("--repeat", type=int, default=1)
@@ -17,7 +18,7 @@ def main() -> None:
     parser.add_argument("--allow-partial-miniwob", action="store_true")
     parser.add_argument("--output", default="artifacts/evals/latest.json")
     args = parser.parse_args()
-    init_db()
+    database.initialize()
     cases = []
     if args.suite in ("miniwob", "mixed"):
         miniwob = load_miniwob_suite()

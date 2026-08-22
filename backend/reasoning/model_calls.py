@@ -39,12 +39,14 @@ class StructuredOutputError(ValueError):
     """The provider responded, but one schema-aware repair could not validate it."""
 
     def __init__(self, schema_name: str, detail: str):
+        """保留目标 Schema 和最终修复失败的校验详情。"""
         self.schema_name = schema_name
         self.detail = detail
         super().__init__(f"{schema_name} 结构化输出校验失败：{detail}")
 
 
 def _is_transient(exc: Exception) -> bool:
+    """识别仅允许短暂重试一次的超时、429 和 5xx。"""
     if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.casefold():
         return True
     status = getattr(exc, "status_code", None)
@@ -71,6 +73,7 @@ def is_transient_model_error(exc: BaseException) -> bool:
 
 
 def _invoke_with_retry(call: Callable[[], object], sleep_fn: Callable[[float], None]):
+    """瞬态故障短退避后重试一次，其他异常直接抛出。"""
     try:
         return call()
     except Exception as exc:
@@ -81,11 +84,13 @@ def _invoke_with_retry(call: Callable[[], object], sleep_fn: Callable[[float], N
 
 
 def _usage(raw) -> tuple[int, int]:
+    """兼容读取 LangChain 响应中的输入输出 token。"""
     usage = getattr(raw, "usage_metadata", None) or {}
     return int(usage.get("input_tokens", 0) or 0), int(usage.get("output_tokens", 0) or 0)
 
 
 def _parse_json(content: str) -> dict:
+    """解析纯 JSON 或被 Markdown 代码块包裹的 JSON。"""
     value = content.strip()
     if value.startswith("```"):
         lines = value.splitlines()
@@ -115,12 +120,14 @@ def _raw_output(raw) -> str:
 
 
 def _result_parts(result) -> tuple[object, object, Exception | None]:
+    """统一 LangChain include_raw 与直接解析结果两种形态。"""
     if isinstance(result, dict):
         return result.get("raw"), result.get("parsed"), result.get("parsing_error")
     return None, result, None
 
 
 def _validate_result(schema: type[T], result) -> T:
+    """优先使用已解析值，必要时从原始响应重新进行领域校验。"""
     raw, parsed, parsing_error = _result_parts(result)
     if isinstance(parsed, schema):
         return parsed
@@ -142,6 +149,7 @@ def clear_structured_output_cache() -> None:
 
 
 def _model_key(llm) -> tuple[str, str, str]:
+    """生成结构化输出能力协商的进程内缓存键。"""
     return (
         type(llm).__name__,
         str(getattr(llm, "openai_api_base", "") or getattr(llm, "anthropic_api_url", "") or "").rstrip("/"),
@@ -150,6 +158,7 @@ def _model_key(llm) -> tuple[str, str, str]:
 
 
 def _candidate_methods(llm) -> list[str]:
+    """按供应商能力排序结构化输出候选方式。"""
     key = _model_key(llm)
     base_url = key[1].casefold()
     client_kind = key[0].casefold()
@@ -172,6 +181,7 @@ def _candidate_methods(llm) -> list[str]:
 
 
 def _status_code(exc: Exception) -> int | None:
+    """从直接异常或其响应对象中提取 HTTP 状态码。"""
     status = getattr(exc, "status_code", None)
     if status is None:
         status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -207,6 +217,7 @@ def _is_mode_unavailable(exc: Exception) -> bool:
 
 
 def _messages_for_method(messages: list, schema: type[T], method: str) -> list:
+    """为 JSON mode 显式追加 Schema 约束，其他模式保持原消息。"""
     if method != "json_mode":
         return messages
     schema_json = json.dumps(schema.model_json_schema(), ensure_ascii=False)

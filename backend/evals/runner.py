@@ -8,16 +8,21 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
+from backend.application import catalog
+from backend.application import run_tasks as run_task_commands
 from backend.evals.module import EvaluationCase, EvaluationModule, EvaluationRecord, load_business_suite
 from backend.evals.acceptance import assess, capture_current_baseline
+from backend.persistence.sqlite import run_queries
 from backend.reasoning.prompts import SEMANTIC_JUDGE_PROMPT, SYSTEM_PROMPT, VISUAL_DECISION_PROMPT, VISION_PROMPT
-from backend.services import run_service, settings_service
+from backend.services import settings_service
 
 
 TERMINAL = {"passed", "failed", "review", "error", "cancelled"}
 
+# ── 评测集与可复现信息 ──────────────────────────────
 
 def evaluation_metadata() -> dict:
+    """记录模型摘要、提示词版本和代码版本，不记录密钥。"""
     prompt_blob = "\n".join((SYSTEM_PROMPT, VISUAL_DECISION_PROMPT, SEMANTIC_JUDGE_PROMPT, VISION_PROMPT))
     try:
         code_version = subprocess.run(
@@ -42,12 +47,13 @@ def evaluation_metadata() -> dict:
 
 
 def load_miniwob_suite() -> list[EvaluationCase]:
+    """从产品测试定义中发现并装配 MiniWoB 评测集。"""
     cases = []
-    for item in run_service.list_test_cases(scope="active"):
+    for item in catalog.list_test_cases(scope="active"):
         haystack = f"{item.get('project_name', '')} {item.get('base_url', '')}".casefold()
         if "miniwob" not in haystack:
             continue
-        detail = run_service.get_test_case(item["id"])
+        detail = catalog.get_test_case(item["id"])
         cases.append(EvaluationCase(
             id=f"miniwob-{detail['id']}",
             suite="miniwob",
@@ -62,27 +68,28 @@ def load_miniwob_suite() -> list[EvaluationCase]:
 
 
 def ensure_business_suite(base_url: str) -> list[EvaluationCase]:
+    """把本地业务流程同步为可通过真实产品调度运行的测试用例。"""
     project_name = "Agent Eval · Local"
     project = next(
-        (item for item in run_service.list_projects(scope="all") if item["name"] == project_name),
+        (item for item in catalog.list_projects(scope="all") if item["name"] == project_name),
         None,
     )
     if project is None:
-        project = run_service.create_project(project_name, base_url, "12 个本地确定性评测流程")
+        project = catalog.create_project(project_name, base_url, "12 个本地确定性评测流程")
     elif project.get("archived_at"):
-        project = run_service.restore_project(project["id"])
-        project = run_service.update_project(project["id"], project_name, base_url, project.get("description", ""))
+        project = catalog.restore_project(project["id"])
+        project = catalog.update_project(project["id"], project_name, base_url, project.get("description", ""))
     elif project.get("base_url") != base_url:
-        project = run_service.update_project(project["id"], project_name, base_url, project.get("description", ""))
+        project = catalog.update_project(project["id"], project_name, base_url, project.get("description", ""))
     existing = {
-        item["name"]: item for item in run_service.list_test_cases(project["id"], scope="active")
+        item["name"]: item for item in catalog.list_test_cases(project["id"], scope="active")
     }
     prepared = []
     for case in load_business_suite():
         name = f"[EVAL] {case.name}"
         current = existing.get(name)
         if current is None:
-            current = run_service.create_test_case(
+            current = catalog.create_test_case(
                 project["id"], name, case.start_url, case.goal, case.assertions, 25, 120
             )
         elif any((
@@ -90,7 +97,7 @@ def ensure_business_suite(base_url: str) -> list[EvaluationCase]:
             current["goal"] != case.goal,
             current.get("assertions") != case.assertions,
         )):
-            current = run_service.update_test_case(
+            current = catalog.update_test_case(
                 current["id"], name, case.start_url, case.goal, case.assertions, 25, 120
             )
         prepared.append(case.model_copy(update={"test_case_id": current["id"]}))
@@ -98,6 +105,7 @@ def ensure_business_suite(base_url: str) -> list[EvaluationCase]:
 
 
 def _oracle(case: EvaluationCase, run: dict) -> tuple[bool, bool | None]:
+    """使用环境奖励或确定性校验给出独立成功信号。"""
     if case.suite == "miniwob":
         oracle = run.get("oracle") or {}
         if not oracle.get("available"):
@@ -115,11 +123,13 @@ class ProductSuiteRunner:
     """Run cases through the real task scheduler, then score them with external Oracles."""
 
     def __init__(self, *, concurrency: int = 3, poll_interval: float = 1.0, timeout: float = 21600):
+        """配置真实调度器的并发、轮询间隔和整轮超时。"""
         self.concurrency = max(1, concurrency)
         self.poll_interval = poll_interval
         self.timeout = timeout
 
     def run(self, cases: list[EvaluationCase], *, repetitions: int = 1):
+        """运行指定轮数并附加基线验收结果。"""
         baseline = capture_current_baseline(cases)
         records: list[EvaluationRecord] = []
         for repetition in range(1, repetitions + 1):
@@ -129,15 +139,16 @@ class ProductSuiteRunner:
         return report
 
     def _run_repetition(self, cases: list[EvaluationCase], repetition: int) -> list[EvaluationRecord]:
+        """按项目创建真实运行任务，等待终态后用 Oracle 评分。"""
         grouped = defaultdict(list)
         for case in cases:
             if case.test_case_id is None:
                 raise ValueError(f"评测用例 {case.id} 尚未绑定产品测试用例")
-            detail = run_service.get_test_case(case.test_case_id)
+            detail = catalog.get_test_case(case.test_case_id)
             grouped[detail["project_id"]].append(case)
         bindings = []
         for project_id, group in grouped.items():
-            task = run_service.create_run_task(
+            task = run_task_commands.submit(
                 project_id,
                 f"Agent Eval · 第 {repetition} 轮",
                 [{"test_case_id": case.test_case_id} for case in group],
@@ -150,7 +161,7 @@ class ProductSuiteRunner:
         while pending and time.monotonic() < deadline:
             pending = {
                 run_id for run_id in pending
-                if (run_service.get_run(run_id) or {}).get("status") not in TERMINAL
+                if (run_queries.get_run(run_id) or {}).get("status") not in TERMINAL
             }
             if pending:
                 time.sleep(self.poll_interval)
@@ -158,7 +169,7 @@ class ProductSuiteRunner:
             raise TimeoutError(f"评测超时，仍有 {len(pending)} 个运行未完成")
         records = []
         for case, run_id in bindings:
-            run = run_service.get_run(run_id)
+            run = run_queries.get_run(run_id)
             oracle_available, oracle_passed = _oracle(case, run)
             records.append(EvaluationRecord(
                 case_id=case.id,

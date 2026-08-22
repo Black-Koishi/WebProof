@@ -4,7 +4,7 @@ from backend.domain.contracts import EvidenceRef, PageElement, PageSnapshot, Pla
 from backend.domain.state import AgentState, RunStep
 from backend.reasoning.evidence import EvidenceLedger
 from backend.reasoning.judgment import SemanticJudgment, VerdictEngine, VisualJudgment
-from backend.services.evaluation import FinalGateMixin, _execution_trace
+from backend.services.evaluation import FinalGate, _execution_trace
 
 
 class EvidenceLedgerTest(unittest.TestCase):
@@ -111,7 +111,7 @@ class VerdictEngineTest(unittest.TestCase):
         self.assertEqual(conflict.status, "review")
         self.assertEqual(matched.status, "passed")
 
-    def test_missing_visual_capability_and_incomplete_plan_go_to_review(self):
+    def test_missing_optional_visual_does_not_override_semantic_result(self):
         missing = self.engine.fuse(
             deterministic_passed=True,
             semantic=self.semantic(),
@@ -119,14 +119,18 @@ class VerdictEngineTest(unittest.TestCase):
             spatial_required=True,
             visual_available=False,
         )
+
+        self.assertEqual(missing.status, "passed")
+        self.assertIsNone(missing.failure_code)
+
+    def test_incomplete_plan_goes_to_review(self):
         plan_conflict = self.engine.fuse(
             deterministic_passed=True,
             semantic=self.semantic(),
             evidence_valid=True,
             plan_conflict=True,
         )
-        self.assertEqual(missing.status, "review")
-        self.assertEqual(missing.failure_code, "VISUAL_CAPABILITY_REQUIRED")
+
         self.assertEqual(plan_conflict.status, "review")
 
     def test_confident_semantic_fail_preserves_real_reason(self):
@@ -211,8 +215,11 @@ class IndependentFinalGateTest(unittest.TestCase):
         def screenshot_base64(self):
             return "image"
 
-    class Gate(FinalGateMixin):
-        pass
+    class Gate(FinalGate):
+        """允许各测试独立注入裁决依赖。"""
+
+        def __init__(self):
+            """测试中在实例创建后按场景设置 Adapter。"""
 
     def state(self):
         observation = PageSnapshot(
@@ -254,7 +261,7 @@ class IndependentFinalGateTest(unittest.TestCase):
         gate.vision_evaluator = None
         state = self.state()
 
-        gate._final_gate(state)
+        gate.evaluate(state)
 
         self.assertEqual(state.test_status, "review")  # plan and judgment conflict
         self.assertNotIn("agent_verdict", captured)
@@ -281,7 +288,7 @@ class IndependentFinalGateTest(unittest.TestCase):
             PlanStep(step="检查最终得分", status="completed", evidence="最后得分为 -1")
         ]
 
-        gate._final_gate(state)
+        gate.evaluate(state)
 
         self.assertEqual(state.test_status, "failed")
         self.assertEqual(state.failure_code, "GOAL_NOT_MET")
@@ -303,7 +310,7 @@ class IndependentFinalGateTest(unittest.TestCase):
         state.completion_claim = "achieved"
         state.plan_progress = [PlanStep(step="保存记录", status="completed", evidence="点击了保存")]
 
-        gate._final_gate(state)
+        gate.evaluate(state)
 
         self.assertEqual(state.test_status, "review")
         self.assertEqual(state.judgment["review_reason"]["code"], "ACTION_JUDGMENT_CONFLICT")
@@ -332,10 +339,30 @@ class IndependentFinalGateTest(unittest.TestCase):
         state.plan_progress = [PlanStep(step="保存记录", status="completed", evidence="保存成功")]
         state.spatial_required = True
 
-        gate._final_gate(state)
+        gate.evaluate(state)
 
         self.assertEqual(state.test_status, "passed")
         self.assertNotIn("text_verdict", captured)
+
+    def test_unconfigured_optional_visual_does_not_force_review(self):
+        gate = self.Gate()
+        gate.adapter = self.Adapter()
+        gate.semantic_evaluator = lambda **kwargs: SemanticJudgment(
+            verdict="PASS",
+            confidence=0.9,
+            reason="页面明确显示保存成功",
+            fact_ids=[kwargs["facts"][0].fact_id],
+        )
+        gate.vision_evaluator = None
+        state = self.state()
+        state.completion_claim = "achieved"
+        state.plan_progress = [PlanStep(step="保存记录", status="completed", evidence="保存成功")]
+        state.spatial_required = True
+
+        gate.evaluate(state)
+
+        self.assertEqual(state.test_status, "passed")
+        self.assertEqual(state.failure_code, "")
 
     def test_semantic_judge_must_reference_resolved_fact_ids(self):
         gate = self.Gate()
@@ -347,7 +374,7 @@ class IndependentFinalGateTest(unittest.TestCase):
         state = self.state()
         state.plan_progress = [PlanStep(step="保存记录", status="completed", evidence="保存成功")]
 
-        gate._final_gate(state)
+        gate.evaluate(state)
 
         self.assertEqual(state.test_status, "review")
         self.assertEqual(state.failure_code, "INSUFFICIENT_EVIDENCE")
@@ -368,7 +395,7 @@ class IndependentFinalGateTest(unittest.TestCase):
         state.decision_model_failures = 1
         state.decision_model_error = "视觉模型请求超时，系统已停止继续操作并保留现场，等待人工复核。"
 
-        gate._final_gate(state)
+        gate.evaluate(state)
 
         self.assertEqual(state.test_status, "review")
         self.assertEqual(state.failure_code, "MODEL_ERROR")

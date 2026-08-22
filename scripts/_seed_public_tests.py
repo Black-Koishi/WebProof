@@ -8,9 +8,8 @@
 import json
 import sys
 
-from backend.services.run_service import (
-    create_project, create_test_case, create_run_task, get_project_overview, list_projects,
-)
+from backend.application import catalog
+from backend.application import run_tasks as run_task_commands
 
 # (项目名, base_url, 用例列表[(名称, start_url, goal, 断言, timeout)])
 PLAN = [
@@ -49,19 +48,19 @@ REPORT = {"projects": [], "cases": []}
 
 
 def get_or_create_project(name, base_url):
-    for p in list_projects():
+    for p in catalog.list_projects():
         if p["name"] == name:
             return p
-    return create_project(name, base_url=base_url, description="公开网站功能抽查")
+    return catalog.create_project(name, base_url=base_url, description="公开网站功能抽查")
 
 
 def get_or_create_case(project_id, name, start_url, goal, assertions, timeout):
-    overview = get_project_overview(project_id)
+    overview = catalog.get_project_overview(project_id)
     for tc in (overview or {}).get("test_cases", []):
         if tc["name"] == name:
             return tc
-    return create_test_case(project_id, name, start_url, goal, assertions=assertions,
-                            max_steps=25, timeout=timeout)
+    return catalog.create_test_case(project_id, name, start_url, goal, assertions=assertions,
+                                    max_steps=25, timeout=timeout)
 
 
 def main():
@@ -75,8 +74,9 @@ def main():
             print(f"[seeded] {project_name} / {case_name} -> case#{tc['id']}", flush=True)
             if seed_only:
                 continue
-            task = create_run_task(project["id"], case_name, [{"test_case_id": tc["id"]}],
-                                   concurrency=1)
+            task = run_task_commands.submit(
+                project["id"], case_name, [{"test_case_id": tc["id"]}], concurrency=1,
+            )
             print(f"[started] {project_name} / {case_name} -> run#{task['primary_run_id']}", flush=True)
     with open("artifacts/public_tests_report.json", "w", encoding="utf-8") as fh:
         json.dump(REPORT, fh, ensure_ascii=False, indent=1)

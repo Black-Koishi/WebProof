@@ -49,8 +49,21 @@ def _execution_trace(state: AgentState, max_steps: int = 40) -> str:
     return "；".join(lines)
 
 
-class FinalGateMixin:
-    """Final result is decided independently from the action planner."""
+class FinalGate:
+    """独立于行动规划器的最终裁决 Module。"""
+
+    def __init__(self, adapter, semantic_evaluator, vision_evaluator=None,
+                 max_visual_calls: int = 6):
+        """装配浏览器事实源与相互独立的语义、视觉裁决器。"""
+        self.adapter = adapter
+        self.semantic_evaluator = semantic_evaluator
+        self.vision_evaluator = vision_evaluator
+        self.max_visual_calls = max_visual_calls
+
+    def evaluate(self, state: AgentState) -> None:
+        """执行最终融合判定并原位更新 Agent 状态。"""
+        self._final_gate(state)
+
     def _final_gate(self, state: AgentState) -> None:
         """final gate：硬断言否决→证据溯源→视觉融合→定最终状态。"""
         a = self.adapter
@@ -96,6 +109,7 @@ class FinalGateMixin:
                 state.llm_calls += 1
                 state.dom_calls += 1
                 def record_agent_telemetry(item):
+                    """累计语义裁决模型的 token 与延迟指标。"""
                     state.input_tokens += int(getattr(item, "input_tokens", 0) or 0)
                     state.output_tokens += int(getattr(item, "output_tokens", 0) or 0)
                     state.model_latency_ms += int(getattr(item, "latency_ms", 0) or 0)
@@ -140,6 +154,7 @@ class FinalGateMixin:
                 state.visual_calls += 1
                 state.llm_calls += 1
                 def record_visual_telemetry(item):
+                    """累计视觉裁决模型的 token 与延迟指标。"""
                     state.input_tokens += int(getattr(item, "input_tokens", 0) or 0)
                     state.output_tokens += int(getattr(item, "output_tokens", 0) or 0)
                     state.model_latency_ms += int(getattr(item, "latency_ms", 0) or 0)
@@ -282,17 +297,3 @@ class FinalGateMixin:
         """设置最终状态与失败原因。"""
         state.test_status = status
         state.fail_reason = reason
-
-
-class FinalGate(FinalGateMixin):
-    """显式最终裁决 Module；保留 FinalGateMixin 仅兼容旧测试与调用。"""
-
-    def __init__(self, adapter, semantic_evaluator, vision_evaluator=None,
-                 max_visual_calls: int = 6):
-        self.adapter = adapter
-        self.semantic_evaluator = semantic_evaluator
-        self.vision_evaluator = vision_evaluator
-        self.max_visual_calls = max_visual_calls
-
-    def evaluate(self, state: AgentState) -> None:
-        self._final_gate(state)

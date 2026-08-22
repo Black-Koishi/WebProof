@@ -1,4 +1,4 @@
-"""运行任务命令：提交、取消、恢复与旧入口兼容。"""
+"""运行任务命令：提交、取消与服务重启恢复。"""
 from __future__ import annotations
 
 from datetime import datetime
@@ -9,12 +9,15 @@ from backend.domain.errors import ConflictError, ModelNotConfiguredError, NotFou
 from backend.domain.run_task import make_run_snapshot
 from backend.persistence.sqlite import catalog_store, run_store
 
+# ── 提交前准备 ──────────────────────────────────────
 
 def _now() -> str:
+    """返回数据库统一使用的本地时间字符串。"""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _apply_override(test_case: dict, config: Optional[dict]) -> dict:
+    """将本次运行限制覆盖到测试默认配置的副本上。"""
     result = dict(test_case)
     for key in ("timeout", "max_steps"):
         value = (config or {}).get(key)
@@ -23,8 +26,11 @@ def _apply_override(test_case: dict, config: Optional[dict]) -> dict:
     return result
 
 
+# ── 运行任务命令 ────────────────────────────────────
+
 def submit(project_id: int, name: str, test_items: list[dict], concurrency: int = 1,
            description: str = "") -> dict:
+    """校验选择、冻结快照、持久化任务，并交给调度器执行。"""
     from backend.services.settings_service import is_agent_configured
     if not is_agent_configured():
         raise ModelNotConfiguredError("请先配置 Agent 模型")
@@ -89,6 +95,7 @@ def submit(project_id: int, name: str, test_items: list[dict], concurrency: int 
 def submit_batch(project_id: int, name: str, test_case_ids: list[int],
                  concurrency: int = 1, description: str = "",
                  run_configs: Optional[dict] = None) -> dict:
+    """把旧批量参数转换为统一运行任务输入。"""
     configs = run_configs or {}
     items = [
         {"test_case_id": test_case_id,
@@ -100,6 +107,7 @@ def submit_batch(project_id: int, name: str, test_case_ids: list[int],
 
 def submit_single(test_case_id: int, timeout: Optional[int] = None,
                   max_steps: Optional[int] = None) -> dict:
+    """创建只包含一个测试执行的运行任务。"""
     test_case = catalog_store.get_test_case(test_case_id)
     if test_case is None:
         raise NotFoundError(f"test_case {test_case_id} not found")
@@ -118,6 +126,7 @@ def submit_single(test_case_id: int, timeout: Optional[int] = None,
 
 
 def cancel(ref: str) -> bool:
+    """按统一任务引用取消任务或兼容的历史单次执行。"""
     from backend.services.batch_executor import cancel_batch
     if ref.startswith("task-"):
         try:
@@ -139,4 +148,5 @@ def cancel(ref: str) -> bool:
 
 
 def recover_interrupted() -> int:
+    """服务启动时收尾上次进程遗留的非终态执行。"""
     return run_store.recover_interrupted(_now())

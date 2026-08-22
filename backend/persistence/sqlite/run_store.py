@@ -6,8 +6,9 @@ from typing import Any, Optional
 
 from backend.domain.errors import ConflictError, NotFoundError
 from backend.domain.run_task import RunStatus, aggregate_task_status
-from backend.infra import db
+from backend.persistence.sqlite import database
 
+# ── 任务与子执行创建 ────────────────────────────────
 
 def create_task(project_id: int, name: str, description: str, test_runs: list[dict],
                 concurrency: int, created_at: str) -> tuple[int, list[tuple[int, dict]]]:
@@ -22,6 +23,7 @@ def create_task(project_id: int, name: str, description: str, test_runs: list[di
     }
 
     def _write(conn):
+        """共享事务，保证任务与全部 queued 子执行同时出现。"""
         task = conn.execute(
             "INSERT INTO test_batches (project_id,name,description,test_case_ids,concurrency,"
             "run_configs_json,status,created_at) VALUES (?,?,?,?,?,?,'running',?)",
@@ -51,23 +53,12 @@ def create_task(project_id: int, name: str, description: str, test_runs: list[di
             children.append((run.lastrowid, item["test_case"]))
         return batch_id, children
 
-    return db.write(_write)
-
-
-def create_child_run(test_case_id: int, batch_id: int, snapshot: dict,
-                     created_at: str) -> int:
-    """兼容旧执行入口；新运行任务应通过 create_task 预建全部子执行。"""
-    return db.write(lambda conn: conn.execute(
-        "INSERT INTO runs (test_case_id,batch_id,status,phase,created_at,tc_snapshot_json) "
-        "VALUES (?,?,'queued','queued',?,?)",
-        (test_case_id, batch_id, created_at,
-         json.dumps(snapshot, ensure_ascii=False)),
-    ).lastrowid)
+    return database.write(_write)
 
 
 def claim_run(run_id: int, started_at: str) -> bool:
     """原子领取 queued 执行；已取消或已结束的执行不会重新启动。"""
-    return db.write(lambda conn: conn.execute(
+    return database.write(lambda conn: conn.execute(
         "UPDATE runs SET status='running',phase='opening',started_at=? "
         "WHERE id=? AND status='queued'",
         (started_at, run_id),
@@ -75,7 +66,8 @@ def claim_run(run_id: int, started_at: str) -> bool:
 
 
 def cancel_queued_run(run_id: int, finished_at: str) -> bool:
-    return db.write(lambda conn: conn.execute(
+    """取消尚未被工作线程领取的执行。"""
+    return database.write(lambda conn: conn.execute(
         "UPDATE runs SET status='cancelled',phase='completed',finished_at=? "
         "WHERE id=? AND status='queued'",
         (finished_at, run_id),
@@ -95,6 +87,7 @@ def complete_run(run_id: int, record: dict[str, Any]) -> bool:
         raise ValueError(f"非法的测试执行终态: {status.value}")
 
     def _write(conn):
+        """只更新 running 行，防止迟到线程覆盖取消结果。"""
         cur = conn.execute(
             "UPDATE runs SET status=?,phase='completed',finished_at=?,duration=?,"
             "metrics_json=?,fail_reason=?,failure_code=?,judgment_json=?,oracle_json=?,"
@@ -115,13 +108,13 @@ def complete_run(run_id: int, record: dict[str, Any]) -> bool:
         )
         return cur.rowcount > 0
 
-    return db.write(_write)
+    return database.write(_write)
 
 
 def mark_run_error(run_id: int, *, finished_at: str, reason: str,
                    failure_code: str, judgment: dict) -> bool:
     """记录执行基础设施错误，但不覆盖已取消或其他终态。"""
-    return db.write(lambda conn: conn.execute(
+    return database.write(lambda conn: conn.execute(
         "UPDATE runs SET status='error',phase='completed',finished_at=?,fail_reason=?,"
         "failure_code=?,judgment_json=? WHERE id=? AND status IN ('queued','running')",
         (finished_at, reason, failure_code,
@@ -130,7 +123,8 @@ def mark_run_error(run_id: int, *, finished_at: str, reason: str,
 
 
 def set_phase(run_id: int, phase: str) -> bool:
-    return db.write(lambda conn: conn.execute(
+    """更新运行中执行的实时阶段。"""
+    return database.write(lambda conn: conn.execute(
         "UPDATE runs SET phase=? WHERE id=? AND status='running'", (phase, run_id)
     ).rowcount > 0)
 
@@ -138,6 +132,7 @@ def set_phase(run_id: int, phase: str) -> bool:
 def append_step(run_id: int, step: dict[str, Any], metrics: dict[str, Any]) -> None:
     """在一个事务中追加执行步骤并刷新实时指标。"""
     def _write(conn):
+        """共享事务，保证步骤轨迹与实时指标同步。"""
         conn.execute(
             "INSERT INTO run_steps (run_id,seq,action,element_id,target_element_id,"
             "observation_id,action_data_json,text,url,status,reason,screenshot_path,state_json) "
@@ -162,18 +157,20 @@ def append_step(run_id: int, step: dict[str, Any], metrics: dict[str, Any]) -> N
             "UPDATE runs SET metrics_json=? WHERE id=?",
             (json.dumps(metrics, ensure_ascii=False), run_id),
         )
-    db.write(_write)
+    database.write(_write)
 
 
 def task_status(batch_id: int) -> Optional[str]:
-    row = db.query(lambda conn: conn.execute(
+    """读取任务当前聚合状态。"""
+    row = database.query(lambda conn: conn.execute(
         "SELECT status FROM test_batches WHERE id=?", (batch_id,)
     ).fetchone())
     return row["status"] if row else None
 
 
 def run_lifecycle(run_id: int) -> Optional[dict]:
-    row = db.query(lambda conn: conn.execute(
+    """读取取消命令所需的父任务和执行状态。"""
+    row = database.query(lambda conn: conn.execute(
         "SELECT batch_id,status FROM runs WHERE id=?", (run_id,)
     ).fetchone())
     return dict(row) if row else None
@@ -181,16 +178,19 @@ def run_lifecycle(run_id: int) -> Optional[dict]:
 
 def cancel_legacy_run(run_id: int, finished_at: str) -> bool:
     """取消没有运行任务父记录的历史单次执行。"""
-    return db.write(lambda conn: conn.execute(
+    return database.write(lambda conn: conn.execute(
         "UPDATE runs SET status='cancelled',phase='completed',finished_at=? "
         "WHERE id=? AND batch_id IS NULL AND status IN ('queued','running')",
         (finished_at, run_id),
     ).rowcount > 0)
 
 
+# ── 任务取消与聚合 ──────────────────────────────────
+
 def cancel_task(batch_id: int, finished_at: str) -> bool:
     """取消任务并立即取消尚未开始的子执行。"""
     def _write(conn):
+        """同时取消任务与全部未开始子执行。"""
         batch = conn.execute(
             "SELECT status FROM test_batches WHERE id=?", (batch_id,)
         ).fetchone()
@@ -207,10 +207,11 @@ def cancel_task(batch_id: int, finished_at: str) -> bool:
             (finished_at, batch_id),
         )
         return True
-    return db.write(_write)
+    return database.write(_write)
 
 
 def _recompute_task_status(conn, batch_id: int, now: str) -> str:
+    """在调用方事务内根据全部子执行重算任务状态。"""
     batch = conn.execute(
         "SELECT status FROM test_batches WHERE id=?", (batch_id,)
     ).fetchone()
@@ -229,12 +230,14 @@ def _recompute_task_status(conn, batch_id: int, now: str) -> str:
 
 
 def recompute_task_status(batch_id: int, now: str) -> str:
-    return db.write(lambda conn: _recompute_task_status(conn, batch_id, now))
+    """开启事务并重算运行任务状态。"""
+    return database.write(lambda conn: _recompute_task_status(conn, batch_id, now))
 
 
 def finalize_task(batch_id: int, *, cancelled: bool, finished_at: str) -> str:
     """调度线程收尾后按全部子执行写入最终任务状态。"""
     def _write(conn):
+        """读取全部子状态并写入最终聚合结果。"""
         statuses = [row["status"] for row in conn.execute(
             "SELECT status FROM runs WHERE batch_id=? ORDER BY id", (batch_id,)
         ).fetchall()]
@@ -244,8 +247,10 @@ def finalize_task(batch_id: int, *, cancelled: bool, finished_at: str) -> str:
             (status, finished_at, batch_id),
         )
         return status
-    return db.write(_write)
+    return database.write(_write)
 
+
+# ── 人工复核与启动恢复 ──────────────────────────────
 
 def review_run(run_id: int, *, verdict: str, note: str, reviewed_at: str) -> Optional[int]:
     """人工复核与所属任务聚合在同一事务中完成。"""
@@ -253,6 +258,7 @@ def review_run(run_id: int, *, verdict: str, note: str, reviewed_at: str) -> Opt
         raise ValueError("人工复核结果必须为 passed 或 failed")
 
     def _write(conn):
+        """原子保存审计记录、主结果和所属任务聚合。"""
         row = conn.execute(
             "SELECT status,batch_id FROM runs WHERE id=?", (run_id,)
         ).fetchone()
@@ -272,12 +278,13 @@ def review_run(run_id: int, *, verdict: str, note: str, reviewed_at: str) -> Opt
             _recompute_task_status(conn, row["batch_id"], reviewed_at)
         return row["batch_id"]
 
-    return db.write(_write)
+    return database.write(_write)
 
 
 def recover_interrupted(now: str) -> int:
     """服务重启时收尾已失去执行线程的记录。"""
     def _write(conn):
+        """统一收尾失去线程的 running、queued 和父任务。"""
         cur = conn.execute(
             "UPDATE runs SET status='error',phase='completed',finished_at=?,"
             "fail_reason='执行中断：服务重启，后台执行线程已终止',"
@@ -297,4 +304,4 @@ def recover_interrupted(now: str) -> int:
             (now,),
         )
         return cur.rowcount
-    return db.write(_write)
+    return database.write(_write)

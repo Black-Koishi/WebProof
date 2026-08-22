@@ -4,7 +4,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from backend.evals.module import EvaluationCase, EvaluationReport
-from backend.services import run_service
+from backend.persistence.sqlite import run_queries
 
 
 SPATIAL_BASELINE_TASKS = {
@@ -17,18 +17,20 @@ DOM_CONTROL_CATEGORIES = {"登录", "表单", "购物车", "编辑删除", "弹�
 
 
 class EvaluationBaseline(BaseModel):
+    """与新评测结果比较所需的最小历史基线。"""
     passed_case_names: set[str] = Field(default_factory=set)
     average_llm_calls: float = 0
     average_duration: float = 0
 
 
 def capture_current_baseline(cases: list[EvaluationCase]) -> EvaluationBaseline:
+    """从每个 MiniWoB 用例的最近执行捕获回退与成本基线。"""
     latest = []
     passed = set()
     for case in cases:
         if case.suite != "miniwob" or case.test_case_id is None:
             continue
-        runs = run_service.list_runs(test_case_id=case.test_case_id)
+        runs = run_queries.list_runs(test_case_id=case.test_case_id)
         if not runs:
             continue
         run = runs[0]
@@ -49,6 +51,7 @@ def capture_current_baseline(cases: list[EvaluationCase]) -> EvaluationBaseline:
 
 
 def assess(report: EvaluationReport, baseline: EvaluationBaseline) -> dict:
+    """按效果优先计划中的门槛生成完整验收表。"""
     mini = [item for item in report.records if item.suite == "miniwob"]
     business = [item for item in report.records if item.suite == "business"]
     repetitions = max((item.repetition for item in report.records), default=1)

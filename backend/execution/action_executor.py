@@ -9,10 +9,14 @@ class StaleObservationError(RuntimeError):
 
 
 class ActionExecutor:
+    """无业务判断的动作执行器；只负责动作契约和 Adapter 调用。"""
+
     def __init__(self, browser: BrowserAdapter):
+        """绑定当前测试执行独占的浏览器 Adapter。"""
         self.browser = browser
 
     def execute(self, action: Action, state: AgentState, _step: RunStep) -> None:
+        """校验观察时效后，把领域动作映射到浏览器方法。"""
         if action.action in ("click_at", "drag_path"):
             current_observation = (
                 state.page_snapshot.observation_id if state.page_snapshot is not None else None

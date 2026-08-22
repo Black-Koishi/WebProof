@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from typing import Optional
 
-from backend.infra import db
+from backend.persistence.sqlite import database
 
+# ── 模型配置持久化 ──────────────────────────────────
 
 def get_model_setting(kind: str) -> Optional[dict]:
-    row = db.query(lambda conn: conn.execute(
+    """读取指定用途的完整服务端模型配置。"""
+    row = database.query(lambda conn: conn.execute(
         "SELECT * FROM model_settings WHERE kind = ?", (kind,)
     ).fetchone())
     return dict(row) if row is not None else None
@@ -25,7 +27,8 @@ def save_model_setting(
     last_tested_at: str | None,
     updated_at: str,
 ) -> None:
-    db.write(lambda conn: conn.execute(
+    """新增或覆盖模型配置；密钥始终只在服务端数据库保存。"""
+    database.write(lambda conn: conn.execute(
         "INSERT INTO model_settings "
         "(kind, enabled, model_name, base_url, api_key, protocol, connection_status, last_error, "
         "last_tested_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?) "

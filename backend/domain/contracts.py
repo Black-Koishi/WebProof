@@ -132,6 +132,7 @@ class EvidenceRef(BaseModel):
     @field_validator("claim", "quote", mode="before")
     @classmethod
     def normalize_optional_text(cls, value):
+        """把模型返回的 null 规范化为空字符串。"""
         # JSON 模型常把有默认值的字符串写成 null。这里转换为空字符串
         # 不会伪造证据；body 的空 quote 仍会在 EvidenceLedger 中判无效。
         return "" if value is None else value
@@ -188,6 +189,7 @@ class Action(BaseModel):
     @field_validator("evidence", mode="before")
     @classmethod
     def normalize_evidence(cls, value):
+        """兼容模型把单条自由文本证据返回为字符串。"""
         if value is None:
             return []
         if isinstance(value, str):
@@ -197,16 +199,19 @@ class Action(BaseModel):
     @field_validator("evidence_refs", "plan_progress", mode="before")
     @classmethod
     def normalize_optional_lists(cls, value):
+        """把模型返回的可选列表 null 规范化为空列表。"""
         return [] if value is None else value
 
     @field_validator("reason", "state_summary", mode="before")
     @classmethod
     def normalize_optional_text(cls, value):
+        """把动作说明中的 null 规范化为空字符串。"""
         return "" if value is None else value
 
     @model_validator(mode="before")
     @classmethod
     def normalize_non_finish_metadata(cls, value):
+        """清除普通动作上误带的结束声明，保留动作本身。"""
         # action 是真正要执行的命令。模型若在普通动作上误带结束声明，
         # 清除声明比终止整条运行安全，也不会改变动作本身的语义。
         if isinstance(value, dict) and value.get("action") not in (None, "finish"):

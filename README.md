@@ -51,7 +51,7 @@ backend/
                        独立判定引擎（judgment）、证据溯源（evidence）、
                        决策适配（decision：DOM/视觉路由）
   persistence/sqlite/  数据库连接、迁移、领域写入与查询投影
-  infra/               旧数据库兼容门面与 Playwright 浏览器适配
+  infra/               Playwright 浏览器适配
   domain/              数据契约、运行任务状态与领域错误
 demo_site/             本地被测演示站
 tests/                 产品集成测试（临时库，不碰业务数据）

@@ -5,12 +5,14 @@ import json
 from datetime import datetime
 from typing import Optional
 
-from backend.infra import db
+from backend.persistence.sqlite import database
 
 RESULT_STATUSES = ("queued", "running", "passed", "failed", "review", "error", "cancelled")
 
+# ── 投影辅助 ────────────────────────────────────────
 
 def _loads(value, fallback):
+    """容错解析新旧记录中的 JSON 字段。"""
     try:
         return json.loads(value) if value else fallback
     except (TypeError, ValueError):
@@ -18,6 +20,7 @@ def _loads(value, fallback):
 
 
 def _duration_seconds(start: Optional[str], finish: Optional[str]) -> Optional[float]:
+    """计算已完成或仍在运行记录的持续秒数。"""
     if not start:
         return None
     try:
@@ -29,10 +32,12 @@ def _duration_seconds(start: Optional[str], finish: Optional[str]) -> Optional[f
 
 
 def _live_duration(status: str, start: Optional[str], stored: Optional[float] = None):
+    """运行中使用实时耗时，终态使用已持久化耗时。"""
     return _duration_seconds(start, None) if status == "running" else stored
 
 
 def _task_from_batch(conn, row) -> dict:
+    """把历史 test_batches 行投影为统一 Run Task。"""
     task = dict(row)
     test_case_ids = _loads(task.pop("test_case_ids"), [])
     task["run_configs"] = _loads(task.pop("run_configs_json"), {})
@@ -73,6 +78,7 @@ def _task_from_batch(conn, row) -> dict:
 
 def _filter_tasks(items: list[dict], status: Optional[str] = None,
                   q: Optional[str] = None, kind: Optional[str] = None) -> list[dict]:
+    """应用运行中心支持的状态、类型和关键词过滤。"""
     if status:
         if status == "attention":
             items = [item for item in items if item["status"] in ("failed", "partial", "review", "error")]
@@ -91,9 +97,13 @@ def _filter_tasks(items: list[dict], status: Optional[str] = None,
     return items
 
 
+# ── 运行任务查询 ────────────────────────────────────
+
 def list_tasks(project_id: Optional[int] = None, status: Optional[str] = None,
                q: Optional[str] = None, kind: Optional[str] = None) -> list[dict]:
+    """统一读取新任务及没有 batch_id 的历史单次执行。"""
     def _query(conn):
+        """在同一连接内合并两种历史存储形态。"""
         sql = (
             "SELECT b.*,p.name AS project_name,p.archived_at AS project_archived_at "
             "FROM test_batches b LEFT JOIN projects p ON p.id=b.project_id"
@@ -138,12 +148,13 @@ def list_tasks(project_id: Optional[int] = None, status: Optional[str] = None,
         tasks = _filter_tasks(tasks, status=status, q=q, kind=kind)
         tasks.sort(key=lambda item: (item.get("created_at") or "", item.get("id") or 0), reverse=True)
         return tasks
-    return db.query(_query)
+    return database.query(_query)
 
 
 def list_tasks_page(project_id: Optional[int] = None, status: Optional[str] = None,
                     q: Optional[str] = None, kind: Optional[str] = None,
                     page: int = 1, page_size: int = 20) -> dict:
+    """返回运行中心分页结果及不受筛选影响的顶部摘要。"""
     page = max(1, int(page))
     page_size = min(100, max(1, int(page_size)))
     all_items = list_tasks(project_id=project_id)
@@ -166,6 +177,7 @@ def list_tasks_page(project_id: Optional[int] = None, status: Optional[str] = No
 
 
 def get_task(ref: str) -> Optional[dict]:
+    """按 task-N 或历史 run-N 引用读取统一任务详情。"""
     if ref.startswith("task-"):
         try:
             return get_batch(int(ref.removeprefix("task-")))
@@ -209,6 +221,7 @@ def get_task(ref: str) -> Optional[dict]:
 
 def get_task_page(ref: str, page: int = 1, page_size: int = 20,
                   status: Optional[str] = None) -> Optional[dict]:
+    """分页返回任务下的子执行，并可按结果状态过滤。"""
     task = get_task(ref)
     if task is None:
         return None
@@ -227,8 +240,12 @@ def get_task_page(ref: str, page: int = 1, page_size: int = 20,
     }
 
 
+# ── 测试执行查询 ────────────────────────────────────
+
 def get_run(run_id: int) -> Optional[dict]:
+    """读取执行详情，并兼容解析旧裁决与断言数据格式。"""
     def _query(conn):
+        """组装执行、测试快照、步骤、恢复记录和人工复核。"""
         row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
         if row is None:
             return None
@@ -296,13 +313,15 @@ def get_run(run_id: int) -> Optional[dict]:
         item["manual_review"] = dict(review) if review else None
         item["fail_reason"] = item.get("fail_reason") or ""
         return item
-    return db.query(_query)
+    return database.query(_query)
 
 
 def list_runs(test_case_id: Optional[int] = None, project_id: Optional[int] = None,
               status: Optional[str] = None, batch_id: Optional[int] = None,
               q: Optional[str] = None) -> list[dict]:
+    """按多个可选条件返回测试执行摘要。"""
     def _query(conn):
+        """动态构建过滤 SQL，并优先使用不可变运行快照。"""
         sql = (
             "SELECT r.id,r.test_case_id,r.batch_id,r.status,r.phase,r.created_at,r.started_at,"
             "r.finished_at,r.duration,r.metrics_json,r.fail_reason,r.failure_code,r.tc_snapshot_json,"
@@ -340,12 +359,13 @@ def list_runs(test_case_id: Optional[int] = None, project_id: Optional[int] = No
                 continue
             result.append(item)
         return result
-    return db.query(_query)
+    return database.query(_query)
 
 
 def list_runs_page(test_case_id: Optional[int] = None, project_id: Optional[int] = None,
                    status: Optional[str] = None, batch_id: Optional[int] = None,
                    q: Optional[str] = None, page: int = 1, page_size: int = 20) -> dict:
+    """在执行摘要结果上应用兼容分页结构。"""
     page = max(1, int(page))
     page_size = min(100, max(1, int(page_size)))
     items = list_runs(test_case_id, project_id, status, batch_id, q)
@@ -359,16 +379,21 @@ def list_runs_page(test_case_id: Optional[int] = None, project_id: Optional[int]
     }
 
 
+# ── 批量视图查询 ────────────────────────────────────
+
 def list_batches(project_id: Optional[int] = None) -> list[dict]:
+    """为旧 API 返回物理任务记录。"""
     return [task for task in list_tasks(project_id=project_id) if task["ref"].startswith("task-")]
 
 
 def get_batch(batch_id: int) -> Optional[dict]:
+    """按旧批量主键读取并转换为统一任务投影。"""
     def _query(conn):
+        """关联项目后复用统一任务转换。"""
         row = conn.execute(
             "SELECT b.*,p.name project_name,p.archived_at project_archived_at "
             "FROM test_batches b LEFT JOIN projects p ON p.id=b.project_id WHERE b.id=?",
             (batch_id,),
         ).fetchone()
         return _task_from_batch(conn, row) if row else None
-    return db.query(_query)
+    return database.query(_query)

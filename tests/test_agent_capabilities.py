@@ -41,6 +41,20 @@ class CapabilityRouterTest(unittest.TestCase):
         )
         self.assertEqual(decision.mode, "dom")
 
+    def test_directional_word_alone_does_not_make_dom_action_visual(self):
+        decision = CapabilityRouter().route(
+            goal="点击右侧的保存按钮",
+            snapshot=PageSnapshot(
+                url="http://example.test",
+                title="Form",
+                elements=[PageElement(index=0, tag="button", accessible_name="保存")],
+            ),
+            stall_count=0,
+            consecutive_failures=0,
+        )
+
+        self.assertEqual(decision.mode, "dom")
+
     def test_two_stalls_or_action_failures_escalate_to_visual(self):
         router = CapabilityRouter()
         snap = snapshot()
@@ -194,14 +208,17 @@ class DecisionSeamTest(unittest.TestCase):
         self.assertEqual(visual.calls, 0)
         self.assertEqual(state.dom_calls, 1)
 
-    def test_missing_visual_capability_stops_uncertain(self):
+    def test_missing_visual_capability_falls_back_to_dom(self):
         dom = self.StubAdapter(Action(action="wait", text="100"))
         no_visual = HybridDecisionAdapter(dom=dom, visual=None)
         state = AgentState(goal="选择蓝色方块")
         snap = snapshot(canvas_count=1).model_copy(update={"observation_id": 1})
-        missing = no_visual.decide(snap, state.goal, state)
-        self.assertEqual(missing.action, "finish")
-        self.assertEqual(missing.completion_claim, "uncertain")
+        action = no_visual.decide(snap, state.goal, state)
+
+        self.assertEqual(action.action, "wait")
+        self.assertEqual(state.decision_mode, "dom")
+        self.assertTrue(state.spatial_required)
+        self.assertEqual(dom.calls, 1)
 
     def test_exhausted_visual_budget_falls_back_to_dom_instead_of_uncertain(self):
         # 视觉预算耗尽不应把「工具调用达到上限」误判为「证据不足」：

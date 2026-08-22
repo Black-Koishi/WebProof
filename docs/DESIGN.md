@@ -119,9 +119,9 @@
 
 **动机**：单机、单实例、低频小写（每步一条 + 结果写回），正是 SQLite 的主场：零运维、文件即备份、查询走索引足够。服务型数据库在此量级没有收益，反而引入连接池/权限/备份运维负担。
 
-**权衡**：多实例/多进程并发写会撞 SQLite 文件锁——这是有意的边界：**当前架构明确单实例**；将来若多实例部署，数据访问已收敛在 `infra/db.py` 单层，替换成本可控。
+**权衡**：多实例/多进程并发写会撞 SQLite 文件锁——这是有意的边界：**当前架构明确单实例**；将来若多实例部署，数据访问已收敛在 `persistence/sqlite`，替换成本可控。
 
-**实现**：`backend/infra/db.py`（写锁 + 迁移）、`backend/services/run_service.py`（聚合查询）。
+**实现**：`backend/persistence/sqlite/database.py`（连接与写锁）、`schema.py`（迁移）、各 Store/Query Module（写入与聚合查询）。
 
 ---
 

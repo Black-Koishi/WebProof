@@ -8,8 +8,10 @@ from backend.domain.run_task import aggregate_task_status
 from backend.persistence.sqlite import run_store
 from backend.services import run_executor
 
+# ── 调度上下文 ──────────────────────────────────────
 
 def _now() -> str:
+    """返回调度持久化使用的本地时间字符串。"""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -17,6 +19,7 @@ class BatchContext:
     """单个运行任务的进程内调度上下文。"""
 
     def __init__(self, batch_id: int, run_items: list[tuple[int, dict]], concurrency: int):
+        """保存任务、待执行项、并发限制和共享取消信号。"""
         self.batch_id = batch_id
         self.run_items = run_items
         self.concurrency = max(1, concurrency)
@@ -26,6 +29,7 @@ class BatchContext:
 _batches: dict[int, BatchContext] = {}
 _lock = threading.Lock()
 
+# ── 任务调度命令 ────────────────────────────────────
 
 def start_batch(batch_id: int, run_items: list[tuple[int, dict]], concurrency: int) -> None:
     """启动已经预建子 run 的任务调度线程。"""
@@ -53,6 +57,7 @@ def _run_batch(ctx: BatchContext) -> None:
     threads: list[threading.Thread] = []
 
     def worker(run_id: int, tc: dict) -> None:
+        """执行单个子项，并确保异常时也归还并发许可。"""
         try:
             if not ctx.cancel_event.is_set():
                 run_executor.execute_run(run_id, tc, cancel_event=ctx.cancel_event)

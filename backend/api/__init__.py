@@ -2,6 +2,6 @@
 
 对外只暴露 app 实例（uvicorn backend.api:app 入口保持不变）。
 """
-from backend.api.routes import app
+from backend.api.app import app
 
 __all__ = ["app"]

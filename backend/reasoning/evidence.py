@@ -19,6 +19,7 @@ class EvidenceResolution(BaseModel):
 
     @property
     def all_valid(self) -> bool:
+        """只有存在事实且没有非法引用时才视为完整有效。"""
         return bool(self.facts) and not self.invalid_references
 
 
@@ -26,9 +27,11 @@ class EvidenceLedger:
     """Lookup facts only from immutable observations, never from planner prose."""
 
     def __init__(self, observations: list[PageSnapshot]):
+        """按观察编号建立不可变事实索引。"""
         self._observations = {item.observation_id: item for item in observations}
 
     def resolve(self, references: list[EvidenceRef]) -> EvidenceResolution:
+        """逐条核验证据引用并转换为裁决器可见事实。"""
         facts: list[EvidenceFact] = []
         invalid: list[str] = []
         for index, reference in enumerate(references):

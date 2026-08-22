@@ -10,26 +10,35 @@ import tempfile
 import time
 import unittest
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from backend.infra import db
+from backend.application import catalog, dashboard as dashboard_app, reviews
+from backend.application import run_tasks as run_task_commands
+from backend.domain.errors import ModelNotConfiguredError
 from backend.infra.browser_adapter import BrowserAdapter
 from backend.domain.state import AgentState, RunStep
-from backend.services import run_service, settings_service
+from backend.persistence.sqlite import database, run_queries
+from backend.services import settings_service
 from backend.services import run_executor
+
+
+def _now() -> str:
+    """生成测试直接写库时使用的时间字符串。"""
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 class ProductIntegrationTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
-        db.DB_PATH = Path(self.temp_dir.name) / "test.db"
-        db.init_db()
+        database.configure_database(Path(self.temp_dir.name) / "test.db")
+        database.initialize()
 
     def _seed_project(self) -> tuple[dict, dict, dict]:
-        project = run_service.create_project("Demo", "https://old.example", "演示项目")
-        first = run_service.create_test_case(
+        project = catalog.create_project("Demo", "https://old.example", "演示项目")
+        first = catalog.create_test_case(
             project["id"],
             "登录",
             "/login",
@@ -38,7 +47,7 @@ class ProductIntegrationTest(unittest.TestCase):
             max_steps=20,
             timeout=90,
         )
-        second = run_service.create_test_case(
+        second = catalog.create_test_case(
             project["id"],
             "搜索",
             "/",
@@ -60,7 +69,7 @@ class ProductIntegrationTest(unittest.TestCase):
 
     def test_old_database_migrates_without_losing_rows(self) -> None:
         legacy = Path(self.temp_dir.name) / "legacy.db"
-        db.DB_PATH = legacy
+        database.configure_database(legacy)
         with closing(sqlite3.connect(legacy)) as conn:
             conn.executescript(
                 """
@@ -105,11 +114,11 @@ class ProductIntegrationTest(unittest.TestCase):
                 """
             )
             conn.commit()
-        db.init_db()
+        database.initialize()
 
-        project = run_service.get_project(1)
-        run = run_service.get_run(1)
-        revisions = run_service.list_test_case_revisions(1)
+        project = catalog.get_project(1)
+        run = run_queries.get_run(1)
+        revisions = catalog.list_test_case_revisions(1)
         self.assertEqual(project["name"], "旧项目")
         self.assertIsNone(project["archived_at"])
         self.assertEqual(run["status"], "passed")
@@ -123,7 +132,7 @@ class ProductIntegrationTest(unittest.TestCase):
         project, first, second = self._seed_project()
         self._configure_agent()
         with patch("backend.services.batch_executor.start_batch"):
-            task = run_service.create_run_task(
+            task = run_task_commands.submit(
                 project["id"],
                 "冒烟测试",
                 [
@@ -133,56 +142,56 @@ class ProductIntegrationTest(unittest.TestCase):
                 concurrency=2,
             )
 
-        detail = run_service.get_run_task(task["ref"])
+        detail = run_queries.get_task(task["ref"])
         snapshots = [child["tc_snapshot"] for child in detail["runs"]]
         self.assertEqual(detail["kind"], "batch")
         self.assertEqual(snapshots[0]["max_steps"], 36)
         self.assertEqual(snapshots[0]["timeout"], 180)
         self.assertEqual(snapshots[0]["base_url"], "https://old.example")
 
-        run_service.update_project(project["id"], "Demo 2", "https://new.example", "")
-        run_service.update_test_case(
+        catalog.update_project(project["id"], "Demo 2", "https://new.example", "")
+        catalog.update_test_case(
             first["id"], "新登录", "/new-login", "新任务", [], 10, 30
         )
-        frozen = run_service.get_run(detail["runs"][0]["id"])["tc_snapshot"]
+        frozen = run_queries.get_run(detail["runs"][0]["id"])["tc_snapshot"]
         self.assertEqual(frozen["base_url"], "https://old.example")
         self.assertEqual(frozen["name"], "登录")
         self.assertEqual(frozen["revision"], 1)
 
-        self.assertTrue(run_service.cancel_task(task["ref"]))
-        cancelled = run_service.get_run_task(task["ref"])
+        self.assertTrue(run_task_commands.cancel(task["ref"]))
+        cancelled = run_queries.get_task(task["ref"])
         self.assertEqual(cancelled["status"], "cancelled")
         self.assertTrue(all(r["status"] == "cancelled" for r in cancelled["runs"]))
 
-        archived = run_service.archive_test_case(first["id"])
+        archived = catalog.archive_test_case(first["id"])
         self.assertIsNotNone(archived["archived_at"])
-        self.assertEqual(len(run_service.list_test_cases(project["id"], "archived")), 1)
-        restored = run_service.restore_test_case(first["id"])
+        self.assertEqual(len(catalog.list_test_cases(project["id"], "archived")), 1)
+        restored = catalog.restore_test_case(first["id"])
         self.assertIsNone(restored["archived_at"])
 
     def test_manual_review_recomputes_task_and_dashboard(self) -> None:
         project, first, _ = self._seed_project()
         self._configure_agent()
         with patch("backend.services.batch_executor.start_batch"):
-            task = run_service.create_run_task(
+            task = run_task_commands.submit(
                 project["id"], "人工复核", [{"test_case_id": first["id"]}], 1
             )
         run_id = task["primary_run_id"]
 
-        db.write(lambda conn: conn.execute(
+        database.write(lambda conn: conn.execute(
             "UPDATE runs SET status='review',phase='completed',started_at=?,finished_at=? "
             "WHERE id=?",
-            (run_service._now(), run_service._now(), run_id),
+            (_now(), _now(), run_id),
         ))
         from backend.services.batch_executor import recompute_batch_status
         recompute_batch_status(task["id"])
-        reviewed = run_service.review_run(run_id, "passed", "人工确认结果正确")
+        reviewed = reviews.review_run(run_id, "passed", "人工确认结果正确")
 
         self.assertEqual(reviewed["status"], "passed")
         self.assertEqual(reviewed["manual_review"]["original_status"], "review")
         self.assertEqual(reviewed["manual_review"]["note"], "人工确认结果正确")
-        self.assertEqual(run_service.get_run_task(task["ref"])["status"], "passed")
-        dashboard = run_service.get_dashboard("24h")
+        self.assertEqual(run_queries.get_task(task["ref"])["status"], "passed")
+        dashboard = dashboard_app.get_dashboard("24h")
         self.assertEqual(dashboard["task_count"], 1)
         self.assertEqual(dashboard["results"]["passed"], 1)
         self.assertEqual(dashboard["results"]["pass_rate"], 100.0)
@@ -191,16 +200,16 @@ class ProductIntegrationTest(unittest.TestCase):
         project, first, second = self._seed_project()
         self._configure_agent()
         with patch("backend.services.batch_executor.start_batch"):
-            task = run_service.create_run_task(
+            task = run_task_commands.submit(
                 project["id"],
                 "错误统计",
                 [{"test_case_id": first["id"]}, {"test_case_id": second["id"]}],
                 1,
             )
-        detail = run_service.get_run_task(task["ref"])
+        detail = run_queries.get_task(task["ref"])
         passed_id, error_id = [item["id"] for item in detail["runs"]]
-        now = run_service._now()
-        db.write(lambda conn: conn.executemany(
+        now = _now()
+        database.write(lambda conn: conn.executemany(
             "UPDATE runs SET status=?,phase='completed',started_at=?,finished_at=? WHERE id=?",
             [
                 ("passed", now, now, passed_id),
@@ -208,7 +217,7 @@ class ProductIntegrationTest(unittest.TestCase):
             ],
         ))
 
-        dashboard = run_service.get_dashboard("24h")
+        dashboard = dashboard_app.get_dashboard("24h")
         self.assertEqual(dashboard["results"]["passed"], 1)
         self.assertEqual(dashboard["results"]["failed"], 0)
         self.assertEqual(dashboard["results"]["review"], 0)
@@ -216,25 +225,25 @@ class ProductIntegrationTest(unittest.TestCase):
         self.assertEqual(dashboard["completed_test_count"], 2)
         self.assertEqual(dashboard["results"]["pass_rate"], 50.0)
 
-        summary = run_service.list_projects()[0]
+        summary = catalog.list_projects()[0]
         self.assertEqual(summary["passed_count"], 1)
         self.assertEqual(summary["failed_count"], 0)
         self.assertEqual(summary["error_count"], 1)
 
-        overview = run_service.get_project_overview(project["id"])
+        overview = catalog.get_project_overview(project["id"])
         self.assertEqual(overview["runs_passed"], 1)
         self.assertEqual(overview["runs_failed"], 0)
         self.assertEqual(overview["runs_error"], 1)
 
     def test_missing_model_creates_no_task_and_key_is_masked(self) -> None:
         project, first, _ = self._seed_project()
-        before = len(run_service.list_run_tasks())
+        before = len(run_queries.list_tasks())
         with patch("backend.services.settings_service.is_agent_configured", return_value=False):
-            with self.assertRaises(run_service.ModelNotConfiguredError):
-                run_service.create_run_task(
+            with self.assertRaises(ModelNotConfiguredError):
+                run_task_commands.submit(
                     project["id"], "不应创建", [{"test_case_id": first["id"]}], 1
                 )
-        self.assertEqual(len(run_service.list_run_tasks()), before)
+        self.assertEqual(len(run_queries.list_tasks()), before)
 
         self._configure_agent()
         public = settings_service.list_public_settings()["agent"]
@@ -248,12 +257,12 @@ class ProductIntegrationTest(unittest.TestCase):
         self._configure_agent()
         with patch("backend.services.batch_executor.start_batch"):
             tasks = [
-                run_service.create_run_task(
+                run_task_commands.submit(
                     project["id"], f"分页任务 {index}", [{"test_case_id": first["id"]}], 1
                 )
                 for index in range(5)
             ]
-        db.write(lambda conn: conn.executemany(
+        database.write(lambda conn: conn.executemany(
             "UPDATE test_batches SET status=? WHERE id=?",
             [
                 ("passed", tasks[0]["id"]),
@@ -264,18 +273,18 @@ class ProductIntegrationTest(unittest.TestCase):
             ],
         ))
 
-        second_page = run_service.list_run_tasks_page(page=2, page_size=2)
+        second_page = run_queries.list_tasks_page(page=2, page_size=2)
         self.assertEqual(second_page["total"], 5)
         self.assertEqual(second_page["page"], 2)
         self.assertEqual(len(second_page["items"]), 2)
         self.assertEqual(second_page["summary"]["running"], 2)
         self.assertEqual(second_page["summary"]["attention"], 2)
 
-        attention = run_service.list_run_tasks_page(status="attention", q="分页任务", page=1, page_size=20)
+        attention = run_queries.list_tasks_page(status="attention", q="分页任务", page=1, page_size=20)
         self.assertEqual(attention["total"], 2)
         self.assertEqual({item["status"] for item in attention["items"]}, {"failed", "review"})
 
-        completed = run_service.list_run_tasks_page(status="completed", page=1, page_size=20)
+        completed = run_queries.list_tasks_page(status="completed", page=1, page_size=20)
         self.assertEqual(completed["total"], 3)
 
     def test_run_history_supports_server_pagination(self) -> None:
@@ -283,13 +292,13 @@ class ProductIntegrationTest(unittest.TestCase):
         self._configure_agent()
         with patch("backend.services.batch_executor.start_batch"):
             tasks = [
-                run_service.create_run_task(
+                run_task_commands.submit(
                     project["id"], f"历史运行 {index}", [{"test_case_id": first["id"]}], 1
                 )
                 for index in range(5)
             ]
 
-        second_page = run_service.list_runs_page(
+        second_page = run_queries.list_runs_page(
             test_case_id=first["id"], page=2, page_size=2
         )
         self.assertEqual(second_page["total"], 5)
@@ -302,12 +311,12 @@ class ProductIntegrationTest(unittest.TestCase):
 
     def test_run_task_detail_supports_child_pagination_and_status_filter(self) -> None:
         project, first, second = self._seed_project()
-        third = run_service.create_test_case(
+        third = catalog.create_test_case(
             project["id"], "第三个测试", "/third", "完成第三项", [], 12, 60
         )
         self._configure_agent()
         with patch("backend.services.batch_executor.start_batch"):
-            task = run_service.create_run_task(
+            task = run_task_commands.submit(
                 project["id"], "分页批量", [
                     {"test_case_id": first["id"]},
                     {"test_case_id": second["id"]},
@@ -315,21 +324,21 @@ class ProductIntegrationTest(unittest.TestCase):
                 ], 1
             )
         run_ids = task["run_ids"]
-        db.write(lambda conn: conn.executemany(
+        database.write(lambda conn: conn.executemany(
             "UPDATE runs SET status=?,finished_at=? WHERE id=?",
             [
-                ("passed", run_service._now(), run_ids[0]),
-                ("failed", run_service._now(), run_ids[1]),
-                ("failed", run_service._now(), run_ids[2]),
+                ("passed", _now(), run_ids[0]),
+                ("failed", _now(), run_ids[1]),
+                ("failed", _now(), run_ids[2]),
             ],
         ))
 
-        first_page = run_service.get_run_task_page(task["ref"], page=1, page_size=2)
+        first_page = run_queries.get_task_page(task["ref"], page=1, page_size=2)
         self.assertEqual(first_page["runs_total"], 3)
         self.assertEqual(first_page["runs_pages"], 2)
         self.assertEqual(len(first_page["runs"]), 2)
 
-        failed = run_service.get_run_task_page(
+        failed = run_queries.get_task_page(
             task["ref"], page=1, page_size=1, status="failed"
         )
         self.assertEqual(failed["runs_total"], 2)
@@ -338,7 +347,7 @@ class ProductIntegrationTest(unittest.TestCase):
 
     def test_http_api_and_spa_deep_link(self) -> None:
         from fastapi.testclient import TestClient
-        from backend.api.routes import app
+        from backend.api.app import app
 
         with TestClient(app) as client:
             created = client.post("/api/projects", json={
@@ -397,18 +406,18 @@ class ProductIntegrationTest(unittest.TestCase):
         self._configure_agent()
 
         def fake_execute(run_id, _tc, cancel_event=None):
-            db.write(lambda conn: conn.execute(
+            database.write(lambda conn: conn.execute(
                 "UPDATE runs SET status='running',phase='observing',started_at=? WHERE id=?",
-                (run_service._now(), run_id),
+                (_now(), run_id),
             ))
             cancel_event.wait(2)
-            db.write(lambda conn: conn.execute(
+            database.write(lambda conn: conn.execute(
                 "UPDATE runs SET status='cancelled',phase='completed',finished_at=? WHERE id=?",
-                (run_service._now(), run_id),
+                (_now(), run_id),
             ))
 
         with patch("backend.services.run_executor.execute_run", side_effect=fake_execute):
-            task = run_service.create_run_task(
+            task = run_task_commands.submit(
                 project["id"],
                 "取消测试",
                 [{"test_case_id": first["id"]}, {"test_case_id": second["id"]}],
@@ -416,15 +425,15 @@ class ProductIntegrationTest(unittest.TestCase):
             )
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline:
-                states = [r["status"] for r in run_service.get_run_task(task["ref"])["runs"]]
+                states = [r["status"] for r in run_queries.get_task(task["ref"])["runs"]]
                 if "running" in states:
                     break
                 time.sleep(0.01)
             self.assertIn("running", states)
-            self.assertTrue(run_service.cancel_task(task["ref"]))
+            self.assertTrue(run_task_commands.cancel(task["ref"]))
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline:
-                detail = run_service.get_run_task(task["ref"])
+                detail = run_queries.get_task(task["ref"])
                 if all(r["status"] == "cancelled" for r in detail["runs"]):
                     break
                 time.sleep(0.01)
@@ -432,17 +441,17 @@ class ProductIntegrationTest(unittest.TestCase):
         self.assertEqual(detail["status"], "cancelled")
         self.assertEqual(detail["result_counts"]["cancelled"], 2)
         self.assertEqual(detail["result_counts"]["failed"], 0)
-        self.assertEqual(run_service.get_dashboard("24h")["completed_test_count"], 0)
+        self.assertEqual(dashboard_app.get_dashboard("24h")["completed_test_count"], 0)
 
     def test_cancelled_run_cannot_be_overwritten_by_late_worker_result(self) -> None:
         project, first, _ = self._seed_project()
         self._configure_agent()
         with patch("backend.services.batch_executor.start_batch"):
-            task = run_service.create_run_task(
+            task = run_task_commands.submit(
                 project["id"], "取消竞态", [{"test_case_id": first["id"]}], 1
             )
         run_id = task["primary_run_id"]
-        self.assertTrue(run_service.cancel_task(task["ref"]))
+        self.assertTrue(run_task_commands.cancel(task["ref"]))
 
         class FakeAdapter:
             def __init__(self, **_kwargs):
@@ -472,30 +481,30 @@ class ProductIntegrationTest(unittest.TestCase):
         ):
             run_executor.execute_run(run_id, first)
 
-        self.assertEqual(run_service.get_run(run_id)["status"], "cancelled")
+        self.assertEqual(run_queries.get_run(run_id)["status"], "cancelled")
 
     def test_review_and_task_aggregation_rollback_together(self) -> None:
         project, first, _ = self._seed_project()
         self._configure_agent()
         with patch("backend.services.batch_executor.start_batch"):
-            task = run_service.create_run_task(
+            task = run_task_commands.submit(
                 project["id"], "复核事务", [{"test_case_id": first["id"]}], 1
             )
         run_id = task["primary_run_id"]
-        db.write(lambda conn: conn.execute(
+        database.write(lambda conn: conn.execute(
             "UPDATE runs SET status='review',phase='completed' WHERE id=?", (run_id,)
         ))
         from backend.services.batch_executor import recompute_batch_status
         recompute_batch_status(task["id"])
-        db.write(lambda conn: conn.execute(
+        database.write(lambda conn: conn.execute(
             "CREATE TRIGGER reject_task_status_update BEFORE UPDATE ON test_batches "
             "BEGIN SELECT RAISE(ABORT, 'blocked task update'); END"
         ))
 
         with self.assertRaises(sqlite3.IntegrityError):
-            run_service.review_run(run_id, "passed", "应该整体回滚")
+            reviews.review_run(run_id, "passed", "应该整体回滚")
 
-        saved = run_service.get_run(run_id)
+        saved = run_queries.get_run(run_id)
         self.assertEqual(saved["status"], "review")
         self.assertIsNone(saved["manual_review"])
 
@@ -503,18 +512,18 @@ class ProductIntegrationTest(unittest.TestCase):
         project, first, second = self._seed_project()
         self._configure_agent()
         with patch("backend.services.batch_executor.start_batch"):
-            task = run_service.create_run_task(
+            task = run_task_commands.submit(
                 project["id"],
                 "重启恢复",
                 [{"test_case_id": first["id"]}, {"test_case_id": second["id"]}],
                 1,
             )
         first_run = task["run_ids"][0]
-        db.write(lambda conn: conn.execute(
+        database.write(lambda conn: conn.execute(
             "UPDATE runs SET status='running',phase='acting' WHERE id=?", (first_run,)
         ))
-        self.assertEqual(run_service.recover_interrupted_runs(), 1)
-        recovered = run_service.get_run_task(task["ref"])
+        self.assertEqual(run_task_commands.recover_interrupted(), 1)
+        recovered = run_queries.get_task(task["ref"])
         self.assertEqual(recovered["status"], "cancelled")
         self.assertEqual(recovered["runs"][0]["status"], "error")
         self.assertEqual(recovered["runs"][1]["status"], "cancelled")
@@ -542,7 +551,7 @@ class ProductIntegrationTest(unittest.TestCase):
     def test_new_judgment_metrics_and_oracle_are_persisted(self) -> None:
         project, first, _ = self._seed_project()
         snapshot = run_executor.make_tc_snapshot(first)
-        run_id = db.write(lambda conn: conn.execute(
+        run_id = database.write(lambda conn: conn.execute(
             "INSERT INTO runs (test_case_id,status,phase,tc_snapshot_json) VALUES (?,'queued','queued',?)",
             (first["id"], json.dumps(snapshot, ensure_ascii=False)),
         ).lastrowid)
@@ -585,7 +594,7 @@ class ProductIntegrationTest(unittest.TestCase):
         ):
             run_executor.execute_run(run_id, first)
 
-        saved = run_service.get_run(run_id)
+        saved = run_queries.get_run(run_id)
         self.assertEqual(saved["failure_code"], "GOAL_NOT_MET")
         self.assertEqual(saved["judgment"]["reason"], "页面没有出现目标结果")
         self.assertEqual(saved["oracle"]["reward"], 1)
@@ -600,7 +609,7 @@ class ProductIntegrationTest(unittest.TestCase):
             ),
             state,
         )
-        step = run_service.get_run(run_id)["steps"][0]
+        step = run_queries.get_run(run_id)["steps"][0]
         self.assertEqual(step["observation_id"], 3)
         self.assertEqual(step["action_data"]["x"], 0.25)
 

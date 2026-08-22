@@ -42,6 +42,7 @@ class VerdictEngine:
 
     def __init__(self, confidence_threshold: float = 0.75,
                  agreed_confidence_threshold: float = 0.6):
+        """配置普通和执行过程一致时的自动结案置信度门槛。"""
         self.confidence_threshold = confidence_threshold
         # 执行过程与独立机器判断方向一致时，可放宽自动结案所需的置信度
         # （执行完成 ↔ PASS、执行受阻 ↔ FAIL，双向一致说明两份独立证据相互印证）。
@@ -60,6 +61,7 @@ class VerdictEngine:
         model_error: bool = False,
         action_agrees: bool = False,
     ) -> VerdictOutcome:
+        """按固定优先级融合硬校验、证据、语义和视觉判断。"""
         if not deterministic_passed:
             return VerdictOutcome(
                 status="failed",
@@ -101,14 +103,9 @@ class VerdictEngine:
                 semantic=semantic,
                 visual=visual,
             )
-        if spatial_required:
-            if not visual_available:
-                return VerdictOutcome(
-                    status="review",
-                    failure_code="VISUAL_CAPABILITY_REQUIRED",
-                    reason="该任务需要视觉能力，但视觉模型未配置",
-                    semantic=semantic,
-                )
+        # 视觉判断只在能力已启用且本轮实际参与裁决时增加约束。
+        # 未配置视觉模型本身不是复核理由，DOM 证据仍可独立形成结果。
+        if spatial_required and visual_available:
             if visual is None or visual.confidence < self.confidence_threshold:
                 return VerdictOutcome(
                     status="review",
