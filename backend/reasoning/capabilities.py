@@ -33,7 +33,17 @@ class CapabilityRouter:
         stall_count: int,
         consecutive_failures: int,
     ) -> CapabilityDecision:
-        """根据目标、页面能力和停滞信号选择 DOM 或视觉决策。"""
+        """根据目标、页面能力和停滞信号选择 DOM 或视觉决策。
+
+        Args:
+            goal: 测试执行需要完成的目标。
+            snapshot: 当前页面的结构化观察快照。
+            stall_count: 连续未产生有效页面变化的次数。
+            consecutive_failures: 连续动作失败次数。
+
+        Returns:
+            选定的决策模式及路由原因。
+        """
         normalized_goal = goal.casefold()
         if any(term in normalized_goal for term in self.SPATIAL_TERMS):
             return CapabilityDecision("visual", "spatial_goal", spatial=True)

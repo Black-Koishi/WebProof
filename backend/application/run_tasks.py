@@ -12,12 +12,24 @@ from backend.persistence.sqlite import catalog_store, run_store
 # ── 提交前准备 ──────────────────────────────────────
 
 def _now() -> str:
-    """返回数据库统一使用的本地时间字符串。"""
+    """返回数据库统一使用的本地时间字符串。
+
+    Returns:
+        处理得到的文本。
+    """
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _apply_override(test_case: dict, config: Optional[dict]) -> dict:
-    """将本次运行限制覆盖到测试默认配置的副本上。"""
+    """将本次运行限制覆盖到测试默认配置的副本上。
+
+    Args:
+        test_case: 测试用例当前定义。
+        config: 模型或执行配置。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     result = dict(test_case)
     for key in ("timeout", "max_steps"):
         value = (config or {}).get(key)
@@ -30,7 +42,18 @@ def _apply_override(test_case: dict, config: Optional[dict]) -> dict:
 
 def submit(project_id: int, name: str, test_items: list[dict], concurrency: int = 1,
            description: str = "") -> dict:
-    """校验选择、冻结快照、持久化任务，并交给调度器执行。"""
+    """校验选择、冻结快照、持久化任务，并交给调度器执行。
+
+    Args:
+        project_id: 项目 ID。
+        name: 领域对象的显示名称。
+        test_items: 测试选择及逐项运行限制。
+        concurrency: 运行任务允许的并行执行数。
+        description: 领域对象的补充说明。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     from backend.services.settings_service import is_agent_configured
     if not is_agent_configured():
         raise ModelNotConfiguredError("请先配置 Agent 模型")
@@ -95,7 +118,19 @@ def submit(project_id: int, name: str, test_items: list[dict], concurrency: int 
 def submit_batch(project_id: int, name: str, test_case_ids: list[int],
                  concurrency: int = 1, description: str = "",
                  run_configs: Optional[dict] = None) -> dict:
-    """把旧批量参数转换为统一运行任务输入。"""
+    """把旧批量参数转换为统一运行任务输入。
+
+    Args:
+        project_id: 项目 ID。
+        name: 领域对象的显示名称。
+        test_case_ids: 需要运行的测试用例 ID 列表。
+        concurrency: 运行任务允许的并行执行数。
+        description: 领域对象的补充说明。
+        run_configs: 按测试用例提供的运行限制覆盖。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     configs = run_configs or {}
     items = [
         {"test_case_id": test_case_id,
@@ -107,7 +142,16 @@ def submit_batch(project_id: int, name: str, test_case_ids: list[int],
 
 def submit_single(test_case_id: int, timeout: Optional[int] = None,
                   max_steps: Optional[int] = None) -> dict:
-    """创建只包含一个测试执行的运行任务。"""
+    """创建只包含一个测试执行的运行任务。
+
+    Args:
+        test_case_id: 测试用例 ID。
+        timeout: 允许执行的最长时间，单位为秒。
+        max_steps: 允许执行的最大动作步数。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     test_case = catalog_store.get_test_case(test_case_id)
     if test_case is None:
         raise NotFoundError(f"test_case {test_case_id} not found")
@@ -126,7 +170,14 @@ def submit_single(test_case_id: int, timeout: Optional[int] = None,
 
 
 def cancel(ref: str) -> bool:
-    """按统一任务引用取消任务或兼容的历史单次执行。"""
+    """按统一任务引用取消任务或兼容的历史单次执行。
+
+    Args:
+        ref: 运行任务或数据对象的稳定引用。
+
+    Returns:
+        条件成立时返回 `True`，否则返回 `False`。
+    """
     from backend.services.batch_executor import cancel_batch
     if ref.startswith("task-"):
         try:
@@ -148,5 +199,9 @@ def cancel(ref: str) -> bool:
 
 
 def recover_interrupted() -> int:
-    """服务启动时收尾上次进程遗留的非终态执行。"""
+    """服务启动时收尾上次进程遗留的非终态执行。
+
+    Returns:
+        处理得到的整数。
+    """
     return run_store.recover_interrupted(_now())

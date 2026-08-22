@@ -23,7 +23,14 @@ _llm_cache: dict = {}
 
 
 def _parse_json_response(content: str) -> dict | list:
-    """去掉 markdown 代码块包裹后解析 JSON。"""
+    """去掉 markdown 代码块包裹后解析 JSON。
+
+    Args:
+        content: 需要解析或发送的原始内容。
+
+    Returns:
+        解析得到的 JSON 对象或数组。
+    """
     content = content.strip()
     if content.startswith("```"):
         content = content.strip("`")
@@ -37,6 +44,9 @@ def get_llm():
 
     客户端按 base_url 自动选择：Anthropic 原生接口用 ChatAnthropic，
     其余（DeepSeek/硅基流动等 OpenAI 兼容）用 ChatOpenAI。
+
+    Returns:
+        已按本地设置创建并缓存的 Agent 模型客户端。
     """
     from backend.services.settings_service import build_client, get_effective_config
     cfg = get_effective_config("agent")
@@ -75,6 +85,20 @@ def decide(
     assertions：确定性校验——代码级辅助兜底，LLM 操作方向与 finish 自查依据。
     nav_hint：上次动作后页面 URL 变化的提示（导航已发生的显式信号）。
     initial_summary：初始状态锚点（第一次观察摘要，判断变化以此为准而非记忆）。
+
+    Args:
+        snapshot: 当前页面的结构化观察快照。
+        goal: 测试执行需要完成的目标。
+        history: 此前已经执行的动作历史。
+        prev_plan_progress: 上一轮保存的执行计划进度。
+        stall_count: 连续未产生有效页面变化的次数。
+        assertions: 测试结束后执行的确定性校验。
+        nav_hint: 根据最近页面变化生成的导航提示。
+        initial_summary: 初始页面的简要观察。
+        telemetry_sink: 接收模型调用指标的回调。
+
+    Returns:
+        下一步 Agent 动作；无需动作时返回 `None`。
     """
     history_text = ""
     if history:
@@ -194,14 +218,22 @@ _vision_cache: dict = {}
 
 
 def vision_enabled() -> bool:
-    """视觉裁决是否启用且配置完整。"""
+    """视觉裁决是否启用且配置完整。
+
+    Returns:
+        条件成立时返回 `True`，否则返回 `False`。
+    """
     from backend.services.settings_service import get_effective_config
     cfg = get_effective_config("vision")
     return bool(cfg.get("enabled") and cfg.get("api_key") and cfg.get("model_name"))
 
 
 def get_vision_llm():
-    """按本地设置创建（并缓存）视觉 LLM 实例（协议同样支持 Anthropic 类接口）。"""
+    """按本地设置创建（并缓存）视觉 LLM 实例（协议同样支持 Anthropic 类接口）。
+
+    Returns:
+        已按本地设置创建并缓存的视觉模型客户端。
+    """
     from backend.services.settings_service import build_client, get_effective_config
     cfg = get_effective_config("vision")
     model = cfg.get("model_name") or ""
@@ -218,7 +250,11 @@ def get_vision_llm():
 
 
 def clear_caches() -> None:
-    """模型设置保存后丢弃旧客户端，下一次调用使用新配置。"""
+    """模型设置保存后丢弃旧客户端，下一次调用使用新配置。
+
+    Returns:
+        无返回值。
+    """
     _llm_cache.clear()
     _vision_cache.clear()
 
@@ -238,7 +274,23 @@ def decide_visual(
     initial_summary: str = "",
     telemetry_sink=None,
 ) -> Action | None:
-    """Choose an action from raw/annotated screenshots plus current geometry."""
+    """Choose an action from raw/annotated screenshots plus current geometry.
+
+    Args:
+        snapshot: 当前页面的结构化观察快照。
+        goal: 测试执行需要完成的目标。
+        images: 提供给视觉模型的截图集合。
+        history: 此前已经执行的动作历史。
+        prev_plan_progress: 上一轮保存的执行计划进度。
+        stall_count: 连续未产生有效页面变化的次数。
+        assertions: 测试结束后执行的确定性校验。
+        nav_hint: 根据最近页面变化生成的导航提示。
+        initial_summary: 初始页面的简要观察。
+        telemetry_sink: 接收模型调用指标的回调。
+
+    Returns:
+        下一步 Agent 动作；无需动作时返回 `None`。
+    """
     history_data = [
         {"seq": item.seq, "action": item.action, "status": item.status, "reason": item.reason}
         for item in (history or [])[-5:]
@@ -281,7 +333,19 @@ def evaluate_semantic(
     execution_trace: str = "",
     telemetry_sink=None,
 ) -> SemanticJudgment:
-    """Fresh semantic context: goal + deterministic checks + resolved facts + execution record."""
+    """Fresh semantic context: goal + deterministic checks + resolved facts + execution record.
+
+    Args:
+        goal: 测试执行需要完成的目标。
+        facts: 从原始观察中解析出的可核验事实。
+        assertion_context: 确定性校验及其执行结果摘要。
+        plan_progress: 当前执行计划及其进度。
+        execution_trace: 供独立裁决器读取的执行过程摘要。
+        telemetry_sink: 接收模型调用指标的回调。
+
+    Returns:
+        独立语义裁决结果。
+    """
     fact_payload = [item.model_dump(mode="json") if hasattr(item, "model_dump") else item for item in facts]
     trace_text = f"\n\n执行过程（系统运行记录）：\n{execution_trace}" if execution_trace else ""
     result = invoke_structured(get_llm(), SemanticJudgment, [
@@ -303,7 +367,17 @@ def evaluate_visual(
     assertion_context: str = "",
     telemetry_sink=None,
 ) -> VisualJudgment | None:
-    """Independent visual judgment that never receives the semantic verdict."""
+    """Independent visual judgment that never receives the semantic verdict.
+
+    Args:
+        images: 提供给视觉模型的截图集合。
+        goal: 测试执行需要完成的目标。
+        assertion_context: 确定性校验及其执行结果摘要。
+        telemetry_sink: 接收模型调用指标的回调。
+
+    Returns:
+        视觉裁决结果；能力不可用时返回 `None`。
+    """
     if isinstance(images, str):
         images = [images]
     assertion_text = ""

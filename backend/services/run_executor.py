@@ -14,7 +14,16 @@ _running_runs: dict[int, threading.Thread] = {}
 
 
 def start_run_thread(run_id: int, tc: dict, cancel_event=None) -> threading.Thread:
-    """创建 run 后启动后台执行线程（登记到 _running_runs，daemon 随进程退出）。"""
+    """创建 run 后启动后台执行线程（登记到 _running_runs，daemon 随进程退出）。
+
+    Args:
+        run_id: 测试执行 ID。
+        tc: 当前测试用例数据。
+        cancel_event: 通知工作线程停止的事件。
+
+    Returns:
+        已经启动的后台执行线程。
+    """
     t = threading.Thread(target=execute_run, args=(run_id, tc, cancel_event), daemon=True)
     _running_runs[run_id] = t
     t.start()
@@ -25,6 +34,14 @@ def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = 
     """后台执行：QARuntime 跑测试目标；每步经 on_step 实时落库（前端实时可见）。
 
     cancel_event：任务取消事件——触发时护栏立即中断，run 置 cancelled。
+
+    Args:
+        run_id: 测试执行 ID。
+        tc: 当前测试用例数据。
+        cancel_event: 通知工作线程停止的事件。
+
+    Returns:
+        无返回值。
     """
     assertions = [Assertion(**a) for a in tc["assertions"]]
     # 被测网站地址来自 Project（PRD：用户给出网站地址），任意网站可测
@@ -158,14 +175,34 @@ def make_tc_snapshot(tc: dict) -> dict:
     """运行时测试用例配置快照：Run 是不可变历史事实，保存当时的配置。
 
     Test Case 可被编辑（产生新 revision），但已开始的 Run 永远引用这份快照。
+
+    Args:
+        tc: 当前测试用例数据。
+
+    Returns:
+        处理得到的结构化数据。
     """
     return make_run_snapshot(tc)
 
 
 def make_phase_persister(run_id: int):
-    """生成运行阶段持久化回调，供详情页展示 AI 当前状态。"""
+    """生成运行阶段持久化回调，供详情页展示 AI 当前状态。
+
+    Args:
+        run_id: 测试执行 ID。
+
+    Returns:
+        绑定当前测试执行 ID 的持久化回调。
+    """
     def persist(phase: str) -> None:
-        """仅更新仍处于 running 状态的执行阶段。"""
+        """仅更新仍处于 running 状态的执行阶段。
+
+        Args:
+            phase: 测试执行当前阶段。
+
+        Returns:
+            无返回值。
+        """
         run_store.set_phase(run_id, phase)
     return persist
 
@@ -174,9 +211,23 @@ def make_step_persister(run_id: int):
     """on_step 回调：每步实时 INSERT run_steps（含语义状态）+ 刷新 runs 指标。
 
     这样前端 2s 轮询时能逐步看到：执行轨迹、每步的「当前判断」与子目标进展。
+
+    Args:
+        run_id: 测试执行 ID。
+
+    Returns:
+        绑定当前测试执行 ID 的持久化回调。
     """
     def persist(step, state) -> None:
-        """on_step 回调：每步实时落库。"""
+        """on_step 回调：每步实时落库。
+
+        Args:
+            step: 当前执行步骤。
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            无返回值。
+        """
         run_store.append_step(run_id, {
             "seq": step.seq,
             "action": step.action,

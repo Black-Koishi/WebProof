@@ -44,6 +44,9 @@ class PageElement(BaseModel):
 
         省略：enabled（disabled 元素不会进枚举）、visible/viewport（已按视口裁剪）、
         role（默认等于 tag）、frame_id（0=主文档）以及所有空值字段。
+
+        Returns:
+            处理得到的结构化数据。
         """
         d = {"index": self.index, "tag": self.tag}
         if self.type:
@@ -67,7 +70,11 @@ class PageElement(BaseModel):
         return d
 
     def to_visual(self) -> dict:
-        """Geometry-rich form for the visual planner; DOM mode stays compact."""
+        """Geometry-rich form for the visual planner; DOM mode stays compact.
+
+        Returns:
+            处理得到的结构化数据。
+        """
         data = self.to_llm()
         if self.bbox is not None:
             data["bbox"] = self.bbox.model_dump()
@@ -90,7 +97,11 @@ class PageSnapshot(BaseModel):
     screenshot_ref: str = ""
 
     def to_llm_json(self) -> str:
-        """精简序列化快照供 LLM 决策：元素走 to_llm 精简，省 token。"""
+        """精简序列化快照供 LLM 决策：元素走 to_llm 精简，省 token。
+
+        Returns:
+            处理得到的文本。
+        """
         import json
         data = {
             "url": self.url,
@@ -107,7 +118,11 @@ class PageSnapshot(BaseModel):
         return json.dumps(data, ensure_ascii=False)
 
     def to_visual_json(self) -> str:
-        """Serialize the observation with geometry for coordinate decisions."""
+        """Serialize the observation with geometry for coordinate decisions.
+
+        Returns:
+            处理得到的文本。
+        """
         import json
         data = self.model_dump(exclude={"elements"})
         data["elements"] = [element.to_visual() for element in self.elements]
@@ -132,7 +147,14 @@ class EvidenceRef(BaseModel):
     @field_validator("claim", "quote", mode="before")
     @classmethod
     def normalize_optional_text(cls, value):
-        """把模型返回的 null 规范化为空字符串。"""
+        """把模型返回的 null 规范化为空字符串。
+
+        Args:
+            value: 需要校验、转换或保存的值。
+
+        Returns:
+            校验并规范化后的字段值。
+        """
         # JSON 模型常把有默认值的字符串写成 null。这里转换为空字符串
         # 不会伪造证据；body 的空 quote 仍会在 EvidenceLedger 中判无效。
         return "" if value is None else value
@@ -189,7 +211,14 @@ class Action(BaseModel):
     @field_validator("evidence", mode="before")
     @classmethod
     def normalize_evidence(cls, value):
-        """兼容模型把单条自由文本证据返回为字符串。"""
+        """兼容模型把单条自由文本证据返回为字符串。
+
+        Args:
+            value: 需要校验、转换或保存的值。
+
+        Returns:
+            校验并规范化后的字段值。
+        """
         if value is None:
             return []
         if isinstance(value, str):
@@ -199,19 +228,40 @@ class Action(BaseModel):
     @field_validator("evidence_refs", "plan_progress", mode="before")
     @classmethod
     def normalize_optional_lists(cls, value):
-        """把模型返回的可选列表 null 规范化为空列表。"""
+        """把模型返回的可选列表 null 规范化为空列表。
+
+        Args:
+            value: 需要校验、转换或保存的值。
+
+        Returns:
+            校验并规范化后的字段值。
+        """
         return [] if value is None else value
 
     @field_validator("reason", "state_summary", mode="before")
     @classmethod
     def normalize_optional_text(cls, value):
-        """把动作说明中的 null 规范化为空字符串。"""
+        """把动作说明中的 null 规范化为空字符串。
+
+        Args:
+            value: 需要校验、转换或保存的值。
+
+        Returns:
+            校验并规范化后的字段值。
+        """
         return "" if value is None else value
 
     @model_validator(mode="before")
     @classmethod
     def normalize_non_finish_metadata(cls, value):
-        """清除普通动作上误带的结束声明，保留动作本身。"""
+        """清除普通动作上误带的结束声明，保留动作本身。
+
+        Args:
+            value: 需要校验、转换或保存的值。
+
+        Returns:
+            校验并规范化后的字段值。
+        """
         # action 是真正要执行的命令。模型若在普通动作上误带结束声明，
         # 清除声明比终止整条运行安全，也不会改变动作本身的语义。
         if isinstance(value, dict) and value.get("action") not in (None, "finish"):
@@ -222,7 +272,11 @@ class Action(BaseModel):
 
     @model_validator(mode="after")
     def check_verdict(self):
-        """Validate new completion claims while accepting legacy planner verdicts."""
+        """Validate new completion claims while accepting legacy planner verdicts.
+
+        Returns:
+            校验并规范化后的字段值。
+        """
         if self.action == "finish":
             if self.completion_claim is None and self.verdict not in ("PASS", "FAIL", "REVIEW"):
                 raise ValueError("finish 必须带 completion_claim")

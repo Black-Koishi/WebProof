@@ -123,7 +123,14 @@ CREATE TABLE IF NOT EXISTS run_reviews (
 # ── 初始化与增量迁移 ────────────────────────────────
 
 def migrate(conn: sqlite3.Connection) -> None:
-    """建立当前结构并对旧数据库执行幂等升级。"""
+    """建立当前结构并对旧数据库执行幂等升级。
+
+    Args:
+        conn: 当前 SQLite 数据库连接。
+
+    Returns:
+        无返回值。
+    """
     conn.executescript(SCHEMA_SQL)
 
     project_columns = _columns(conn, "projects")
@@ -192,11 +199,29 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
-    """读取现有表字段，用于幂等判断旧库缺少的列。"""
+    """读取现有表字段，用于幂等判断旧库缺少的列。
+
+    Args:
+        conn: 当前 SQLite 数据库连接。
+        table: 需要检查或迁移的数据表名称。
+
+    Returns:
+        去重后的结果集合。
+    """
     return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
 
 
 def _add_missing(conn: sqlite3.Connection, columns: set[str], name: str, sql: str) -> None:
-    """仅在字段不存在时执行对应 ALTER TABLE。"""
+    """仅在字段不存在时执行对应 ALTER TABLE。
+
+    Args:
+        conn: 当前 SQLite 数据库连接。
+        columns: 需要补充的列定义。
+        name: 领域对象的显示名称。
+        sql: 要执行的参数化 SQL。
+
+    Returns:
+        无返回值。
+    """
     if name not in columns:
         conn.execute(sql)

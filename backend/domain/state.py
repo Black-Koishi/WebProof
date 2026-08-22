@@ -83,5 +83,9 @@ class AgentState:
 
     @property
     def elapsed(self) -> float:
-        """已运行时长（秒）。"""
+        """已运行时长（秒）。
+
+        Returns:
+            处理得到的数值。
+        """
         return time.monotonic() - self.started_at

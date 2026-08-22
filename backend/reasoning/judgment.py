@@ -42,7 +42,12 @@ class VerdictEngine:
 
     def __init__(self, confidence_threshold: float = 0.75,
                  agreed_confidence_threshold: float = 0.6):
-        """配置普通和执行过程一致时的自动结案置信度门槛。"""
+        """配置普通和执行过程一致时的自动结案置信度门槛。
+
+        Args:
+            confidence_threshold: 自动结案所需的最低置信度。
+            agreed_confidence_threshold: 行动与裁决一致时采用的最低置信度。
+        """
         self.confidence_threshold = confidence_threshold
         # 执行过程与独立机器判断方向一致时，可放宽自动结案所需的置信度
         # （执行完成 ↔ PASS、执行受阻 ↔ FAIL，双向一致说明两份独立证据相互印证）。
@@ -61,7 +66,22 @@ class VerdictEngine:
         model_error: bool = False,
         action_agrees: bool = False,
     ) -> VerdictOutcome:
-        """按固定优先级融合硬校验、证据、语义和视觉判断。"""
+        """按固定优先级融合硬校验、证据、语义和视觉判断。
+
+        Args:
+            deterministic_passed: 全部确定性校验是否通过。
+            semantic: 独立语义裁决结果。
+            evidence_valid: 证据引用是否全部可以核验。
+            spatial_required: 运行过程中是否识别到空间交互需求。
+            visual_available: 本轮是否可以使用视觉裁决。
+            visual: 视觉决策适配器或视觉判断结果。
+            plan_conflict: 执行计划与机器判断是否冲突。
+            model_error: 模型调用是否发生错误。
+            action_agrees: 行动声明是否与独立机器判断一致。
+
+        Returns:
+            融合后的最终状态、原因和裁决详情。
+        """
         if not deterministic_passed:
             return VerdictOutcome(
                 status="failed",

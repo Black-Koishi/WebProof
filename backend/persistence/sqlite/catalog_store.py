@@ -10,7 +10,15 @@ from backend.persistence.sqlite import database
 # ── 序列化辅助 ──────────────────────────────────────
 
 def _loads(value, fallback):
-    """容错解析旧记录中的 JSON 字段。"""
+    """容错解析旧记录中的 JSON 字段。
+
+    Args:
+        value: 需要校验、转换或保存的值。
+        fallback: 缺少有效数据时使用的默认值。
+
+    Returns:
+        解析后的 JSON 数据；解析失败时返回给定默认值。
+    """
     try:
         return json.loads(value) if value else fallback
     except (TypeError, ValueError):
@@ -20,7 +28,17 @@ def _loads(value, fallback):
 # ── 项目持久化 ──────────────────────────────────────
 
 def create_project(name: str, description: str, base_url: str, created_at: str) -> int:
-    """写入项目并返回主键。"""
+    """写入项目并返回主键。
+
+    Args:
+        name: 领域对象的显示名称。
+        description: 领域对象的补充说明。
+        base_url: 项目对应的网站基础地址。
+        created_at: 记录创建时间。
+
+    Returns:
+        处理得到的整数。
+    """
     return database.write(lambda conn: conn.execute(
         "INSERT INTO projects (name,description,base_url,created_at) VALUES (?,?,?,?)",
         (name, description, base_url, created_at),
@@ -28,7 +46,14 @@ def create_project(name: str, description: str, base_url: str, created_at: str) 
 
 
 def get_project(project_id: int) -> Optional[dict]:
-    """按主键读取项目。"""
+    """按主键读取项目。
+
+    Args:
+        project_id: 项目 ID。
+
+    Returns:
+        查询到的结构化数据；不存在时返回 `None`。
+    """
     row = database.query(lambda conn: conn.execute(
         "SELECT * FROM projects WHERE id=?", (project_id,)
     ).fetchone())
@@ -36,9 +61,23 @@ def get_project(project_id: int) -> Optional[dict]:
 
 
 def list_projects(scope: str) -> list[dict]:
-    """以固定次数查询生成全部项目摘要，避免逐项目、逐测试查询。"""
+    """以固定次数查询生成全部项目摘要，避免逐项目、逐测试查询。
+
+    Args:
+        scope: 查询使用的归档范围。
+
+    Returns:
+        处理得到的结构化数据列表。
+    """
     def _query(conn):
-        """在同一读连接中组装项目、结果和活动统计。"""
+        """在同一读连接中组装项目、结果和活动统计。
+
+        Args:
+            conn: 当前 SQLite 数据库连接。
+
+        Returns:
+            供外层持久化操作继续处理的查询或写入结果。
+        """
         sql = "SELECT * FROM projects"
         if scope == "active":
             sql += " WHERE archived_at IS NULL"
@@ -85,7 +124,17 @@ def list_projects(scope: str) -> list[dict]:
 
 
 def update_project(project_id: int, name: str, description: str, base_url: str) -> None:
-    """更新项目的当前可编辑字段。"""
+    """更新项目的当前可编辑字段。
+
+    Args:
+        project_id: 项目 ID。
+        name: 领域对象的显示名称。
+        description: 领域对象的补充说明。
+        base_url: 项目对应的网站基础地址。
+
+    Returns:
+        无返回值。
+    """
     database.write(lambda conn: conn.execute(
         "UPDATE projects SET name=?,description=?,base_url=? WHERE id=?",
         (name, description, base_url, project_id),
@@ -93,9 +142,24 @@ def update_project(project_id: int, name: str, description: str, base_url: str) 
 
 
 def has_active_runs(project_id: int, test_case_id: Optional[int] = None) -> bool:
-    """检查项目或指定测试是否仍有排队、执行中的记录。"""
+    """检查项目或指定测试是否仍有排队、执行中的记录。
+
+    Args:
+        project_id: 项目 ID。
+        test_case_id: 测试用例 ID。
+
+    Returns:
+        条件成立时返回 `True`，否则返回 `False`。
+    """
     def _query(conn):
-        """只探测首条活动执行，避免无意义的全量计数。"""
+        """只探测首条活动执行，避免无意义的全量计数。
+
+        Args:
+            conn: 当前 SQLite 数据库连接。
+
+        Returns:
+            供外层持久化操作继续处理的查询或写入结果。
+        """
         sql = (
             "SELECT 1 FROM runs r JOIN test_cases tc ON tc.id=r.test_case_id "
             "WHERE tc.project_id=? AND r.status IN ('queued','running')"
@@ -109,7 +173,15 @@ def has_active_runs(project_id: int, test_case_id: Optional[int] = None) -> bool
 
 
 def set_project_archived(project_id: int, archived_at: Optional[str]) -> None:
-    """设置或清除项目归档时间。"""
+    """设置或清除项目归档时间。
+
+    Args:
+        project_id: 项目 ID。
+        archived_at: 归档时间；为空表示恢复为活动状态。
+
+    Returns:
+        无返回值。
+    """
     database.write(lambda conn: conn.execute(
         "UPDATE projects SET archived_at=? WHERE id=?", (archived_at, project_id)
     ))
@@ -118,9 +190,24 @@ def set_project_archived(project_id: int, archived_at: Optional[str]) -> None:
 # ── 测试定义与版本 ──────────────────────────────────
 
 def list_test_cases(project_id: Optional[int], scope: str) -> list[dict]:
-    """按项目和归档范围读取测试定义摘要。"""
+    """按项目和归档范围读取测试定义摘要。
+
+    Args:
+        project_id: 项目 ID。
+        scope: 查询使用的归档范围。
+
+    Returns:
+        处理得到的结构化数据列表。
+    """
     def _query(conn):
-        """动态拼装可选过滤条件并执行列表查询。"""
+        """动态拼装可选过滤条件并执行列表查询。
+
+        Args:
+            conn: 当前 SQLite 数据库连接。
+
+        Returns:
+            供外层持久化操作继续处理的查询或写入结果。
+        """
         sql = (
             "SELECT tc.id,tc.project_id,tc.name,tc.start_url,tc.goal,tc.max_steps,"
             "tc.timeout,tc.revision,tc.archived_at,p.name AS project_name,p.base_url "
@@ -142,9 +229,24 @@ def list_test_cases(project_id: Optional[int], scope: str) -> list[dict]:
 
 
 def create_test_case(record: dict, created_at: str) -> int:
-    """在一个事务内写入测试定义及其第一个版本。"""
+    """在一个事务内写入测试定义及其第一个版本。
+
+    Args:
+        record: 当前要转换或保存的结构化记录。
+        created_at: 记录创建时间。
+
+    Returns:
+        处理得到的整数。
+    """
     def _write(conn):
-        """共享事务，避免定义成功但版本记录缺失。"""
+        """共享事务，避免定义成功但版本记录缺失。
+
+        Args:
+            conn: 当前 SQLite 数据库连接。
+
+        Returns:
+            供外层持久化操作继续处理的查询或写入结果。
+        """
         assertions_json = json.dumps(record["assertions"], ensure_ascii=False)
         row = conn.execute(
             "INSERT INTO test_cases (project_id,name,start_url,goal,assertions_json,max_steps,"
@@ -168,9 +270,23 @@ def create_test_case(record: dict, created_at: str) -> int:
 
 
 def get_test_case(test_case_id: int) -> Optional[dict]:
-    """读取测试定义，并解析校验规则与项目上下文。"""
+    """读取测试定义，并解析校验规则与项目上下文。
+
+    Args:
+        test_case_id: 测试用例 ID。
+
+    Returns:
+        查询到的结构化数据；不存在时返回 `None`。
+    """
     def _query(conn):
-        """关联项目后还原对应用例所需的字典结构。"""
+        """关联项目后还原对应用例所需的字典结构。
+
+        Args:
+            conn: 当前 SQLite 数据库连接。
+
+        Returns:
+            供外层持久化操作继续处理的查询或写入结果。
+        """
         row = conn.execute(
             "SELECT tc.*,p.base_url,p.name AS project_name,"
             "p.archived_at AS project_archived_at FROM test_cases tc "
@@ -186,9 +302,25 @@ def get_test_case(test_case_id: int) -> Optional[dict]:
 
 
 def update_test_case(test_case_id: int, record: dict, updated_at: str) -> None:
-    """在一个事务内更新测试并追加版本快照。"""
+    """在一个事务内更新测试并追加版本快照。
+
+    Args:
+        test_case_id: 测试用例 ID。
+        record: 当前要转换或保存的结构化记录。
+        updated_at: 记录更新时间。
+
+    Returns:
+        无返回值。
+    """
     def _write(conn):
-        """保证当前版本号和历史版本记录同步增长。"""
+        """保证当前版本号和历史版本记录同步增长。
+
+        Args:
+            conn: 当前 SQLite 数据库连接。
+
+        Returns:
+            供外层持久化操作继续处理的查询或写入结果。
+        """
         assertions_json = json.dumps(record["assertions"], ensure_ascii=False)
         conn.execute(
             "UPDATE test_cases SET name=?,start_url=?,goal=?,assertions_json=?,max_steps=?,"
@@ -213,16 +345,38 @@ def update_test_case(test_case_id: int, record: dict, updated_at: str) -> None:
 
 
 def set_test_case_archived(test_case_id: int, archived_at: Optional[str]) -> None:
-    """设置或清除测试用例归档时间。"""
+    """设置或清除测试用例归档时间。
+
+    Args:
+        test_case_id: 测试用例 ID。
+        archived_at: 归档时间；为空表示恢复为活动状态。
+
+    Returns:
+        无返回值。
+    """
     database.write(lambda conn: conn.execute(
         "UPDATE test_cases SET archived_at=? WHERE id=?", (archived_at, test_case_id)
     ))
 
 
 def list_revisions(test_case_id: int) -> list[dict]:
-    """按版本倒序返回测试用例历史。"""
+    """按版本倒序返回测试用例历史。
+
+    Args:
+        test_case_id: 测试用例 ID。
+
+    Returns:
+        处理得到的结构化数据列表。
+    """
     def _query(conn):
-        """读取并解析所有版本中的确定性校验 JSON。"""
+        """读取并解析所有版本中的确定性校验 JSON。
+
+        Args:
+            conn: 当前 SQLite 数据库连接。
+
+        Returns:
+            供外层持久化操作继续处理的查询或写入结果。
+        """
         result = []
         for row in conn.execute(
             "SELECT id,revision,name,start_url,goal,assertions_json,max_steps,timeout,created_at "
@@ -237,13 +391,28 @@ def list_revisions(test_case_id: int) -> list[dict]:
 
 
 def project_overview(project_id: int, test_scope: str) -> Optional[dict]:
-    """生成项目详情页使用的测试与最近结果投影。"""
+    """生成项目详情页使用的测试与最近结果投影。
+
+    Args:
+        project_id: 项目 ID。
+        test_scope: 测试用例的归档范围。
+
+    Returns:
+        查询到的结构化数据；不存在时返回 `None`。
+    """
     project = get_project(project_id)
     if project is None:
         return None
 
     def _query(conn):
-        """在一次查询中读取测试及其最近执行摘要。"""
+        """在一次查询中读取测试及其最近执行摘要。
+
+        Args:
+            conn: 当前 SQLite 数据库连接。
+
+        Returns:
+            供外层持久化操作继续处理的查询或写入结果。
+        """
         condition = "tc.archived_at IS NULL" if test_scope == "active" else "tc.archived_at IS NOT NULL"
         rows = conn.execute(
             "SELECT tc.id,tc.name,tc.start_url,tc.goal,tc.timeout,tc.max_steps,tc.revision,"

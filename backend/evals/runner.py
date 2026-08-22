@@ -22,7 +22,11 @@ TERMINAL = {"passed", "failed", "review", "error", "cancelled"}
 # ── 评测集与可复现信息 ──────────────────────────────
 
 def evaluation_metadata() -> dict:
-    """记录模型摘要、提示词版本和代码版本，不记录密钥。"""
+    """记录模型摘要、提示词版本和代码版本，不记录密钥。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     prompt_blob = "\n".join((SYSTEM_PROMPT, VISUAL_DECISION_PROMPT, SEMANTIC_JUDGE_PROMPT, VISION_PROMPT))
     try:
         code_version = subprocess.run(
@@ -47,7 +51,11 @@ def evaluation_metadata() -> dict:
 
 
 def load_miniwob_suite() -> list[EvaluationCase]:
-    """从产品测试定义中发现并装配 MiniWoB 评测集。"""
+    """从产品测试定义中发现并装配 MiniWoB 评测集。
+
+    Returns:
+        可直接运行的评测用例列表。
+    """
     cases = []
     for item in catalog.list_test_cases(scope="active"):
         haystack = f"{item.get('project_name', '')} {item.get('base_url', '')}".casefold()
@@ -68,7 +76,14 @@ def load_miniwob_suite() -> list[EvaluationCase]:
 
 
 def ensure_business_suite(base_url: str) -> list[EvaluationCase]:
-    """把本地业务流程同步为可通过真实产品调度运行的测试用例。"""
+    """把本地业务流程同步为可通过真实产品调度运行的测试用例。
+
+    Args:
+        base_url: 项目对应的网站基础地址。
+
+    Returns:
+        可直接运行的评测用例列表。
+    """
     project_name = "Agent Eval · Local"
     project = next(
         (item for item in catalog.list_projects(scope="all") if item["name"] == project_name),
@@ -105,7 +120,15 @@ def ensure_business_suite(base_url: str) -> list[EvaluationCase]:
 
 
 def _oracle(case: EvaluationCase, run: dict) -> tuple[bool, bool | None]:
-    """使用环境奖励或确定性校验给出独立成功信号。"""
+    """使用环境奖励或确定性校验给出独立成功信号。
+
+    Args:
+        case: 当前评测用例。
+        run: 当前运行记录或运行函数。
+
+    Returns:
+        按函数约定排列的结果元组。
+    """
     if case.suite == "miniwob":
         oracle = run.get("oracle") or {}
         if not oracle.get("available"):
@@ -123,13 +146,27 @@ class ProductSuiteRunner:
     """Run cases through the real task scheduler, then score them with external Oracles."""
 
     def __init__(self, *, concurrency: int = 3, poll_interval: float = 1.0, timeout: float = 21600):
-        """配置真实调度器的并发、轮询间隔和整轮超时。"""
+        """配置真实调度器的并发、轮询间隔和整轮超时。
+
+        Args:
+            concurrency: 运行任务允许的并行执行数。
+            poll_interval: 轮询运行结果的时间间隔，单位为秒。
+            timeout: 允许执行的最长时间，单位为秒。
+        """
         self.concurrency = max(1, concurrency)
         self.poll_interval = poll_interval
         self.timeout = timeout
 
     def run(self, cases: list[EvaluationCase], *, repetitions: int = 1):
-        """运行指定轮数并附加基线验收结果。"""
+        """运行指定轮数并附加基线验收结果。
+
+        Args:
+            cases: 待评测或待执行的测试用例集合。
+            repetitions: 评测集重复运行次数。
+
+        Returns:
+            包含本轮记录和基线验收结果的评测报告。
+        """
         baseline = capture_current_baseline(cases)
         records: list[EvaluationRecord] = []
         for repetition in range(1, repetitions + 1):
@@ -139,7 +176,15 @@ class ProductSuiteRunner:
         return report
 
     def _run_repetition(self, cases: list[EvaluationCase], repetition: int) -> list[EvaluationRecord]:
-        """按项目创建真实运行任务，等待终态后用 Oracle 评分。"""
+        """按项目创建真实运行任务，等待终态后用 Oracle 评分。
+
+        Args:
+            cases: 待评测或待执行的测试用例集合。
+            repetition: 当前重复运行序号。
+
+        Returns:
+            本轮产生的评测记录列表。
+        """
         grouped = defaultdict(list)
         for case in cases:
             if case.test_case_id is None:

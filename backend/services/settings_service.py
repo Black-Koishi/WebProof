@@ -24,12 +24,23 @@ _verified_configs: dict[str, str] = {}
 # ── 配置来源与展示 ──────────────────────────────────
 
 def _now() -> str:
-    """返回配置测试与更新时间使用的本地时间。"""
+    """返回配置测试与更新时间使用的本地时间。
+
+    Returns:
+        处理得到的文本。
+    """
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _env_config(kind: str) -> dict:
-    """读取环境变量中的兼容配置。"""
+    """读取环境变量中的兼容配置。
+
+    Args:
+        kind: 配置、校验或模型能力的类型。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     prefix = "LLM" if kind == "agent" else "VISION"
     base_url = os.getenv(f"{prefix}_BASE_URL", "")
     return {
@@ -47,7 +58,14 @@ def _env_config(kind: str) -> dict:
 
 
 def _db_config(kind: str) -> Optional[dict]:
-    """读取数据库配置，并标记其来源。"""
+    """读取数据库配置，并标记其来源。
+
+    Args:
+        kind: 配置、校验或模型能力的类型。
+
+    Returns:
+        查询到的结构化数据；不存在时返回 `None`。
+    """
     out = settings_store.get_model_setting(kind)
     if out is None:
         return None
@@ -57,14 +75,28 @@ def _db_config(kind: str) -> Optional[dict]:
 
 
 def get_effective_config(kind: str) -> dict:
-    """返回运行时配置（含密钥，仅供后端内部使用）。"""
+    """返回运行时配置（含密钥，仅供后端内部使用）。
+
+    Args:
+        kind: 配置、校验或模型能力的类型。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     if kind not in KINDS:
         raise ValueError(f"unknown model kind: {kind}")
     return _db_config(kind) or _env_config(kind)
 
 
 def _public_config(config: dict) -> dict:
-    """删除完整密钥，只保留是否配置和尾号提示。"""
+    """删除完整密钥，只保留是否配置和尾号提示。
+
+    Args:
+        config: 模型或执行配置。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     key = config.get("api_key") or ""
     return {
         "kind": config["kind"],
@@ -82,7 +114,11 @@ def _public_config(config: dict) -> dict:
 
 
 def list_public_settings() -> dict:
-    """返回设置页展示所需的两套脱敏配置。"""
+    """返回设置页展示所需的两套脱敏配置。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     return {
         "agent": _public_config(get_effective_config("agent")),
         "vision": _public_config(get_effective_config("vision")),
@@ -90,14 +126,30 @@ def list_public_settings() -> dict:
 
 
 def is_agent_configured() -> bool:
-    """判断执行测试所需的 Agent 模型是否完整可用。"""
+    """判断执行测试所需的 Agent 模型是否完整可用。
+
+    Returns:
+        条件成立时返回 `True`，否则返回 `False`。
+    """
     cfg = get_effective_config("agent")
     return bool(cfg.get("enabled") and cfg.get("model_name") and cfg.get("api_key"))
 
 
 def _digest(kind: str, enabled: bool, model_name: str, base_url: str, api_key: str,
             protocol: str = "openai") -> str:
-    """生成候选配置指纹，用于确认保存前是否已测试。"""
+    """生成候选配置指纹，用于确认保存前是否已测试。
+
+    Args:
+        kind: 配置、校验或模型能力的类型。
+        enabled: 是否启用该模型能力。
+        model_name: 模型服务中的模型名称。
+        base_url: 模型服务的 API 基础地址。
+        api_key: 调用模型服务使用的密钥。
+        protocol: 模型服务采用的接口协议。
+
+    Returns:
+        处理得到的文本。
+    """
     raw = json.dumps([kind, enabled, model_name.strip(), base_url.strip(), api_key, protocol],
                      ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -105,7 +157,19 @@ def _digest(kind: str, enabled: bool, model_name: str, base_url: str, api_key: s
 
 def _merge_candidate(kind: str, enabled: bool, model_name: str, base_url: str,
                      api_key: str = "", protocol: str = "openai") -> dict:
-    """合并候选值与原密钥，空密钥表示继续保留原值。"""
+    """合并候选值与原密钥，空密钥表示继续保留原值。
+
+    Args:
+        kind: 配置、校验或模型能力的类型。
+        enabled: 是否启用该模型能力。
+        model_name: 模型服务中的模型名称。
+        base_url: 模型服务的 API 基础地址。
+        api_key: 调用模型服务使用的密钥。
+        protocol: 模型服务采用的接口协议。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     current = get_effective_config(kind)
     return {
         "kind": kind,
@@ -118,7 +182,14 @@ def _merge_candidate(kind: str, enabled: bool, model_name: str, base_url: str,
 
 
 def _friendly_error(exc: Exception) -> str:
-    """把常见供应商异常转换为设置页可理解的提示。"""
+    """把常见供应商异常转换为设置页可理解的提示。
+
+    Args:
+        exc: 当前捕获到的异常。
+
+    Returns:
+        处理得到的文本。
+    """
     text = str(exc)
     low = text.lower()
     if "401" in text or "unauthorized" in low or "invalid api key" in low:
@@ -135,7 +206,14 @@ def _friendly_error(exc: Exception) -> str:
 
 
 def _is_anthropic(base_url: str) -> bool:
-    """按 base_url 判断是否为 Anthropic 原生接口（/v1/messages 格式，非 OpenAI 兼容）。"""
+    """按 base_url 判断是否为 Anthropic 原生接口（/v1/messages 格式，非 OpenAI 兼容）。
+
+    Args:
+        base_url: 模型服务的 API 基础地址。
+
+    Returns:
+        条件成立时返回 `True`，否则返回 `False`。
+    """
     url = (base_url or "").casefold()
     return "anthropic.com" in url or "anthropic" in url
 
@@ -149,6 +227,18 @@ def build_client(kind: str, *, protocol: str = "openai", model_name: str, base_u
 
     protocol 缺失/非法时按 base_url 是否含 anthropic 兜底推断（兼容旧数据）。
     设置页显式选择「Anthropic 类」即可支持任何走 /v1/messages 格式的第三方接口。
+
+    Args:
+        kind: 配置、校验或模型能力的类型。
+        protocol: 模型服务采用的接口协议。
+        model_name: 模型服务中的模型名称。
+        base_url: 模型服务的 API 基础地址。
+        api_key: 调用模型服务使用的密钥。
+        request_timeout: 单次模型请求的超时时间。
+        max_retries: 瞬态模型错误的最大重试次数。
+
+    Returns:
+        按模型协议和连接参数创建的客户端。
     """
     base_url = (base_url or "").strip()
     if protocol not in ("openai", "anthropic"):
@@ -173,7 +263,19 @@ def build_client(kind: str, *, protocol: str = "openai", model_name: str, base_u
 
 def test_connection(kind: str, *, enabled: bool, model_name: str, base_url: str,
                     api_key: str = "", protocol: str = "openai") -> dict:
-    """测试候选配置；成功配置只在本进程中登记，供紧接着的保存请求核验。"""
+    """测试候选配置；成功配置只在本进程中登记，供紧接着的保存请求核验。
+
+    Args:
+        kind: 配置、校验或模型能力的类型。
+        enabled: 是否启用该模型能力。
+        model_name: 模型服务中的模型名称。
+        base_url: 模型服务的 API 基础地址。
+        api_key: 调用模型服务使用的密钥。
+        protocol: 模型服务采用的接口协议。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     if kind not in KINDS:
         raise ValueError(f"unknown model kind: {kind}")
     candidate = _merge_candidate(kind, enabled, model_name, base_url, api_key, protocol)
@@ -208,7 +310,19 @@ def test_connection(kind: str, *, enabled: bool, model_name: str, base_url: str,
 
 def save_setting(kind: str, *, enabled: bool, model_name: str, base_url: str,
                  api_key: str = "", protocol: str = "openai") -> dict:
-    """校验并保存模型配置，保留最近一次连接测试状态。"""
+    """校验并保存模型配置，保留最近一次连接测试状态。
+
+    Args:
+        kind: 配置、校验或模型能力的类型。
+        enabled: 是否启用该模型能力。
+        model_name: 模型服务中的模型名称。
+        base_url: 模型服务的 API 基础地址。
+        api_key: 调用模型服务使用的密钥。
+        protocol: 模型服务采用的接口协议。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     if kind not in KINDS:
         raise ValueError(f"unknown model kind: {kind}")
     candidate = _merge_candidate(kind, enabled, model_name, base_url, api_key, protocol)

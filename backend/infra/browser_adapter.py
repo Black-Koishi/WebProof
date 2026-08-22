@@ -13,7 +13,12 @@ class BrowserAdapter:
     """对浏览器的统一封装：observe / 动作 / 确定性断言。"""
 
     def __init__(self, headless: bool = True, base_url: str = "http://localhost:8000"):
-        """初始化 Playwright：注入枚举脚本、挂弹窗/新标签处理。"""
+        """初始化 Playwright：注入枚举脚本、挂弹窗/新标签处理。
+
+        Args:
+            headless: 是否使用无界面浏览器运行。
+            base_url: 项目对应的网站基础地址。
+        """
         self.base_url = base_url
         self._pw = sync_playwright().start()
         self._browser = self._pw.chromium.launch(headless=headless)
@@ -30,7 +35,14 @@ class BrowserAdapter:
         self._context.on("page", self._on_new_page)
 
     def _on_dialog(self, dialog) -> None:
-        """弹窗处理器：按策略接受/取消，记录到 pending_dialogs。"""
+        """弹窗处理器：按策略接受/取消，记录到 pending_dialogs。
+
+        Args:
+            dialog: 浏览器弹窗对象。
+
+        Returns:
+            无返回值。
+        """
         try:
             msg = str(dialog.message)
         except Exception:
@@ -53,11 +65,25 @@ class BrowserAdapter:
         self.pending_dialogs.append({"type": dialog.type, "message": msg, "handled": handled})
 
     def set_dialog_policy(self, policy: str) -> None:
-        """为下一次弹窗设置响应策略（accept/dismiss），一次性生效。"""
+        """为下一次弹窗设置响应策略（accept/dismiss），一次性生效。
+
+        Args:
+            policy: 浏览器弹窗的处理策略。
+
+        Returns:
+            无返回值。
+        """
         self._dialog_policy = policy
 
     def _on_new_page(self, page) -> None:
-        """新标签页创建 → 自动跟随（Agent 不再对着旧页空转）。"""
+        """新标签页创建 → 自动跟随（Agent 不再对着旧页空转）。
+
+        Args:
+            page: 从 1 开始的页码。
+
+        Returns:
+            无返回值。
+        """
         self.page = page
         page.on("dialog", self._on_dialog)
 
@@ -66,10 +92,13 @@ class BrowserAdapter:
         """枚举全部 frame 的交互元素，返回 PageSnapshot（index 只对本次有效）。
 
         - 多 frame（iframe）：遍历 page.frames 逐 frame 枚举，index 全局连续，
-          元素带 frame_id；frame 映射存 self._element_frames 供执行层定位。
+        元素带 frame_id；frame 映射存 self._element_frames 供执行层定位。
         - body_text：合并各 frame 正文（语义评估器依据）。
         - dialogs：自上次观察以来的弹窗（消耗性，读取后清空）。
         - page_info：页面概览（元素总数/滚动位置/上下还有几屏）。
+
+        Returns:
+            最新的结构化页面快照。
         """
         all_elements: list[dict] = []
         frame_map: dict[int, tuple] = {}  # 全局 index → (frame, frame 内局部 index)
@@ -140,7 +169,14 @@ class BrowserAdapter:
         )
 
     def _frame_for(self, element_id: int):
-        """按全局 index 找 (frame, frame 内局部 index)；瞬态映射，仅本次快照有效。"""
+        """按全局 index 找 (frame, frame 内局部 index)；瞬态映射，仅本次快照有效。
+
+        Args:
+            element_id: 页面快照中的元素编号。
+
+        Returns:
+            元素所属 Frame 与其在该 Frame 中的局部编号。
+        """
         entry = self._element_frames.get(element_id)
         if entry is None:
             raise KeyError(f"element {element_id} not found in current page")
@@ -153,6 +189,13 @@ class BrowserAdapter:
         - url 以 / 开头：拼 base_url 域名根
         - url 无协议无前导斜杠：拼 base_url 目录
         - 完整 URL（http/https/file）：原样返回
+
+        Args:
+            base_url: 项目对应的网站基础地址。
+            url: 要访问或记录的页面地址。
+
+        Returns:
+            处理得到的文本。
         """
         if url.startswith("/"):
             return base_url.rstrip("/") + url
@@ -161,7 +204,14 @@ class BrowserAdapter:
         return base_url.rstrip("/") + "/" + url
 
     def navigate(self, url: str) -> None:
-        """导航到 URL。相对路径拼 base_url（见 _join_url 归一化规则）。"""
+        """导航到 URL。相对路径拼 base_url（见 _join_url 归一化规则）。
+
+        Args:
+            url: 要访问或记录的页面地址。
+
+        Returns:
+            无返回值。
+        """
         self.page.goto(self._join_url(self.base_url, url), wait_until="load", timeout=15000)
 
     def click(self, element_id: int) -> None:
@@ -169,6 +219,12 @@ class BrowserAdapter:
 
         与 dblclick/right_click 一致：SVG 元素（如 <text>）没有 el.click() 方法，
         JS 调用会崩溃；真实坐标点击对任何可见元素都有效，也更接近真实用户交互。
+
+        Args:
+            element_id: 页面快照中的元素编号。
+
+        Returns:
+            无返回值。
         """
         frame, local_id = self._frame_for(element_id)
         box = frame.evaluate("""(id) => {
@@ -183,7 +239,15 @@ class BrowserAdapter:
         self._settle()
 
     def click_at(self, x: float, y: float) -> None:
-        """Click normalized viewport coordinates from the current observation."""
+        """Click normalized viewport coordinates from the current observation.
+
+        Args:
+            x: 视口内归一化横坐标。
+            y: 视口内归一化纵坐标。
+
+        Returns:
+            无返回值。
+        """
         viewport = self.page.evaluate("() => ({width: window.innerWidth, height: window.innerHeight})")
         self.page.mouse.click(x * viewport["width"], y * viewport["height"])
         self._settle()
@@ -193,6 +257,13 @@ class BrowserAdapter:
 
         替换语义：先全选（Ctrl+A）再输入——向已有内容的输入框填新值
         （编辑 Todo、改数量、改昵称）时替换原有文本，避免追加拼接。
+
+        Args:
+            element_id: 页面快照中的元素编号。
+            text: 要输入、匹配或解析的文本。
+
+        Returns:
+            无返回值。
         """
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(id) => {
@@ -213,6 +284,13 @@ class BrowserAdapter:
         与和弦（"Control+a"）。element_id 非空时先聚焦该元素（如方向键调整 range）。
 
         keydown/keyup 为真实事件，触发框架监听。
+
+        Args:
+            key: 需要读取或更新的字段键。
+            element_id: 页面快照中的元素编号。
+
+        Returns:
+            无返回值。
         """
         if element_id is not None:
             frame, local_id = self._frame_for(element_id)
@@ -233,6 +311,12 @@ class BrowserAdapter:
         """悬停元素：真实鼠标移动到元素中心（触发 CSS :hover，显示悬停才出现的控件）。
 
         不可见元素（0×0）无法悬停 → 抛错，让 Agent 重新观察换可见目标。
+
+        Args:
+            element_id: 页面快照中的元素编号。
+
+        Returns:
+            无返回值。
         """
         frame, local_id = self._frame_for(element_id)
         box = frame.evaluate("""(id) => {
@@ -246,7 +330,14 @@ class BrowserAdapter:
         self.page.mouse.move(box["x"], box["y"])
 
     def dblclick(self, element_id: int) -> None:
-        """双击元素（真实鼠标双击，触发 dblclick 事件：进入编辑模式等）。"""
+        """双击元素（真实鼠标双击，触发 dblclick 事件：进入编辑模式等）。
+
+        Args:
+            element_id: 页面快照中的元素编号。
+
+        Returns:
+            无返回值。
+        """
         frame, local_id = self._frame_for(element_id)
         box = frame.evaluate("""(id) => {
             const els = window.__agentCollect('__SEL__');
@@ -260,7 +351,15 @@ class BrowserAdapter:
 
     def upload(self, element_id: int, content: str = "") -> None:
         """文件上传：以 buffer 方式 set_input_files 到 <input type=file>
-        （真实文件选择，触发 change 事件；无临时文件，无删除时序问题）。"""
+        （真实文件选择，触发 change 事件；无临时文件，无删除时序问题）。
+
+        Args:
+            element_id: 页面快照中的元素编号。
+            content: 需要解析或发送的原始内容。
+
+        Returns:
+            无返回值。
+        """
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(id) => {
             const els = window.__agentCollect('__SEL__');
@@ -285,6 +384,13 @@ class BrowserAdapter:
         """选中原生 <select> 的选项（value 或可见文本，原生控件确定性操作）。
 
         自定义下拉（combobox/listbox）不走这里——那是普通 click 流程。
+
+        Args:
+            element_id: 页面快照中的元素编号。
+            value: 需要校验、转换或保存的值。
+
+        Returns:
+            无返回值。
         """
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(args) => {
@@ -303,7 +409,14 @@ class BrowserAdapter:
         }""".replace("__SEL__", _SEL), {"id": local_id, "value": value})
 
     def right_click(self, element_id: int) -> None:
-        """右键点击：真实右键（触发 contextmenu 事件，右键菜单/自定义右键热区）。"""
+        """右键点击：真实右键（触发 contextmenu 事件，右键菜单/自定义右键热区）。
+
+        Args:
+            element_id: 页面快照中的元素编号。
+
+        Returns:
+            无返回值。
+        """
         frame, local_id = self._frame_for(element_id)
         box = frame.evaluate("""(id) => {
             const els = window.__agentCollect('__SEL__');
@@ -318,9 +431,24 @@ class BrowserAdapter:
 
     def drag(self, source_id: int, target_id: int) -> None:
         """拖拽：真实鼠标序列（mousedown → 分步 move → mouseup），
-        触发浏览器原生 drag 事件与 jQuery UI 类鼠标拖拽。"""
+        触发浏览器原生 drag 事件与 jQuery UI 类鼠标拖拽。
+
+        Args:
+            source_id: 拖拽起点元素编号。
+            target_id: 拖拽终点元素编号。
+
+        Returns:
+            无返回值。
+        """
         def center(element_id):
-            """取元素中心坐标（供拖拽起止点使用）。"""
+            """取元素中心坐标（供拖拽起止点使用）。
+
+            Args:
+                element_id: 页面快照中的元素编号。
+
+            Returns:
+                元素中心点的页面坐标。
+            """
             frame, local_id = self._frame_for(element_id)
             return frame.evaluate("""(id) => {
                 const els = window.__agentCollect('__SEL__');
@@ -344,7 +472,14 @@ class BrowserAdapter:
         self._settle()
 
     def drag_path(self, points: list[dict]) -> None:
-        """Drag through a bounded normalized path emitted for one observation."""
+        """Drag through a bounded normalized path emitted for one observation.
+
+        Args:
+            points: 拖拽路径中的归一化坐标点。
+
+        Returns:
+            无返回值。
+        """
         viewport = self.page.evaluate("() => ({width: window.innerWidth, height: window.innerHeight})")
         pixels = [
             (point["x"] * viewport["width"], point["y"] * viewport["height"])
@@ -358,7 +493,14 @@ class BrowserAdapter:
         self._settle()
 
     def scroll(self, direction: str = "down") -> None:
-        """滚动：down/up（垂直 600px）或 left/right（水平 600px，宽表格/横排内容）。"""
+        """滚动：down/up（垂直 600px）或 left/right（水平 600px，宽表格/横排内容）。
+
+        Args:
+            direction: 页面滚动方向。
+
+        Returns:
+            无返回值。
+        """
         amount = 600
         if direction == "up":
             self.page.evaluate("() => window.scrollBy(0, -600)")
@@ -382,21 +524,43 @@ class BrowserAdapter:
             pass
 
     def wait(self, ms: int = 500) -> None:
-        """等待页面/元素稳定（如异步渲染）。"""
+        """等待页面/元素稳定（如异步渲染）。
+
+        Args:
+            ms: 等待时间，单位为毫秒。
+
+        Returns:
+            无返回值。
+        """
         self.page.wait_for_timeout(ms)
 
     def screenshot(self, path: str) -> str:
-        """截图保存到指定路径并返回路径。"""
+        """截图保存到指定路径并返回路径。
+
+        Args:
+            path: 数据库、截图或配置文件路径。
+
+        Returns:
+            处理得到的文本。
+        """
         self.page.screenshot(path=path)
         return path
 
     def screenshot_base64(self) -> str:
-        """当前页面截图为 base64 PNG（供视觉裁决层）。"""
+        """当前页面截图为 base64 PNG（供视觉裁决层）。
+
+        Returns:
+            处理得到的文本。
+        """
         import base64
         return base64.b64encode(self.page.screenshot(type="png")).decode()
 
     def annotated_screenshot_base64(self) -> str:
-        """Screenshot with transient element numbers for the visual planner."""
+        """Screenshot with transient element numbers for the visual planner.
+
+        Returns:
+            处理得到的文本。
+        """
         import base64
         self.page.evaluate("""(sel) => {
             document.querySelectorAll('[data-agent-overlay]').forEach(x => x.remove());
@@ -423,11 +587,19 @@ class BrowserAdapter:
             self.page.evaluate("() => document.querySelectorAll('[data-agent-overlay]').forEach(x => x.remove())")
 
     def get_url(self) -> str:
-        """返回当前页面 URL。"""
+        """返回当前页面 URL。
+
+        Returns:
+            处理得到的文本。
+        """
         return self.page.url
 
     def get_benchmark_oracle(self) -> dict:
-        """Read MiniWoB's own completion signal when the environment exposes it."""
+        """Read MiniWoB's own completion signal when the environment exposes it.
+
+        Returns:
+            处理得到的结构化数据。
+        """
         try:
             value = self.page.evaluate("""() => {
                 const hasDone = typeof window.WOB_DONE_GLOBAL !== 'undefined';
@@ -448,6 +620,9 @@ class BrowserAdapter:
 
         不能只调 wait_for_load_state：动作是 evaluate 里的 DOM click，导航尚未开始时
         页面已处于 load 态，该调用会立即返回而等不到新页面（见 d1 诊断）。
+
+        Returns:
+            无返回值。
         """
         prev_url = self.page.url
         try:
@@ -462,11 +637,25 @@ class BrowserAdapter:
 
     # ── 确定性断言（供 Evaluator 使用，不经过 LLM）──
     def assert_url_contains(self, part: str) -> bool:
-        """断言：URL 包含指定片段。"""
+        """断言：URL 包含指定片段。
+
+        Args:
+            part: 当前处理的模型响应片段。
+
+        Returns:
+            条件成立时返回 `True`，否则返回 `False`。
+        """
         return part in self.page.url
 
     def assert_text_visible(self, text: str) -> bool:
-        """断言：指定文本可见（5s 超时）。"""
+        """断言：指定文本可见（5s 超时）。
+
+        Args:
+            text: 要输入、匹配或解析的文本。
+
+        Returns:
+            条件成立时返回 `True`，否则返回 `False`。
+        """
         try:
             self.page.get_by_text(text, exact=False).first.wait_for(state="visible", timeout=5000)
             return True
@@ -477,6 +666,13 @@ class BrowserAdapter:
         """断言元素可见。
 
         新配置使用 CSS selector；保留 role/name 双参数兼容旧调用。
+
+        Args:
+            selector: 用于定位页面元素的 CSS 选择器。
+            name: 领域对象的显示名称。
+
+        Returns:
+            条件成立时返回 `True`，否则返回 `False`。
         """
         try:
             locator = (
@@ -490,7 +686,11 @@ class BrowserAdapter:
             return False
 
     def close(self) -> None:
-        """关闭浏览器并停止 Playwright。"""
+        """关闭浏览器并停止 Playwright。
+
+        Returns:
+            无返回值。
+        """
         try:
             self._browser.close()
         finally:

@@ -45,7 +45,15 @@ _RUN_TRANSITIONS = {
 
 
 def can_transition_run(current: str | RunStatus, target: str | RunStatus) -> bool:
-    """返回测试执行是否允许从 current 进入 target。"""
+    """返回测试执行是否允许从 current 进入 target。
+
+    Args:
+        current: 当前已经生效的值。
+        target: 期望写入或匹配的目标值。
+
+    Returns:
+        条件成立时返回 `True`，否则返回 `False`。
+    """
     try:
         source = RunStatus(current)
         destination = RunStatus(target)
@@ -55,7 +63,15 @@ def can_transition_run(current: str | RunStatus, target: str | RunStatus) -> boo
 
 
 def aggregate_task_status(statuses: list[str | RunStatus], *, cancelled: bool = False) -> str:
-    """由全部子执行状态确定运行任务状态。"""
+    """由全部子执行状态确定运行任务状态。
+
+    Args:
+        statuses: 允许匹配的状态集合。
+        cancelled: 用于判断运行是否已取消的回调。
+
+    Returns:
+        处理得到的文本。
+    """
     values = [RunStatus(status) for status in statuses]
     if cancelled or any(status == RunStatus.CANCELLED for status in values):
         return TaskStatus.CANCELLED.value
@@ -77,7 +93,14 @@ def aggregate_task_status(statuses: list[str | RunStatus], *, cancelled: bool = 
 
 
 def make_run_snapshot(test_case: dict) -> dict:
-    """冻结测试执行所需的项目和测试定义。"""
+    """冻结测试执行所需的项目和测试定义。
+
+    Args:
+        test_case: 测试用例当前定义。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     return {
         "project_id": test_case.get("project_id"),
         "project_name": test_case.get("project_name", ""),

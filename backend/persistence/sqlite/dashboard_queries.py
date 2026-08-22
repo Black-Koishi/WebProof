@@ -6,11 +6,30 @@ from backend.persistence.sqlite import database, run_queries
 # ── 全局统计 ────────────────────────────────────────
 
 def global_stats() -> dict:
-    """返回项目、测试、任务和执行的全局数量。"""
+    """返回项目、测试、任务和执行的全局数量。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     def _query(conn):
-        """在同一连接内完成轻量聚合。"""
+        """在同一连接内完成轻量聚合。
+
+        Args:
+            conn: 当前 SQLite 数据库连接。
+
+        Returns:
+            供外层持久化操作继续处理的查询或写入结果。
+        """
         def one(sql: str, *params):
-            """读取单值 COUNT 查询结果。"""
+            """读取单值 COUNT 查询结果。
+
+            Args:
+                sql: 要执行的参数化 SQL。
+                params: 绑定到 SQL 占位符的参数。
+
+            Returns:
+                供外层持久化操作继续处理的查询或写入结果。
+            """
             return conn.execute(sql, params).fetchone()[0]
         rows = conn.execute(
             "SELECT status,COUNT(*) n FROM runs WHERE status NOT IN "
@@ -31,9 +50,24 @@ def global_stats() -> dict:
 # ── 工作台时间窗投影 ────────────────────────────────
 
 def dashboard(period: str, cutoff: str) -> dict:
-    """生成指定时间窗的结果、关注项和近期任务。"""
+    """生成指定时间窗的结果、关注项和近期任务。
+
+    Args:
+        period: 工作台统计时间周期。
+        cutoff: 统计或恢复任务使用的时间边界。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     def _counts(conn):
-        """聚合时间窗内正式结果与新建任务数量。"""
+        """聚合时间窗内正式结果与新建任务数量。
+
+        Args:
+            conn: 当前 SQLite 数据库连接。
+
+        Returns:
+            时间窗内的正式结果数量、任务数量和通过率。
+        """
         result_rows = conn.execute(
             "SELECT status,COUNT(*) n FROM runs WHERE finished_at>=? "
             "AND status IN ('passed','failed','review','error') GROUP BY status",

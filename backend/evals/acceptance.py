@@ -24,7 +24,14 @@ class EvaluationBaseline(BaseModel):
 
 
 def capture_current_baseline(cases: list[EvaluationCase]) -> EvaluationBaseline:
-    """从每个 MiniWoB 用例的最近执行捕获回退与成本基线。"""
+    """从每个 MiniWoB 用例的最近执行捕获回退与成本基线。
+
+    Args:
+        cases: 待评测或待执行的测试用例集合。
+
+    Returns:
+        从当前评测报告提取的基线指标。
+    """
     latest = []
     passed = set()
     for case in cases:
@@ -51,7 +58,15 @@ def capture_current_baseline(cases: list[EvaluationCase]) -> EvaluationBaseline:
 
 
 def assess(report: EvaluationReport, baseline: EvaluationBaseline) -> dict:
-    """按效果优先计划中的门槛生成完整验收表。"""
+    """按效果优先计划中的门槛生成完整验收表。
+
+    Args:
+        report: 当前评测报告。
+        baseline: 用于比较的评测基线。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     mini = [item for item in report.records if item.suite == "miniwob"]
     business = [item for item in report.records if item.suite == "business"]
     repetitions = max((item.repetition for item in report.records), default=1)

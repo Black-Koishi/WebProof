@@ -19,7 +19,14 @@ FRONTEND_DIST = ROOT / "frontend" / "dist"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """初始化数据库，并在服务启动时回收异常中断的执行。"""
+    """初始化数据库，并在服务启动时回收异常中断的执行。
+
+    Args:
+        _app: 当前 FastAPI 应用；生命周期钩子不直接使用。
+
+    Returns:
+        供 FastAPI 使用的应用生命周期异步上下文。
+    """
     database.initialize()
     interrupted = run_task_commands.recover_interrupted()
     if interrupted:
@@ -28,7 +35,11 @@ async def lifespan(_app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    """装配并返回完整 FastAPI 应用。"""
+    """装配并返回完整 FastAPI 应用。
+
+    Returns:
+        完成路由、中间件和静态资源装配的 FastAPI 应用。
+    """
     application = FastAPI(title="AI Web QA API", lifespan=lifespan)
     application.add_middleware(
         CORSMiddleware,
@@ -51,7 +62,14 @@ def create_app() -> FastAPI:
 
     @application.get("/{full_path:path}", include_in_schema=False)
     def spa_fallback(full_path: str):
-        """返回静态文件；其他前端路由统一回退到 SPA 入口。"""
+        """返回静态文件；其他前端路由统一回退到 SPA 入口。
+
+        Args:
+            full_path: 前端深链接对应的完整请求路径。
+
+        Returns:
+            匹配路径的静态文件响应或 SPA 入口响应。
+        """
         if full_path:
             file = FRONTEND_DIST / full_path
             if file.is_file():

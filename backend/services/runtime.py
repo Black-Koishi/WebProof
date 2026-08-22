@@ -56,7 +56,22 @@ class QARuntime:
         cancel_check=None,
         on_phase=None,
     ):
-        """初始化运行时：装配 adapter/决策函数/护栏参数/回调，并构建 LangGraph 图。"""
+        """初始化运行时：装配 adapter/决策函数/护栏参数/回调，并构建 LangGraph 图。
+
+        Args:
+            adapter: 浏览器或持久化适配器。
+            decide_fn: 根据页面快照生成下一动作的决策函数。
+            max_steps: 允许执行的最大动作步数。
+            timeout_seconds: 允许执行的最长时间，单位为秒。
+            step_screenshots: 是否为每个动作步骤保存截图。
+            screenshot_dir: 运行截图的保存目录。
+            screenshot_prefix: 运行截图文件名前缀。
+            on_step: 每个执行步骤结束后的回调。
+            vision_evaluator: 可选的独立视觉裁决函数。
+            semantic_evaluator: 独立语义裁决函数。
+            cancel_check: 用于检查运行任务是否已取消的回调。
+            on_phase: 执行阶段发生变化时的回调。
+        """
         self.adapter = adapter
         self.decide_fn = decide_fn
         self.max_steps = max_steps
@@ -96,7 +111,11 @@ class QARuntime:
 
     # ── 图构建（Observe→Decide→Act→Evaluate 循环图）──
     def _build_graph(self) -> StateGraph:
-        """构建 observe→decide→act→evaluate 循环状态图并编译。"""
+        """构建 observe→decide→act→evaluate 循环状态图并编译。
+
+        Returns:
+            编译前的 Agent 状态图。
+        """
         g = StateGraph(AgentState)
         g.add_node("observe", self._observe)
         g.add_node("decide", self._decide)
@@ -123,7 +142,16 @@ class QARuntime:
         assertions: Optional[list[Assertion]] = None,
         start_url: str = "/",
     ) -> AgentState:
-        """测试入口：导航到目标页后跑状态机循环，返回最终 AgentState。"""
+        """测试入口：导航到目标页后跑状态机循环，返回最终 AgentState。
+
+        Args:
+            goal: 测试执行需要完成的目标。
+            assertions: 测试结束后执行的确定性校验。
+            start_url: 测试用例的起始相对地址或完整地址。
+
+        Returns:
+            执行结束后的完整 Agent 状态。
+        """
         state = AgentState(goal=goal, assertions=assertions or [])
         self._set_phase("opening")
         try:
@@ -143,7 +171,14 @@ class QARuntime:
 
     # ── 节点：观察（含护栏 → 自动 REVIEW）─────────────
     def _observe(self, state: AgentState) -> dict:
-        """观察节点：护栏检查→枚举页面快照→计算差分/停滞→生成初始锚点。"""
+        """观察节点：护栏检查→枚举页面快照→计算差分/停滞→生成初始锚点。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            处理得到的结构化数据。
+        """
         self._set_phase("observing")
         # 护栏检查：任一触顶 → 无法得出结论 → 自动 REVIEW + 保存现场
         # 注意：LangGraph 1.x 节点内 mutate 不写回，必须显式返回 updates
@@ -168,11 +203,25 @@ class QARuntime:
 
     @staticmethod
     def _fingerprint(snap: PageSnapshot) -> str:
-        """计算页面归一化指纹（URL+元素+正文+弹窗），用于停滞检测。"""
+        """计算页面归一化指纹（URL+元素+正文+弹窗），用于停滞检测。
+
+        Args:
+            snap: 当前页面的结构化观察快照。
+
+        Returns:
+            处理得到的文本。
+        """
         return snapshot_fingerprint(snap)
 
     def _guards(self, state: AgentState):
-        """护栏检查：返回触顶的 (tag, 原因) 列表。"""
+        """护栏检查：返回触顶的 (tag, 原因) 列表。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            已触发的护栏名称与原因列表。
+        """
         hits = []
         if self.cancel_check is not None and self.cancel_check():
             hits.append(("cancelled", "批次已取消，执行中断"))
@@ -189,7 +238,14 @@ class QARuntime:
 
     # ── 节点：决策（语义理解贯穿：更新状态理解与进展）────
     def _decide(self, state: AgentState) -> dict:
-        """决策节点：调 decide_fn 产出下一步 Action，回写语义状态与进展。"""
+        """决策节点：调 decide_fn 产出下一步 Action，回写语义状态与进展。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            处理得到的结构化数据。
+        """
         self._set_phase("deciding")
         act = self.decide_fn(state.page_snapshot, state.goal, state)
         # decide_fn 可能直接 mutate state（如 llm_calls += 1），
@@ -237,7 +293,14 @@ class QARuntime:
 
     # ── 节点：执行（含两层失败恢复，见设计文档 §5）──────
     def _act(self, state: AgentState) -> dict:
-        """执行节点：分发动作到 adapter；失败则回观察重新决策（不盲重试）。"""
+        """执行节点：分发动作到 adapter；失败则回观察重新决策（不盲重试）。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            处理得到的结构化数据。
+        """
         self._set_phase("acting")
         act = state.current_action
         if act is None:
@@ -346,7 +409,15 @@ class QARuntime:
             }
 
     def _describe_element(self, state: AgentState, act: Action) -> str:
-        """失败时的元素上下文：从当前快照找回元素描述（tag + text/placeholder）。"""
+        """失败时的元素上下文：从当前快照找回元素描述（tag + text/placeholder）。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+            act: 最近执行的动作名称。
+
+        Returns:
+            处理得到的文本。
+        """
         if act.element_id is None or state.page_snapshot is None:
             return ""
         for el in state.page_snapshot.elements:
@@ -358,7 +429,15 @@ class QARuntime:
         return f"id={act.element_id}（当前快照中已不存在）"
 
     def _emit_step(self, step: RunStep, state: AgentState) -> None:
-        """每步实时回调（落库 → 前端轮询可见执行过程）。"""
+        """每步实时回调（落库 → 前端轮询可见执行过程）。
+
+        Args:
+            step: 当前执行步骤。
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            无返回值。
+        """
         if self.on_step is not None:
             try:
                 self.on_step(step, state)
@@ -367,7 +446,14 @@ class QARuntime:
 
     # ── 节点：评估（final gate：硬断言否决 + Agent 语义结论）──
     def _evaluate(self, state: AgentState) -> dict:
-        """评估节点：跑 final gate（硬断言否决+语义结论+视觉融合）。"""
+        """评估节点：跑 final gate（硬断言否决+语义结论+视觉融合）。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            处理得到的结构化数据。
+        """
         self._set_phase("verifying")
         self.final_gate.evaluate(state)
         return {
@@ -394,11 +480,25 @@ class QARuntime:
 
     # ── 条件路由 ──────────────────────────────────────
     def _route_after_observe(self, state: AgentState) -> str:
-        """观察后路由：状态非 running 则结束，否则进入决策。"""
+        """观察后路由：状态非 running 则结束，否则进入决策。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            处理得到的文本。
+        """
         return "end" if state.test_status != "running" else "decide"
 
     def _route_after_act(self, state: AgentState) -> str:
-        """执行后路由：finish 进评估，失败回观察，否则继续循环。"""
+        """执行后路由：finish 进评估，失败回观察，否则继续循环。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            处理得到的文本。
+        """
         if state.test_status != "running":
             return "end"
         if state.current_action is not None and state.current_action.action == "finish":
@@ -407,11 +507,28 @@ class QARuntime:
 
     # ── 执行层（动作分发，Playwright 只做确定性执行）──
     def _execute(self, act: Action, state: AgentState, step: RunStep) -> None:
-        """动作分发：把 Action 映射到 adapter 的确定性执行方法。"""
+        """动作分发：把 Action 映射到 adapter 的确定性执行方法。
+
+        Args:
+            act: 最近执行的动作名称。
+            state: 当前测试执行的 Agent 状态。
+            step: 当前执行步骤。
+
+        Returns:
+            无返回值。
+        """
         self.action_executor.execute(act, state, step)
 
     def _save_scene(self, state: AgentState, tag: str) -> None:
-        """护栏触顶或异常时保存现场，截图失败不影响状态收尾。"""
+        """护栏触顶或异常时保存现场，截图失败不影响状态收尾。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+            tag: 目标页面元素的标签名。
+
+        Returns:
+            无返回值。
+        """
         try:
             path = f"screenshots/run_fail_{tag}.png"
             self.adapter.screenshot(path)
@@ -421,12 +538,28 @@ class QARuntime:
 
     @staticmethod
     def _stop(state: AgentState, status: str, reason: str) -> None:
-        """设置运行终态与对应原因。"""
+        """设置运行终态与对应原因。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+            status: 运行状态或查询使用的状态筛选值。
+            reason: 当前状态或判断的原因。
+
+        Returns:
+            无返回值。
+        """
         state.test_status = status
         state.fail_reason = reason
 
     def _set_phase(self, phase: str) -> None:
-        """向持久化层报告运行阶段；阶段上报失败不得打断测试。"""
+        """向持久化层报告运行阶段；阶段上报失败不得打断测试。
+
+        Args:
+            phase: 测试执行当前阶段。
+
+        Returns:
+            无返回值。
+        """
         if self.on_phase is not None:
             try:
                 self.on_phase(phase)

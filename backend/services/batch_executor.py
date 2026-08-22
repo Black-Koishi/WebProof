@@ -11,7 +11,11 @@ from backend.services import run_executor
 # ── 调度上下文 ──────────────────────────────────────
 
 def _now() -> str:
-    """返回调度持久化使用的本地时间字符串。"""
+    """返回调度持久化使用的本地时间字符串。
+
+    Returns:
+        处理得到的文本。
+    """
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -19,7 +23,13 @@ class BatchContext:
     """单个运行任务的进程内调度上下文。"""
 
     def __init__(self, batch_id: int, run_items: list[tuple[int, dict]], concurrency: int):
-        """保存任务、待执行项、并发限制和共享取消信号。"""
+        """保存任务、待执行项、并发限制和共享取消信号。
+
+        Args:
+            batch_id: 运行任务的历史数字 ID。
+            run_items: 创建运行任务使用的子执行数据。
+            concurrency: 运行任务允许的并行执行数。
+        """
         self.batch_id = batch_id
         self.run_items = run_items
         self.concurrency = max(1, concurrency)
@@ -32,7 +42,16 @@ _lock = threading.Lock()
 # ── 任务调度命令 ────────────────────────────────────
 
 def start_batch(batch_id: int, run_items: list[tuple[int, dict]], concurrency: int) -> None:
-    """启动已经预建子 run 的任务调度线程。"""
+    """启动已经预建子 run 的任务调度线程。
+
+    Args:
+        batch_id: 运行任务的历史数字 ID。
+        run_items: 创建运行任务使用的子执行数据。
+        concurrency: 运行任务允许的并行执行数。
+
+    Returns:
+        无返回值。
+    """
     ctx = BatchContext(batch_id, run_items, concurrency)
     with _lock:
         _batches[batch_id] = ctx
@@ -40,7 +59,14 @@ def start_batch(batch_id: int, run_items: list[tuple[int, dict]], concurrency: i
 
 
 def cancel_batch(batch_id: int) -> bool:
-    """取消任务：完成项保留，queued 立即标取消，running 在下一护栏点退出。"""
+    """取消任务：完成项保留，queued 立即标取消，running 在下一护栏点退出。
+
+    Args:
+        batch_id: 运行任务的历史数字 ID。
+
+    Returns:
+        条件成立时返回 `True`，否则返回 `False`。
+    """
     with _lock:
         ctx = _batches.get(batch_id)
     if ctx is None:
@@ -52,12 +78,27 @@ def cancel_batch(batch_id: int) -> bool:
 
 
 def _run_batch(ctx: BatchContext) -> None:
-    """信号量控制并发；每个子 run 使用任务创建时已经冻结的配置。"""
+    """信号量控制并发；每个子 run 使用任务创建时已经冻结的配置。
+
+    Args:
+        ctx: 当前 LangGraph 节点上下文。
+
+    Returns:
+        无返回值。
+    """
     sem = threading.Semaphore(ctx.concurrency)
     threads: list[threading.Thread] = []
 
     def worker(run_id: int, tc: dict) -> None:
-        """执行单个子项，并确保异常时也归还并发许可。"""
+        """执行单个子项，并确保异常时也归还并发许可。
+
+        Args:
+            run_id: 测试执行 ID。
+            tc: 当前测试用例数据。
+
+        Returns:
+            无返回值。
+        """
         try:
             if not ctx.cancel_event.is_set():
                 run_executor.execute_run(run_id, tc, cancel_event=ctx.cancel_event)
@@ -84,17 +125,39 @@ def _run_batch(ctx: BatchContext) -> None:
 
 
 def aggregate_status(statuses: list[str], cancelled: bool = False) -> str:
-    """把子执行状态聚合为运行任务状态。"""
+    """把子执行状态聚合为运行任务状态。
+
+    Args:
+        statuses: 允许匹配的状态集合。
+        cancelled: 用于判断运行是否已取消的回调。
+
+    Returns:
+        处理得到的文本。
+    """
     return aggregate_task_status(statuses, cancelled=cancelled)
 
 
 def recompute_batch_status(batch_id: int) -> str:
-    """人工复核后重新计算任务状态。"""
+    """人工复核后重新计算任务状态。
+
+    Args:
+        batch_id: 运行任务的历史数字 ID。
+
+    Returns:
+        处理得到的文本。
+    """
     return run_store.recompute_task_status(batch_id, _now())
 
 
 def _finalize_batch(ctx: BatchContext) -> None:
-    """等待所有已派发线程收尾后写最终任务状态。"""
+    """等待所有已派发线程收尾后写最终任务状态。
+
+    Args:
+        ctx: 当前 LangGraph 节点上下文。
+
+    Returns:
+        无返回值。
+    """
     run_store.finalize_task(
         ctx.batch_id, cancelled=ctx.cancel_event.is_set(), finished_at=_now(),
     )

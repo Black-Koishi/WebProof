@@ -13,7 +13,11 @@ MAX_CONCURRENCY = 20
 # ── 主机资源探测 ────────────────────────────────────
 
 def _available_memory_mb() -> Optional[int]:
-    """跨平台读取可用物理内存；系统不支持时返回 None。"""
+    """跨平台读取可用物理内存；系统不支持时返回 None。
+
+    Returns:
+        处理结果；没有可用结果时返回 `None`。
+    """
     try:
         if sys.platform == "win32":
             class _MemoryStatus(ctypes.Structure):
@@ -39,7 +43,11 @@ def _available_memory_mb() -> Optional[int]:
 
 
 def get_system_capacity() -> dict:
-    """根据可用内存估算当前允许的浏览器并发数。"""
+    """根据可用内存估算当前允许的浏览器并发数。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     available = _available_memory_mb()
     if available is None:
         maximum = MAX_CONCURRENCY

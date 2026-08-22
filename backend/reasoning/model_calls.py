@@ -39,14 +39,26 @@ class StructuredOutputError(ValueError):
     """The provider responded, but one schema-aware repair could not validate it."""
 
     def __init__(self, schema_name: str, detail: str):
-        """保留目标 Schema 和最终修复失败的校验详情。"""
+        """保留目标 Schema 和最终修复失败的校验详情。
+
+        Args:
+            schema_name: 用于诊断信息的输出结构名称。
+            detail: 结构化输出校验失败的详细信息。
+        """
         self.schema_name = schema_name
         self.detail = detail
         super().__init__(f"{schema_name} 结构化输出校验失败：{detail}")
 
 
 def _is_transient(exc: Exception) -> bool:
-    """识别仅允许短暂重试一次的超时、429 和 5xx。"""
+    """识别仅允许短暂重试一次的超时、429 和 5xx。
+
+    Args:
+        exc: 当前捕获到的异常。
+
+    Returns:
+        条件成立时返回 `True`，否则返回 `False`。
+    """
     if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.casefold():
         return True
     status = getattr(exc, "status_code", None)
@@ -61,6 +73,12 @@ def is_transient_model_error(exc: BaseException) -> bool:
     Decision adapters add domain context with ``raise ... from exc``. Walking that
     cause chain keeps timeout/429/5xx recovery reliable without treating auth or
     invalid-request errors as recoverable.
+
+    Args:
+        exc: 当前捕获到的异常。
+
+    Returns:
+        条件成立时返回 `True`，否则返回 `False`。
     """
     current: BaseException | None = exc
     seen: set[int] = set()
@@ -73,7 +91,15 @@ def is_transient_model_error(exc: BaseException) -> bool:
 
 
 def _invoke_with_retry(call: Callable[[], object], sleep_fn: Callable[[float], None]):
-    """瞬态故障短退避后重试一次，其他异常直接抛出。"""
+    """瞬态故障短退避后重试一次，其他异常直接抛出。
+
+    Args:
+        call: 实际发起模型请求的回调。
+        sleep_fn: 重试退避时使用的等待函数。
+
+    Returns:
+        模型请求回调返回的原始结果。
+    """
     try:
         return call()
     except Exception as exc:
@@ -84,13 +110,27 @@ def _invoke_with_retry(call: Callable[[], object], sleep_fn: Callable[[float], N
 
 
 def _usage(raw) -> tuple[int, int]:
-    """兼容读取 LangChain 响应中的输入输出 token。"""
+    """兼容读取 LangChain 响应中的输入输出 token。
+
+    Args:
+        raw: 模型返回的原始内容。
+
+    Returns:
+        按函数约定排列的结果元组。
+    """
     usage = getattr(raw, "usage_metadata", None) or {}
     return int(usage.get("input_tokens", 0) or 0), int(usage.get("output_tokens", 0) or 0)
 
 
 def _parse_json(content: str) -> dict:
-    """解析纯 JSON 或被 Markdown 代码块包裹的 JSON。"""
+    """解析纯 JSON 或被 Markdown 代码块包裹的 JSON。
+
+    Args:
+        content: 需要解析或发送的原始内容。
+
+    Returns:
+        处理得到的结构化数据。
+    """
     value = content.strip()
     if value.startswith("```"):
         lines = value.splitlines()
@@ -101,7 +141,14 @@ def _parse_json(content: str) -> dict:
 
 
 def _raw_output(raw) -> str:
-    """Extract model JSON from content or a tool-call payload for repair diagnostics."""
+    """Extract model JSON from content or a tool-call payload for repair diagnostics.
+
+    Args:
+        raw: 模型返回的原始内容。
+
+    Returns:
+        处理得到的文本。
+    """
     content = getattr(raw, "content", "")
     if isinstance(content, str) and content.strip():
         return content
@@ -120,14 +167,29 @@ def _raw_output(raw) -> str:
 
 
 def _result_parts(result) -> tuple[object, object, Exception | None]:
-    """统一 LangChain include_raw 与直接解析结果两种形态。"""
+    """统一 LangChain include_raw 与直接解析结果两种形态。
+
+    Args:
+        result: 待验证或待转换的处理结果。
+
+    Returns:
+        按函数约定排列的结果元组。
+    """
     if isinstance(result, dict):
         return result.get("raw"), result.get("parsed"), result.get("parsing_error")
     return None, result, None
 
 
 def _validate_result(schema: type[T], result) -> T:
-    """优先使用已解析值，必要时从原始响应重新进行领域校验。"""
+    """优先使用已解析值，必要时从原始响应重新进行领域校验。
+
+    Args:
+        schema: 模型结构化输出必须满足的数据模型。
+        result: 待验证或待转换的处理结果。
+
+    Returns:
+        数据库操作回调返回的原始结果。
+    """
     raw, parsed, parsing_error = _result_parts(result)
     if isinstance(parsed, schema):
         return parsed
@@ -144,12 +206,23 @@ def _validate_result(schema: type[T], result) -> T:
 
 
 def clear_structured_output_cache() -> None:
-    """Forget negotiated structured-output modes (primarily for tests/settings changes)."""
+    """Forget negotiated structured-output modes (primarily for tests/settings changes).
+
+    Returns:
+        无返回值。
+    """
     _structured_output_methods.clear()
 
 
 def _model_key(llm) -> tuple[str, str, str]:
-    """生成结构化输出能力协商的进程内缓存键。"""
+    """生成结构化输出能力协商的进程内缓存键。
+
+    Args:
+        llm: 要调用的语言模型客户端。
+
+    Returns:
+        按函数约定排列的结果元组。
+    """
     return (
         type(llm).__name__,
         str(getattr(llm, "openai_api_base", "") or getattr(llm, "anthropic_api_url", "") or "").rstrip("/"),
@@ -158,7 +231,14 @@ def _model_key(llm) -> tuple[str, str, str]:
 
 
 def _candidate_methods(llm) -> list[str]:
-    """按供应商能力排序结构化输出候选方式。"""
+    """按供应商能力排序结构化输出候选方式。
+
+    Args:
+        llm: 要调用的语言模型客户端。
+
+    Returns:
+        处理得到的结果列表。
+    """
     key = _model_key(llm)
     base_url = key[1].casefold()
     client_kind = key[0].casefold()
@@ -181,7 +261,14 @@ def _candidate_methods(llm) -> list[str]:
 
 
 def _status_code(exc: Exception) -> int | None:
-    """从直接异常或其响应对象中提取 HTTP 状态码。"""
+    """从直接异常或其响应对象中提取 HTTP 状态码。
+
+    Args:
+        exc: 当前捕获到的异常。
+
+    Returns:
+        提取到的 HTTP 状态码；不存在时返回 `None`。
+    """
     status = getattr(exc, "status_code", None)
     if status is None:
         status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -189,7 +276,14 @@ def _status_code(exc: Exception) -> int | None:
 
 
 def _is_mode_unavailable(exc: Exception) -> bool:
-    """Only negotiate on explicit provider capability errors, never auth/input errors."""
+    """Only negotiate on explicit provider capability errors, never auth/input errors.
+
+    Args:
+        exc: 当前捕获到的异常。
+
+    Returns:
+        条件成立时返回 `True`，否则返回 `False`。
+    """
     text = str(exc).casefold()
     if _status_code(exc) not in (None, 400, 404, 422):
         return False
@@ -217,7 +311,16 @@ def _is_mode_unavailable(exc: Exception) -> bool:
 
 
 def _messages_for_method(messages: list, schema: type[T], method: str) -> list:
-    """为 JSON mode 显式追加 Schema 约束，其他模式保持原消息。"""
+    """为 JSON mode 显式追加 Schema 约束，其他模式保持原消息。
+
+    Args:
+        messages: 发送给模型的结构化消息。
+        schema: 模型结构化输出必须满足的数据模型。
+        method: 当前尝试的结构化输出调用方式。
+
+    Returns:
+        处理得到的结果列表。
+    """
     if method != "json_mode":
         return messages
     schema_json = json.dumps(schema.model_json_schema(), ensure_ascii=False)
@@ -234,7 +337,17 @@ def invoke_structured(
     *,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> StructuredResult[T]:
-    """Negotiate structured output, retry transients once, and repair parsing once."""
+    """Negotiate structured output, retry transients once, and repair parsing once.
+
+    Args:
+        llm: 要调用的语言模型客户端。
+        schema: 模型结构化输出必须满足的数据模型。
+        messages: 发送给模型的结构化消息。
+        sleep_fn: 重试退避时使用的等待函数。
+
+    Returns:
+        已通过目标数据模型校验并包含调用指标的结构化结果。
+    """
     started = time.monotonic()
     result = None
     methods = _candidate_methods(llm)

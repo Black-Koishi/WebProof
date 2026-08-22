@@ -18,6 +18,13 @@ def _execution_trace(state: AgentState, max_steps: int = 40) -> str:
 
     只描述客观发生的动作（做什么、附注、页面 URL 变化），
     不含 Agent 的结论性声明（finish 的理由/verdict），保持独立判断。
+
+    Args:
+        state: 当前测试执行的 Agent 状态。
+        max_steps: 允许执行的最大动作步数。
+
+    Returns:
+        处理得到的文本。
     """
     steps = state.action_history
     if not steps:
@@ -54,18 +61,39 @@ class FinalGate:
 
     def __init__(self, adapter, semantic_evaluator, vision_evaluator=None,
                  max_visual_calls: int = 6):
-        """装配浏览器事实源与相互独立的语义、视觉裁决器。"""
+        """装配浏览器事实源与相互独立的语义、视觉裁决器。
+
+        Args:
+            adapter: 浏览器或持久化适配器。
+            semantic_evaluator: 独立语义裁决函数。
+            vision_evaluator: 可选的独立视觉裁决函数。
+            max_visual_calls: 最终裁决允许的视觉调用上限。
+        """
         self.adapter = adapter
         self.semantic_evaluator = semantic_evaluator
         self.vision_evaluator = vision_evaluator
         self.max_visual_calls = max_visual_calls
 
     def evaluate(self, state: AgentState) -> None:
-        """执行最终融合判定并原位更新 Agent 状态。"""
+        """执行最终融合判定并原位更新 Agent 状态。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            无返回值。
+        """
         self._final_gate(state)
 
     def _final_gate(self, state: AgentState) -> None:
-        """final gate：硬断言否决→证据溯源→视觉融合→定最终状态。"""
+        """final gate：硬断言否决→证据溯源→视觉融合→定最终状态。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            无返回值。
+        """
         a = self.adapter
         results: list[tuple] = []
         for asrt in state.assertions:
@@ -109,7 +137,14 @@ class FinalGate:
                 state.llm_calls += 1
                 state.dom_calls += 1
                 def record_agent_telemetry(item):
-                    """累计语义裁决模型的 token 与延迟指标。"""
+                    """累计语义裁决模型的 token 与延迟指标。
+
+                    Args:
+                        item: 当前处理的集合元素。
+
+                    Returns:
+                        无返回值。
+                    """
                     state.input_tokens += int(getattr(item, "input_tokens", 0) or 0)
                     state.output_tokens += int(getattr(item, "output_tokens", 0) or 0)
                     state.model_latency_ms += int(getattr(item, "latency_ms", 0) or 0)
@@ -154,7 +189,14 @@ class FinalGate:
                 state.visual_calls += 1
                 state.llm_calls += 1
                 def record_visual_telemetry(item):
-                    """累计视觉裁决模型的 token 与延迟指标。"""
+                    """累计视觉裁决模型的 token 与延迟指标。
+
+                    Args:
+                        item: 当前处理的集合元素。
+
+                    Returns:
+                        无返回值。
+                    """
                     state.input_tokens += int(getattr(item, "input_tokens", 0) or 0)
                     state.output_tokens += int(getattr(item, "output_tokens", 0) or 0)
                     state.model_latency_ms += int(getattr(item, "latency_ms", 0) or 0)
@@ -272,6 +314,12 @@ class FinalGate:
         """证据溯源核验：引用必须指向真实存在的 Observation 事实。
 
         核验的是 provenance（来源是否存在），不是 claim 的自然语言内容。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            按函数约定排列的结果元组。
         """
         refs = []
         try:
@@ -284,7 +332,15 @@ class FinalGate:
 
     # ── 现场保存（触顶/异常时留证：截图 + 失败原因）────
     def _save_scene(self, state: AgentState, tag: str) -> None:
-        """触顶/异常时保存现场截图留证。"""
+        """触顶/异常时保存现场截图留证。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+            tag: 目标页面元素的标签名。
+
+        Returns:
+            无返回值。
+        """
         try:
             path = f"screenshots/run_fail_{tag}.png"
             self.adapter.screenshot(path)
@@ -294,6 +350,15 @@ class FinalGate:
 
     @staticmethod
     def _stop(state: AgentState, status: str, reason: str) -> None:
-        """设置最终状态与失败原因。"""
+        """设置最终状态与失败原因。
+
+        Args:
+            state: 当前测试执行的 Agent 状态。
+            status: 运行状态或查询使用的状态筛选值。
+            reason: 当前状态或判断的原因。
+
+        Returns:
+            无返回值。
+        """
         state.test_status = status
         state.fail_reason = reason

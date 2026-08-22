@@ -15,12 +15,24 @@ def make_login_rule():
 
     基于快照找元素（text/placeholder 匹配）；若页面已跳走（LLM 已代为完成某步），
     按 URL 判断直接 finish，保证回退路径也能跑通闭环。
+
+    Returns:
+        符合 `DecideFn` 接口的离线规则决策函数。
     """
     phase = {"n": 0}
 
     def find(snap, text_part, tags=None):
         """按文本/占位符匹配目标元素；tags 限定标签类型（避免匹配到 label 等
-        不可聚焦/不可点击的元素）。"""
+        不可聚焦/不可点击的元素）。
+
+        Args:
+            snap: 当前页面的结构化观察快照。
+            text_part: 用于元素文本和占位符的匹配片段。
+            tags: 允许参与判断的页面标签集合。
+
+        Returns:
+            匹配元素的编号；未找到时返回 `None`。
+        """
         for el in snap.elements:
             if tags and el.tag not in tags:
                 continue
@@ -30,7 +42,16 @@ def make_login_rule():
         return None
 
     def decide(snap, goal, state):
-        """登录流程状态机：email → password → signin → finish。"""
+        """登录流程状态机：email → password → signin → finish。
+
+        Args:
+            snap: 当前页面的结构化观察快照。
+            goal: 测试执行需要完成的目标。
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            下一步 Agent 动作；当前无法决策时返回 `None`。
+        """
         n = phase["n"]
         if n == 0:
             idx = find(snap, "email", ("input",)) or find(snap, "Enter your email", ("input",))
@@ -64,11 +85,24 @@ def make_login_rule():
 
 
 def make_cart_rule():
-    """规则 stub（购物车 stretch）：Add to cart → Checkout → Place order → finish。"""
+    """规则 stub（购物车 stretch）：Add to cart → Checkout → Place order → finish。
+
+    Returns:
+        符合 `DecideFn` 接口的离线规则决策函数。
+    """
     phase = {"n": 0}
 
     def find(snap, text_part, tags=None):
-        """按文本/占位符匹配目标元素。"""
+        """按文本/占位符匹配目标元素。
+
+        Args:
+            snap: 当前页面的结构化观察快照。
+            text_part: 用于元素文本和占位符的匹配片段。
+            tags: 允许参与判断的页面标签集合。
+
+        Returns:
+            匹配元素的编号；未找到时返回 `None`。
+        """
         for el in snap.elements:
             if tags and el.tag not in tags:
                 continue
@@ -78,7 +112,16 @@ def make_cart_rule():
         return None
 
     def decide(snap, goal, state):
-        """购物车流程状态机：加购 → 结算 → 下单 → finish。"""
+        """购物车流程状态机：加购 → 结算 → 下单 → finish。
+
+        Args:
+            snap: 当前页面的结构化观察快照。
+            goal: 测试执行需要完成的目标。
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            下一步 Agent 动作；当前无法决策时返回 `None`。
+        """
         n = phase["n"]
         if n == 0:
             idx = find(snap, "Add to cart", ("button",))
@@ -123,6 +166,16 @@ def make_decide(
     use_llm=False：纯规则（不依赖网络）。fault_inject=True：首次决策注入
     「点击不存在的元素 999」，验证 runtime 的「重新观察 + re-plan」恢复。
     rule：规则 stub 决策函数（默认登录规则，可传 make_cart_rule() 等）。
+
+    Args:
+        use_llm: 是否调用真实 Agent 模型。
+        fault_inject: 用于开发验证的故障注入模式。
+        rule: 离线开发验证使用的规则决策器。
+        fallback_rule: 模型不可用时是否允许开发规则回退。
+        browser_adapter: 提供页面操作和截图的浏览器适配器。
+
+    Returns:
+        已经装配模型、规则和故障处理的决策函数。
     """
     rule = rule or make_login_rule()
     faulted = {"done": False}
@@ -147,7 +200,16 @@ def make_decide(
         )
 
     def decide(snap, goal, state):
-        """决策：LLM 优先，失败回退规则 stub（含故障注入）。"""
+        """决策：LLM 优先，失败回退规则 stub（含故障注入）。
+
+        Args:
+            snap: 当前页面的结构化观察快照。
+            goal: 测试执行需要完成的目标。
+            state: 当前测试执行的 Agent 状态。
+
+        Returns:
+            下一步 Agent 动作；当前无法决策时返回 `None`。
+        """
         # 故障注入：对 LLM/规则路径均生效
         if fault_inject and not faulted["done"]:
             faulted["done"] = True

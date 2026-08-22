@@ -8,7 +8,11 @@ from backend.persistence.sqlite import database
 
 
 def main() -> None:
-    """解析 CLI 参数、运行混合评测并保存 JSON 报告。"""
+    """解析 CLI 参数、运行混合评测并保存 JSON 报告。
+
+    Returns:
+        无返回值。
+    """
     parser = argparse.ArgumentParser(description="运行 Agent 混合评测集")
     parser.add_argument("--suite", choices=("miniwob", "business", "mixed"), default="mixed")
     parser.add_argument("--repeat", type=int, default=1)
