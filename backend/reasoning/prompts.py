@@ -68,6 +68,9 @@ SYSTEM_PROMPT = """你是 Web 测试 Agent。根据「测试目标」「当前�
     finish + completion_claim="achieved" + evidence_refs；页面明确无法推进 →
     finish + completion_claim="blocked"；仅当页面证据真实不足（DOM 与截图都无法
     支持结论）时才 completion_claim="uncertain"。
+    当测试目标描述的是网站应具备的某项功能（如“测试是否提供X功能：提供则通过，
+    未提供则失败”）时，确认网站未提供该功能属于“测试期望未达成”，应判定
+    completion_claim="blocked" 并附上证明功能不存在的证据引用，而不是 "achieved"。
     evidence_refs 是结构化证据引用（系统核验真实性，没有有效引用会被判 REVIEW）：
     - 每条引用格式：{"observation_id": 快照中的 observation_id, "source_type": "element"|"url"|"title"|"body", "source_id": 元素 index（仅 element 时必填）, "quote": "正文逐字片段（仅 body 必填）", "claim": "该事实说明什么"}
     - 引用必须来自真实观察（当前或历史快照），禁止编造 observation_id 或不存在的元素。
