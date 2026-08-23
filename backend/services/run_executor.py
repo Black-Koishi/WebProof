@@ -68,6 +68,11 @@ def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = 
             on_step=make_step_persister(run_id),  # 实时落库：轨迹/语义状态逐步可见
             cancel_check=(lambda: cancel_event.is_set()) if cancel_event else None,
             on_phase=make_phase_persister(run_id),
+            trace_metadata={
+                "local_run_id": run_id,
+                "project_id": tc.get("project_id"),
+                "test_revision": tc.get("revision"),
+            },
         )
         state = runtime.run(
             goal=tc["goal"],

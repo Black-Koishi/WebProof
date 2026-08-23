@@ -2,8 +2,9 @@ import unittest
 
 from backend.domain.contracts import EvidenceRef, PageElement, PageSnapshot, PlanStep
 from backend.domain.state import AgentState, RunStep
-from backend.reasoning.evidence import EvidenceLedger
+from backend.reasoning.evidence import EvidenceFact, EvidenceLedger
 from backend.reasoning.judgment import SemanticJudgment, VerdictEngine, VisualJudgment
+from backend.reasoning.llm import _verified_fact_payload
 from backend.services.evaluation import FinalGate, _execution_trace
 
 
@@ -53,6 +54,36 @@ class EvidenceLedgerTest(unittest.TestCase):
         ])
         self.assertTrue(resolved.all_valid)
         self.assertEqual(resolved.facts[0].state["checked"], True)
+
+    def test_semantic_judge_payload_excludes_unverified_planner_claim(self):
+        payload = _verified_fact_payload([
+            EvidenceFact(
+                fact_id="obs-2-element-5",
+                observation_id=2,
+                source_type="element",
+                value="提交",
+                claim="订单已经创建成功",
+            )
+        ])
+
+        self.assertEqual(payload[0]["value"], "提交")
+        self.assertNotIn("claim", payload[0])
+
+    def test_plan_step_persists_structured_evidence_references(self):
+        step = PlanStep(
+            step="提交订单",
+            status="completed",
+            evidence="页面出现订单编号",
+            evidence_refs=[EvidenceRef(
+                observation_id=2,
+                source_type="body",
+                quote="编号 A-1024",
+                claim="订单已提交",
+            )],
+        )
+
+        self.assertEqual(step.evidence_refs[0].observation_id, 2)
+        self.assertEqual(step.evidence_refs[0].quote, "编号 A-1024")
 
 
 class VerdictEngineTest(unittest.TestCase):
@@ -192,7 +223,8 @@ class ExecutionTraceTest(unittest.TestCase):
         ]
         trace = _execution_trace(state)
         self.assertIn("1. 滚动（down）", trace)
-        self.assertIn("2. 滚动（继续定位）", trace)
+        self.assertIn("2. 滚动", trace)
+        self.assertNotIn("继续定位", trace)
         # finish 步只出现动作，不携带 Agent 的完成声明（独立判断不被锚定）
         self.assertIn("3. 结束", trace)
         self.assertNotIn("目标已找到", trace)

@@ -1,4 +1,4 @@
-"""Public Agent evaluation module."""
+"""Agent 评测模块的公开接口。"""
 
 from backend.evals.module import EvaluationModule, EvaluationRecord, EvaluationReport
 

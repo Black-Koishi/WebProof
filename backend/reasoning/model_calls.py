@@ -1,4 +1,4 @@
-"""One structured model-call policy shared by planning and judging adapters."""
+"""为规划与裁决适配器提供统一的结构化模型调用策略。"""
 from __future__ import annotations
 
 import json
@@ -15,10 +15,9 @@ T = TypeVar("T", bound=BaseModel)
 _STRUCTURED_PARSE_ERRORS = (ValidationError, OutputParserException, json.JSONDecodeError)
 
 
-# LangChain 0.3+ defaults to OpenAI's ``json_schema`` response format.  Many
-# OpenAI-compatible providers implement tool calling or JSON mode but reject
-# that newer response-format type.  Cache the first working mode per provider
-# and model so one compatibility probe is enough for the whole process.
+# LangChain 0.3+ 默认使用 OpenAI 的 ``json_schema`` 响应格式。许多 OpenAI 兼容
+# 服务商只实现了工具调用或 JSON 模式，会拒绝较新的响应格式。按服务商和
+# 模型缓存首个可用模式，使整个进程只需要执行一次兼容性探测。
 _structured_output_methods: dict[tuple[str, str, str], str] = {}
 
 
@@ -36,7 +35,7 @@ class StructuredResult(Generic[T]):
 
 
 class StructuredOutputError(ValueError):
-    """The provider responded, but one schema-aware repair could not validate it."""
+    """模型服务商已返回结果，但经过一次 Schema 感知修复后仍未通过校验。"""
 
     def __init__(self, schema_name: str, detail: str):
         """保留目标 Schema 和最终修复失败的校验详情。
@@ -68,11 +67,10 @@ def _is_transient(exc: Exception) -> bool:
 
 
 def is_transient_model_error(exc: BaseException) -> bool:
-    """Recognize transient provider failures even after adapter layers wrap them.
+    """识别被适配器层包装后仍可恢复的模型服务商瞬时故障。
 
-    Decision adapters add domain context with ``raise ... from exc``. Walking that
-    cause chain keeps timeout/429/5xx recovery reliable without treating auth or
-    invalid-request errors as recoverable.
+    决策适配器会通过 ``raise ... from exc`` 补充领域上下文。沿异常原因链逐层检查，
+    可以稳定识别超时、429 和 5xx，同时避免把认证失败或非法请求当作可恢复错误。
 
     Args:
         exc: 当前捕获到的异常。
@@ -141,7 +139,7 @@ def _parse_json(content: str) -> dict:
 
 
 def _raw_output(raw) -> str:
-    """Extract model JSON from content or a tool-call payload for repair diagnostics.
+    """从消息内容或工具调用参数中提取模型 JSON，供修复诊断使用。
 
     Args:
         raw: 模型返回的原始内容。
@@ -197,8 +195,8 @@ def _validate_result(schema: type[T], result) -> T:
         return schema.model_validate(parsed)
     output = _raw_output(raw)
     if output:
-        # A provider parser can reject near-valid JSON before our domain-level
-        # safe normalizers run. Re-validate the raw object through Pydantic.
+        # 服务商解析器可能在领域层安全规范化器运行前，拒绝接近合法的 JSON。
+        # 因此将原始对象交给 Pydantic 重新校验。
         return schema.model_validate(_parse_json(output))
     if parsing_error is not None:
         raise parsing_error
@@ -206,7 +204,7 @@ def _validate_result(schema: type[T], result) -> T:
 
 
 def clear_structured_output_cache() -> None:
-    """Forget negotiated structured-output modes (primarily for tests/settings changes).
+    """清除已协商的结构化输出模式缓存，主要用于测试或设置变更。
 
     Returns:
         无返回值。
@@ -247,9 +245,8 @@ def _candidate_methods(llm) -> list[str]:
         # 方式的结构化输出（langchain 用 function_calling 实现）。
         methods = ["function_calling", "json_schema", "json_mode"]
     elif "api.deepseek.com" in base_url:
-        # DeepSeek supports ``json_object`` but not OpenAI's newer ``json_schema``
-        # response type. Its thinking mode can also reject forced ``tool_choice``,
-        # so JSON mode is the most compatible first choice for this provider.
+        # DeepSeek 支持 ``json_object``，但不支持 OpenAI 较新的 ``json_schema`` 响应类型。
+        # 其思考模式也可能拒绝强制 ``tool_choice``，因此 JSON 模式是兼容性最好的首选。
         methods = ["json_mode", "function_calling", "json_schema"]
     else:
         methods = ["json_schema", "function_calling", "json_mode"]
@@ -276,7 +273,7 @@ def _status_code(exc: Exception) -> int | None:
 
 
 def _is_mode_unavailable(exc: Exception) -> bool:
-    """Only negotiate on explicit provider capability errors, never auth/input errors.
+    """仅在服务商明确报告能力不可用时切换模式，不对认证或输入错误进行协商。
 
     Args:
         exc: 当前捕获到的异常。
@@ -337,7 +334,7 @@ def invoke_structured(
     *,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> StructuredResult[T]:
-    """Negotiate structured output, retry transients once, and repair parsing once.
+    """协商可用的结构化输出方式，对瞬时故障重试一次，并在解析失败时修复一次。
 
     Args:
         llm: 要调用的语言模型客户端。
@@ -366,9 +363,8 @@ def invoke_structured(
             _structured_output_methods[_model_key(llm)] = method
             break
         except _STRUCTURED_PARSE_ERRORS as exc:
-            # Some provider/parser combinations raise locally instead of honoring
-            # include_raw=True and returning {raw, parsed, parsing_error}. Treat
-            # both shapes identically so the schema-aware repair still runs.
+            # 某些服务商与解析器组合会在本地直接抛错，而不是遵循 include_raw=True
+            # 返回 {raw, parsed, parsing_error}。对两种形态统一处理，确保 Schema 感知修复仍会执行。
             result = {"raw": None, "parsed": None, "parsing_error": exc}
             _structured_output_methods[_model_key(llm)] = method
             break

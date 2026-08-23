@@ -4,6 +4,7 @@ playwright
 langgraph
 langchain-openai
 langchain-core
+langsmith
 pydantic
 python-dotenv
 

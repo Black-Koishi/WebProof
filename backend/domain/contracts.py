@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class NormalizedPoint(BaseModel):
-    """A viewport coordinate independent of the current pixel dimensions."""
+    """与当前像素尺寸无关的视口归一化坐标。"""
     x: float = Field(ge=0, le=1)
     y: float = Field(ge=0, le=1)
 
@@ -70,7 +70,7 @@ class PageElement(BaseModel):
         return d
 
     def to_visual(self) -> dict:
-        """Geometry-rich form for the visual planner; DOM mode stays compact.
+        """为视觉规划器生成包含几何信息的元素表示，DOM 模式仍使用精简表示。
 
         Returns:
             处理得到的结构化数据。
@@ -85,8 +85,8 @@ class PageElement(BaseModel):
 
 class PageSnapshot(BaseModel):
     """一次观察的页面快照：元素列表 + 正文 + 弹窗 + 页面概览。"""
-    url: str
-    title: str
+    url: str  # 地址
+    title: str  # 标题
     elements: list[PageElement]
     body_text: str = ""  # 页面正文全文（语义评估器依据，截断 3000 字符）
     dialogs: list[dict] = []  # 自上次观察以来的弹窗 [{type, message}]（alert/confirm…）
@@ -118,7 +118,7 @@ class PageSnapshot(BaseModel):
         return json.dumps(data, ensure_ascii=False)
 
     def to_visual_json(self) -> str:
-        """Serialize the observation with geometry for coordinate decisions.
+        """把页面观察序列化为包含几何信息的 JSON，供坐标决策使用。
 
         Returns:
             处理得到的文本。
@@ -165,6 +165,20 @@ class PlanStep(BaseModel):
     step: str
     status: Literal["pending", "in_progress", "completed", "failed"]
     evidence: Optional[str] = None
+    evidence_refs: list[EvidenceRef] = Field(default_factory=list)
+
+    @field_validator("evidence_refs", mode="before")
+    @classmethod
+    def normalize_evidence_refs(cls, value):
+        """兼容模型将可选证据引用列表输出为 null。
+
+        Args:
+            value: 模型返回的证据引用列表或 null。
+
+        Returns:
+            可由 Pydantic 继续校验的列表。
+        """
+        return [] if value is None else value
 
 
 class Replan(BaseModel):
@@ -272,7 +286,7 @@ class Action(BaseModel):
 
     @model_validator(mode="after")
     def check_verdict(self):
-        """Validate new completion claims while accepting legacy planner verdicts.
+        """校验新版完成声明，同时兼容旧行动模型输出的 verdict。
 
         Returns:
             校验并规范化后的字段值。
@@ -292,6 +306,27 @@ class Action(BaseModel):
                 raise ValueError("drag_path 必须携带 observation_id")
             if not 2 <= len(self.path) <= 20:
                 raise ValueError("drag_path 必须包含 2 到 20 个路径点")
+        element_actions = {
+            "click", "input", "hover", "dblclick", "select", "upload", "right_click",
+        }
+        if self.action in element_actions and self.element_id is None:
+            raise ValueError(f"{self.action} 必须携带 element_id")
+        if self.action in {"input", "select", "upload"} and self.text is None:
+            raise ValueError(f"{self.action} 必须携带 text")
+        if self.action == "drag":
+            if self.element_id is None or self.target_element_id is None:
+                raise ValueError("drag 必须携带 element_id 和 target_element_id")
+        if self.action == "navigate" and not (self.text or "").strip():
+            raise ValueError("navigate 必须携带目标 URL（text）")
+        if self.action == "scroll" and self.text not in (None, "down", "up", "left", "right"):
+            raise ValueError("scroll text 只能是 down/up/left/right")
+        if self.action == "wait" and self.text is not None:
+            try:
+                delay = int(self.text)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("wait text 必须是非负整数毫秒") from exc
+            if delay < 0:
+                raise ValueError("wait text 必须是非负整数毫秒")
         return self
 
 

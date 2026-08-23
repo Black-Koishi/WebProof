@@ -1,4 +1,4 @@
-"""Acceptance thresholds for the effect-first Agent milestone."""
+"""效果优先 Agent 里程碑的验收阈值。"""
 from __future__ import annotations
 
 from pydantic import BaseModel, Field

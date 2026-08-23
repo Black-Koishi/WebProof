@@ -1,4 +1,4 @@
-"""Single decision seam with interchangeable DOM and visual adapters."""
+"""为可互换的 DOM 与视觉适配器提供统一决策边界。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -151,7 +151,7 @@ class VisualDecisionAdapter:
 
 
 class HybridDecisionAdapter:
-    """Route through one seam and account for per-mode model budgets."""
+    """通过统一边界路由决策，并分别统计各模式的模型调用预算。"""
 
     def __init__(
         self,

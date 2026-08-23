@@ -1,4 +1,4 @@
-"""Independent semantic/visual judgment fusion for final run outcomes."""
+"""对独立语义裁决与视觉裁决进行融合，生成最终执行结果。"""
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -38,7 +38,7 @@ class VerdictOutcome(BaseModel):
 
 
 class VerdictEngine:
-    """Implement the complete, deterministic fusion table in one public seam."""
+    """在统一公开边界中实现完整、确定性的裁决融合表。"""
 
     def __init__(self, confidence_threshold: float = 0.75,
                  agreed_confidence_threshold: float = 0.6):

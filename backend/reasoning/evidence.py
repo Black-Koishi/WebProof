@@ -1,4 +1,4 @@
-"""Resolve planner references into an independently verifiable evidence ledger."""
+"""把规划器证据引用解析为可独立验证的证据台账。"""
 from pydantic import BaseModel, Field
 
 from backend.domain.contracts import EvidenceRef, PageSnapshot
@@ -28,7 +28,7 @@ class EvidenceResolution(BaseModel):
 
 
 class EvidenceLedger:
-    """Lookup facts only from immutable observations, never from planner prose."""
+    """仅从不可变观察中查找事实，不使用规划器自由文本作为事实。"""
 
     def __init__(self, observations: list[PageSnapshot]):
         """按观察编号建立不可变事实索引。

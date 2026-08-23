@@ -2,9 +2,20 @@ import json
 import unittest
 from unittest.mock import patch
 
-from backend.domain.contracts import Action
+from backend.domain.contracts import (
+    Action,
+    Assertion,
+    BoundingBox,
+    PageElement,
+    PageSnapshot,
+    PlanStep,
+)
+from backend.domain.state import RunStep
+from backend.reasoning import llm as planner_llm
 from backend.reasoning.model_calls import (
+    ModelTelemetry,
     StructuredOutputError,
+    StructuredResult,
     clear_structured_output_cache,
     invoke_structured,
 )
@@ -324,6 +335,93 @@ class StructuredModelCallTest(unittest.TestCase):
         self.assertTrue(response["ok"])
         self.assertEqual(model.structured_methods, ["json_mode"])
         self.assertEqual(model.repair_calls, 0)
+
+
+class PlannerContextAssemblyTest(unittest.TestCase):
+    def test_visual_planner_reuses_dom_context_and_only_appends_visual_observation(self):
+        snapshot = PageSnapshot(
+            url="https://example.test/form",
+            title="Form",
+            body_text="当前页面正文",
+            observation_id=7,
+            viewport={"width": 1000, "height": 800},
+            page_info={
+                "interactive_total": 2,
+                "viewports_above": 0,
+                "viewports_below": 2,
+                "scrollable": True,
+            },
+            elements=[
+                PageElement(
+                    index=1,
+                    tag="button",
+                    text="提交",
+                    viewport="in",
+                    bbox=BoundingBox(x=100, y=200, width=80, height=32),
+                ),
+                PageElement(
+                    index=2,
+                    tag="button",
+                    text="远端按钮",
+                    viewport="far",
+                    bbox=BoundingBox(x=100, y=1800, width=80, height=32),
+                ),
+            ],
+        )
+        history = [
+            RunStep(
+                seq=1,
+                action="input",
+                element_id=3,
+                text="alice",
+                status="error",
+                reason="输入框已失效",
+            )
+        ]
+        shared_kwargs = {
+            "history": history,
+            "prev_plan_progress": [PlanStep(step="填写表单", status="in_progress")],
+            "stall_count": 5,
+            "assertions": [Assertion(kind="text_visible", target="提交成功")],
+            "nav_hint": "页面已跳转到表单。",
+            "initial_summary": "初始页面只有一个表单。",
+        }
+        calls = []
+
+        def fake_invoke(_model, _schema, messages):
+            calls.append(messages)
+            return StructuredResult(
+                value=Action(action="wait", text="100"),
+                telemetry=ModelTelemetry(),
+            )
+
+        with patch.object(planner_llm, "get_llm", return_value=object()), patch.object(
+            planner_llm, "get_vision_llm", return_value=object()
+        ), patch.object(planner_llm, "invoke_structured", side_effect=fake_invoke):
+            planner_llm.decide(snapshot, "提交表单", **shared_kwargs)
+            planner_llm.decide_visual(
+                snapshot,
+                "提交表单",
+                images={"raw": "raw-image", "annotated": "annotated-image"},
+                **shared_kwargs,
+            )
+
+        dom_text = calls[0][1].content
+        visual_content = calls[1][1].content
+        visual_text = visual_content[0]["text"]
+
+        self.assertTrue(visual_text.startswith(dom_text))
+        self.assertIn("id=3 text=alice", dom_text)
+        self.assertIn("确定性校验", dom_text)
+        self.assertIn("连续观察无变化 5 次", dom_text)
+        self.assertIn("页面连续 5 次观察无变化", dom_text)
+        self.assertNotIn("远端按钮", dom_text)
+        self.assertIn("视觉观察补充", visual_text)
+        self.assertIn("远端按钮", visual_text)
+        self.assertEqual(
+            [item["type"] for item in visual_content],
+            ["text", "text", "image_url", "text", "image_url"],
+        )
 
 
 if __name__ == "__main__":

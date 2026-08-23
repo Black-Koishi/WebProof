@@ -72,6 +72,22 @@ python -m uvicorn backend.api:app --host 127.0.0.1 --port 8010
 
 打开 `http://127.0.0.1:8010`，在「设置」里配置 Agent 模型后即可创建项目与运行测试。开发前端时可用 `npm --prefix frontend run dev`。
 
+### LangSmith 可观测性（可选）
+
+项目支持把一次测试的 LangGraph 节点和嵌套模型调用记录到 LangSmith。默认关闭；
+在 `.env` 中设置以下变量后生效：
+
+```env
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=lsv2_xxx
+LANGSMITH_PROJECT=web-test-agent-dev
+LANGSMITH_TRACING_SAMPLING_RATE=1.0
+```
+
+每次 Trace 使用 `local_run_id` 与本地运行记录关联。上传前会自动移除截图 Base64、
+API Key、密码和 secret 类字段。如需完全隐藏 Prompt 或模型输出，可设置
+`LANGSMITH_HIDE_INPUTS=true` 或 `LANGSMITH_HIDE_OUTPUTS=true`。完整可选项见 [`.env.example`](.env.example)。
+
 ## 验证
 
 ```bash

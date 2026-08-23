@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
-from backend.domain.contracts import Action, PageElement, PageSnapshot
+from backend.domain.contracts import Action, EvidenceRef, PageElement, PageSnapshot, PlanStep
 from backend.domain.state import AgentState, RunStep
 from backend.reasoning.capabilities import CapabilityRouter
 from backend.reasoning.decision import HybridDecisionAdapter
@@ -79,6 +79,22 @@ class CapabilityRouterTest(unittest.TestCase):
 
 
 class CoordinateActionContractTest(unittest.TestCase):
+    def test_dom_actions_require_their_structural_fields(self):
+        with self.assertRaises(ValidationError):
+            Action(action="click")
+        with self.assertRaises(ValidationError):
+            Action(action="input", element_id=1)
+        with self.assertRaises(ValidationError):
+            Action(action="drag", element_id=1)
+        with self.assertRaises(ValidationError):
+            Action(action="navigate")
+        with self.assertRaises(ValidationError):
+            Action(action="scroll", text="end")
+
+        Action(action="input", element_id=1, text="")
+        Action(action="drag", element_id=1, target_element_id=2)
+        Action(action="navigate", text="/dashboard")
+
     def test_click_at_requires_current_observation_and_normalized_coordinates(self):
         action = Action(action="click_at", observation_id=3, x=0.25, y=0.75)
         self.assertEqual(action.observation_id, 3)
@@ -152,6 +168,82 @@ class FinishContractTest(unittest.TestCase):
             Action(action="finish")
         legacy = Action(action="finish", verdict="PASS")
         self.assertEqual(legacy.verdict, "PASS")
+
+    def test_runtime_merges_persisted_plan_evidence_into_finish(self):
+        ref = EvidenceRef(
+            observation_id=3,
+            source_type="element",
+            source_id=4,
+            claim="保存成功",
+        )
+        state = AgentState(
+            goal="保存记录",
+            page_snapshot=PageSnapshot(
+                url="https://example.test/success",
+                title="Success",
+                elements=[PageElement(index=4, tag="div", text="保存成功")],
+                observation_id=3,
+            ),
+            plan_progress=[PlanStep(
+                step="保存记录",
+                status="completed",
+                evidence="保存成功",
+                evidence_refs=[ref],
+            )],
+        )
+        runtime = QARuntime(
+            object(),
+            lambda *_: Action(action="finish", completion_claim="achieved"),
+            vision_evaluator=False,
+            semantic_evaluator=lambda **_: None,
+        )
+
+        updates = runtime._decide(state)
+
+        self.assertEqual(updates["current_action"].evidence_refs, [ref])
+        self.assertEqual(updates["current_action"].plan_progress, state.plan_progress)
+
+    def test_runtime_preserves_prior_steps_and_evidence_between_decisions(self):
+        ref = EvidenceRef(
+            observation_id=3,
+            source_type="element",
+            source_id=4,
+            claim="保存成功",
+        )
+        state = AgentState(
+            goal="保存后查看详情",
+            page_snapshot=PageSnapshot(
+                url="https://example.test/success",
+                title="Success",
+                elements=[PageElement(index=4, tag="div", text="保存成功")],
+                observation_id=3,
+            ),
+            plan_progress=[PlanStep(
+                step="保存记录",
+                status="completed",
+                evidence="保存成功",
+                evidence_refs=[ref],
+            )],
+        )
+        next_action = Action(
+            action="wait",
+            text="100",
+            plan_progress=[
+                PlanStep(step="保存记录", status="completed", evidence="保存成功"),
+                PlanStep(step="查看详情", status="in_progress"),
+            ],
+        )
+        runtime = QARuntime(
+            object(),
+            lambda *_: next_action,
+            vision_evaluator=False,
+            semantic_evaluator=lambda **_: None,
+        )
+
+        updates = runtime._decide(state)
+
+        self.assertEqual(updates["plan_progress"][0].evidence_refs, [ref])
+        self.assertEqual([step.step for step in updates["plan_progress"]], ["保存记录", "查看详情"])
 
 
 class DecisionSeamTest(unittest.TestCase):

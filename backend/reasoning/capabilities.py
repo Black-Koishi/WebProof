@@ -1,4 +1,4 @@
-"""Choose the cheapest decision capability that can still solve the current page."""
+"""选择能解决当前页面任务的最低成本决策能力。"""
 from dataclasses import dataclass
 from typing import Literal
 
@@ -16,7 +16,7 @@ class CapabilityDecision:
 
 
 class CapabilityRouter:
-    """Route ordinary semantic work to DOM and spatial work to vision."""
+    """把普通语义任务路由到 DOM 决策，把空间任务路由到视觉决策。"""
 
     SPATIAL_TERMS = (
         "颜色", "形状", "坐标", "画线", "画一条", "拖拽", "拖动",

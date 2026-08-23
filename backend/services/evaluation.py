@@ -1,4 +1,4 @@
-"""Independent final gate: deterministic checks, evidence, semantic and visual judgment."""
+"""独立最终门禁：融合确定性校验、证据、语义裁决和视觉裁决。"""
 import time
 from backend.domain.contracts import EvidenceRef
 from backend.domain.state import AgentState
@@ -16,8 +16,8 @@ _ACTION_NAMES = {
 def _execution_trace(state: AgentState, max_steps: int = 40) -> str:
     """从不可变动作记录生成最终判断可见的执行过程摘要。
 
-    只描述客观发生的动作（做什么、附注、页面 URL 变化），
-    不含 Agent 的结论性声明（finish 的理由/verdict），保持独立判断。
+    只描述客观发生的动作、动作参数、执行状态和页面 URL 变化，
+    不含 Agent 生成的 reason/verdict/completion_claim，保持独立判断。
 
     Args:
         state: 当前测试执行的 Agent 状态。
@@ -43,9 +43,7 @@ def _execution_trace(state: AgentState, max_steps: int = 40) -> str:
             lines.append(f"…中间省略 {skipped} 步…")
             continue
         action = _ACTION_NAMES.get(step.action, step.action)
-        note = ""
-        if step.action != "finish":
-            note = step.text or step.reason or ""
+        note = (step.text or "") if step.action != "finish" else ""
         suffix = f"（{note}）" if note else ""
         retry = " ↻" if step.status == "retried" else ""
         line = f"{step.seq}. {action}{suffix}{retry}"

@@ -1,4 +1,4 @@
-"""Unified mixed-suite evaluation records and reports."""
+"""统一的混合测试集评测记录与报告。"""
 from __future__ import annotations
 
 import json
@@ -104,7 +104,7 @@ def _category(record: EvaluationRecord) -> Optional[str]:
 
 
 class EvaluationModule:
-    """Stable Interface for suite execution results, independent from the executor."""
+    """与执行器解耦的测试集执行结果稳定接口。"""
 
     def build_report(self, records: list[EvaluationRecord], metadata: Optional[dict] = None) -> EvaluationReport:
         """聚合成功率、错误判定、失败分类与平均成本。

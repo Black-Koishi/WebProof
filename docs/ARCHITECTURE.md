@@ -27,6 +27,7 @@
 │ backend/services/ + backend/execution/  执行与模型能力      │
 │   batch_executor/run_executor 线程调度与单次执行装配         │
 │   runtime           LangGraph 流程编排                      │
+│   langsmith_tracing 可选 Trace、脱敏、采样与本地运行关联   │
 │   observation_tracker/action_executor 观察与确定性动作       │
 │   evaluation        独立最终裁决                            │
 │   settings_service  模型配置、客户端工厂、连接测试          │

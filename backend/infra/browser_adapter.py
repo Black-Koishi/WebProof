@@ -239,7 +239,7 @@ class BrowserAdapter:
         self._settle()
 
     def click_at(self, x: float, y: float) -> None:
-        """Click normalized viewport coordinates from the current observation.
+        """在当前观察的视口内，按归一化坐标执行点击。
 
         Args:
             x: 视口内归一化横坐标。
@@ -472,7 +472,7 @@ class BrowserAdapter:
         self._settle()
 
     def drag_path(self, points: list[dict]) -> None:
-        """Drag through a bounded normalized path emitted for one observation.
+        """按某次观察生成的有界归一化路径执行拖拽。
 
         Args:
             points: 拖拽路径中的归一化坐标点。
@@ -556,7 +556,7 @@ class BrowserAdapter:
         return base64.b64encode(self.page.screenshot(type="png")).decode()
 
     def annotated_screenshot_base64(self) -> str:
-        """Screenshot with transient element numbers for the visual planner.
+        """为视觉规划器生成带有当前元素编号的 Base64 截图。
 
         Returns:
             处理得到的文本。
@@ -595,7 +595,7 @@ class BrowserAdapter:
         return self.page.url
 
     def get_benchmark_oracle(self) -> dict:
-        """Read MiniWoB's own completion signal when the environment exposes it.
+        """当环境提供 MiniWoB 完成信号时，读取该基准自带的裁决结果。
 
         Returns:
             处理得到的结构化数据。

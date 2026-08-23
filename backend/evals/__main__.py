@@ -1,4 +1,4 @@
-"""CLI: python -m backend.evals --suite mixed --repeat 2."""
+"""评测命令行入口：python -m backend.evals --suite mixed --repeat 2。"""
 import argparse
 import json
 from pathlib import Path

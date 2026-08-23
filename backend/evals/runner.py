@@ -1,4 +1,4 @@
-"""Product-backed suite runner and reproducibility metadata."""
+"""基于真实产品链路的测试集执行器与可复现性元数据。"""
 from __future__ import annotations
 
 import hashlib
@@ -143,7 +143,7 @@ def _oracle(case: EvaluationCase, run: dict) -> tuple[bool, bool | None]:
 
 
 class ProductSuiteRunner:
-    """Run cases through the real task scheduler, then score them with external Oracles."""
+    """通过真实任务调度器执行用例，再使用外部 Oracle 评分。"""
 
     def __init__(self, *, concurrency: int = 3, poll_interval: float = 1.0, timeout: float = 21600):
         """配置真实调度器的并发、轮询间隔和整轮超时。

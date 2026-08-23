@@ -6,11 +6,10 @@ completion_claim。最终 PASS/FAIL/REVIEW 由新上下文中的独立语义裁�
 
 循环图：
 
-    START → observe ──(护栏 OK)──> decide ──> act ──(继续)──> observe（循环）
-              │                       │          │
-              └─(护栏触顶→REVIEW)─END └─(失败)──> observe（re-plan）
-                                         │
-                                         └─(finish+claim)────> evaluate ──> END
+    START → observe → decide ─┬─→ act ────────────→ observe
+                              ├─→ visual_decide ─→ visual_act ─→ observe
+                              ├─→ final_gate ─────→ END
+                              └─→ guard ──────────→ END
 
 护栏（任一触顶 → 自动 REVIEW + 保存现场）：
     max_steps=25 / max_retries_per_step=3 / max_llm_calls=30 / timeout_seconds=120
@@ -22,10 +21,11 @@ from typing import Optional
 from langgraph.graph import END, START, StateGraph
 
 from backend.infra.browser_adapter import BrowserAdapter
-from backend.domain.contracts import Action, Assertion, PageSnapshot
+from backend.domain.contracts import Action, Assertion, EvidenceRef, PageSnapshot, PlanStep
 from backend.execution.action_executor import ActionExecutor, StaleObservationError
 from backend.execution.observation_tracker import ObservationTracker, snapshot_fingerprint
 from backend.services.evaluation import FinalGate
+from backend.services.langsmith_tracing import langsmith_trace_context
 from backend.domain.state import AgentState, DecideFn, RunStep, StepCallback
 
 # ── 护栏 ──────────────────────────────────────────────
@@ -36,6 +36,63 @@ TIMEOUT_SECONDS = 120
 
 # 单次 run 的节点调用上限（循环步数 × 每步节点数，留裕量）
 RECURSION_LIMIT = 300
+
+
+def _dedupe_evidence_refs(refs: list[EvidenceRef]) -> list[EvidenceRef]:
+    """对指向同一不可变观察事实的证据引用去重。
+
+    Args:
+        refs: 需要去重的结构化证据引用。
+
+    Returns:
+        保留原有顺序的唯一证据引用列表。
+    """
+    unique_refs = []
+    seen_refs = set()
+    for ref in refs:
+        key = (ref.observation_id, ref.source_type, ref.source_id, ref.quote)
+        if key in seen_refs:
+            continue
+        seen_refs.add(key)
+        unique_refs.append(ref)
+    return unique_refs
+
+
+def _merge_plan_progress(
+    previous: list[PlanStep],
+    current: list[PlanStep],
+) -> list[PlanStep]:
+    """当模型遗漏先前状态时，保留稳定的计划步骤及其证据。
+
+    Args:
+        previous: 运行时已保存的上一轮计划进展。
+        current: 模型在当前轮返回的计划进展。
+
+    Returns:
+        合并并保留历史证据后的计划进展。
+    """
+    if not current:
+        return list(previous)
+    if not previous:
+        return list(current)
+
+    current_by_name = {step.step: step for step in current}
+    merged = []
+    previous_names = set()
+    for old_step in previous:
+        previous_names.add(old_step.step)
+        new_step = current_by_name.get(old_step.step)
+        if new_step is None:
+            merged.append(old_step)
+            continue
+        refs = _dedupe_evidence_refs([
+            *new_step.evidence_refs,
+            *old_step.evidence_refs,
+        ])
+        merged.append(new_step.model_copy(update={"evidence_refs": refs}))
+
+    merged.extend(step for step in current if step.step not in previous_names)
+    return merged
 
 
 class QARuntime:
@@ -55,6 +112,7 @@ class QARuntime:
         semantic_evaluator=None,
         cancel_check=None,
         on_phase=None,
+        trace_metadata: Optional[dict] = None,
     ):
         """初始化运行时：装配 adapter/决策函数/护栏参数/回调，并构建 LangGraph 图。
 
@@ -71,6 +129,7 @@ class QARuntime:
             semantic_evaluator: 独立语义裁决函数。
             cancel_check: 用于检查运行任务是否已取消的回调。
             on_phase: 执行阶段发生变化时的回调。
+            trace_metadata: 供 LangSmith 关联本地执行的非敏感元数据。
         """
         self.adapter = adapter
         self.decide_fn = decide_fn
@@ -86,6 +145,7 @@ class QARuntime:
         # 取消检查：运行任务取消时返回 True → 护栏立即中断（run 置 cancelled）
         self.cancel_check = cancel_check
         self.on_phase = on_phase
+        self.trace_metadata = dict(trace_metadata or {})
         # 视觉裁决器：默认按 env 配置（VISION_*）；None 表示关闭/未配置
         if vision_evaluator is False:
             self.vision_evaluator = None
@@ -165,7 +225,22 @@ class QARuntime:
                 "reason": state.fail_reason,
             }
             return state
-        result = self.graph.invoke(state, config={"recursion_limit": RECURSION_LIMIT})
+        trace_metadata = {
+            "component": "qa-runtime",
+            **self.trace_metadata,
+        }
+        local_run_id = trace_metadata.get("local_run_id")
+        run_name = (
+            f"web-test-agent-run-{local_run_id}"
+            if local_run_id is not None else "web-test-agent-run"
+        )
+        graph_config = {
+            "recursion_limit": RECURSION_LIMIT,
+            "run_name": run_name,
+            "metadata": trace_metadata,
+        }
+        with langsmith_trace_context(metadata=trace_metadata, tags=["qa-run"]):
+            result = self.graph.invoke(state, config=graph_config)
         # LangGraph 1.x invoke 返回 dict 表示，转回 AgentState（脚本按属性访问）
         return result if isinstance(result, AgentState) else AgentState(**result)
 
@@ -268,6 +343,19 @@ class QARuntime:
                 "retry_count": state.retry_count + 1,
                 "consecutive_failures": state.consecutive_failures + 1,
             }
+        effective_plan = _merge_plan_progress(state.plan_progress, act.plan_progress)
+        if effective_plan != act.plan_progress:
+            act = act.model_copy(update={"plan_progress": effective_plan})
+        if act.action == "finish":
+            # 已完成子目标的证据在产生时即持久化到 PlanStep。结束时自动汇总，
+            # 避免模型仅凭最近五步历史重新构造早期 observation/element 引用。
+            merged_refs = list(act.evidence_refs)
+            for plan_step in effective_plan:
+                merged_refs.extend(plan_step.evidence_refs)
+            act = act.model_copy(update={
+                "plan_progress": effective_plan,
+                "evidence_refs": _dedupe_evidence_refs(merged_refs),
+            })
         # 每轮语义状态流转：plan_progress 更新、replan 记录
         updates: dict = {
             "current_action": act,
@@ -366,11 +454,7 @@ class QARuntime:
 
         # recovery iteration：无论成功失败，都回到「重新 Observe + 重新 Decide」。
         # 绝不盲重试同一动作——QA 场景里重复点击/提交可能产生真实副作用
-        # （重复下单/重复删除），失败后必须带着失败信息重新观察、重新决策。
         try:
-            # 每步截图（动作前）：截图 = 这一步「决策时看到的画面」，
-            # 与 state_summary/💭判断对齐（看到什么 → 判断什么 → 做什么）。
-            # 动作效果由下一步的截图展示，最后状态由 final 截图展示。
             if self.step_screenshots:
                 try:
                     path = f"{self.screenshot_dir}/{self.screenshot_prefix}_step{step.seq}.png"
