@@ -27,7 +27,7 @@ export default function Layout() {
       <header className="topbar">
         <div className="topbar-brand">
           <span className="brand-diamond" />
-          <strong>AI Web QA</strong>
+          <strong>WebProof</strong>
           <span className="topbar-divider" />
           <span className="topbar-context">{section}{detail && <> <i>/</i> {detail}</>}</span>
         </div>
