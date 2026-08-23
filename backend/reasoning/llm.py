@@ -139,7 +139,13 @@ def _build_planner_context_text(
         )
 
     elements = snapshot.elements
-    showing = [element for element in elements if element.viewport in ("in", "near")]
+    # 只有当前视口内的元素可以获得可操作 index。near/far 仅通过页面概览
+    # 告知模型还有内容可探索，避免模型直接选择视口外元素。
+    showing = [
+        element
+        for element in elements
+        if element.viewport == "in" and element.visible and element.enabled
+    ]
     hidden = len(elements) - len(showing)
     snapshot_view = snapshot.model_copy(update={"elements": showing})
     page_hint = ""
@@ -147,10 +153,10 @@ def _build_planner_context_text(
     if info:
         parts = [
             f"交互元素 {info.get('interactive_total', len(elements))} 个",
-            f"当前显示 {len(showing)} 个（视口及附近）",
+            f"当前视口内可操作 {len(showing)} 个",
         ]
         if hidden:
-            parts.append(f"已隐藏 {hidden} 个视口外元素")
+            parts.append(f"已隐藏 {hidden} 个视口外元素（需先 scroll 后重新观察）")
         parts.append(
             f"上方约 {info.get('viewports_above', 0)} 屏、"
             f"下方约 {info.get('viewports_below', 0)} 屏"
@@ -201,10 +207,16 @@ def _visual_observation_text(snapshot: PageSnapshot) -> str:
     Returns:
         包含观察编号、视口和元素几何信息的文本。
     """
+    # 截图只代表当前视口；几何补充也必须使用相同边界，不能向视觉模型
+    # 暴露截图外元素的可操作 index。
     visual_data = {
         "observation_id": snapshot.observation_id,
         "viewport": snapshot.viewport,
-        "elements": [element.to_visual() for element in snapshot.elements],
+        "elements": [
+            element.to_visual()
+            for element in snapshot.elements
+            if element.viewport == "in" and element.visible and element.enabled
+        ],
     }
     return (
         "\n\n视觉观察补充（当前观察的全部元素几何信息）：\n"

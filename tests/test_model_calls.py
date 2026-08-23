@@ -346,7 +346,7 @@ class PlannerContextAssemblyTest(unittest.TestCase):
             observation_id=7,
             viewport={"width": 1000, "height": 800},
             page_info={
-                "interactive_total": 2,
+                "interactive_total": 3,
                 "viewports_above": 0,
                 "viewports_below": 2,
                 "scrollable": True,
@@ -361,6 +361,13 @@ class PlannerContextAssemblyTest(unittest.TestCase):
                 ),
                 PageElement(
                     index=2,
+                    tag="button",
+                    text="邻近视口按钮",
+                    viewport="near",
+                    bbox=BoundingBox(x=100, y=900, width=80, height=32),
+                ),
+                PageElement(
+                    index=3,
                     tag="button",
                     text="远端按钮",
                     viewport="far",
@@ -415,9 +422,11 @@ class PlannerContextAssemblyTest(unittest.TestCase):
         self.assertIn("确定性校验", dom_text)
         self.assertIn("连续观察无变化 5 次", dom_text)
         self.assertIn("页面连续 5 次观察无变化", dom_text)
+        self.assertNotIn("邻近视口按钮", dom_text)
         self.assertNotIn("远端按钮", dom_text)
         self.assertIn("视觉观察补充", visual_text)
-        self.assertIn("远端按钮", visual_text)
+        self.assertNotIn("邻近视口按钮", visual_text)
+        self.assertNotIn("远端按钮", visual_text)
         self.assertEqual(
             [item["type"] for item in visual_content],
             ["text", "text", "image_url", "text", "image_url"],

@@ -9,6 +9,14 @@ from backend.infra.adapter_js import _ENUM_JS, _INIT_JS, _SEL
 from backend.domain.contracts import PageSnapshot
 
 
+class StaleElementReferenceError(RuntimeError):
+    """动作引用的元素已不再属于当前观察。"""
+
+
+class ElementOutsideViewportError(RuntimeError):
+    """元素当前没有任何可点击区域落在主页面视口内。"""
+
+
 class BrowserAdapter:
     """对浏览器的统一封装：observe / 动作 / 确定性断言。"""
 
@@ -182,6 +190,62 @@ class BrowserAdapter:
             raise KeyError(f"element {element_id} not found in current page")
         return entry
 
+    def _element_handle_for(self, element_id: int):
+        """返回本次观察冻结的元素对象，拒绝重新枚举后的同序号元素。"""
+        frame, local_id = self._frame_for(element_id)
+        handle = frame.evaluate_handle("""(id) => {
+            const els = window.__agentCurrentElements;
+            if (!Array.isArray(els)) {
+                throw new Error('current observation elements are unavailable');
+            }
+            const el = els[id];
+            if (!el || !el.isConnected) {
+                throw new Error('element ' + id + ' is stale or detached');
+            }
+            return el;
+        }""", local_id)
+        element = handle.as_element()
+        if element is None:
+            handle.dispose()
+            raise StaleElementReferenceError(
+                f"element {element_id} no longer resolves to a DOM element"
+            )
+        return element
+
+    def _action_point(self, element_id: int) -> dict[str, float]:
+        """计算元素在主页面视口内的安全操作点。
+
+        ElementHandle.bounding_box() 返回相对主 frame 视口的坐标，因此这里
+        同时覆盖 iframe 坐标换算。完全位于视口外的元素会被拒绝；部分可见
+        元素只取可见交集的中心，避免鼠标落到视口边界外。
+        """
+        element = self._element_handle_for(element_id)
+        try:
+            box = element.bounding_box()
+            if box is None or box["width"] <= 0 or box["height"] <= 0:
+                raise StaleElementReferenceError(
+                    f"element {element_id} is hidden, detached, or has no layout box"
+                )
+
+            viewport = self.page.evaluate(
+                "() => ({width: window.innerWidth, height: window.innerHeight})"
+            )
+            left = max(0.0, float(box["x"]))
+            top = max(0.0, float(box["y"]))
+            right = min(float(viewport["width"]), float(box["x"] + box["width"]))
+            bottom = min(float(viewport["height"]), float(box["y"] + box["height"]))
+            if right <= left or bottom <= top:
+                raise ElementOutsideViewportError(
+                    f"element {element_id} 位于当前视口外，请先滚动并重新观察"
+                )
+            return {"x": (left + right) / 2, "y": (top + bottom) / 2}
+        finally:
+            element.dispose()
+
+    def _require_element_in_viewport(self, element_id: int) -> None:
+        """为键盘/表单类元素动作复用同一视口硬校验。"""
+        self._action_point(element_id)
+
     # ── 动作 ──────────────────────────────────────
     @staticmethod
     def _join_url(base_url: str, url: str) -> str:
@@ -226,16 +290,8 @@ class BrowserAdapter:
         Returns:
             无返回值。
         """
-        frame, local_id = self._frame_for(element_id)
-        box = frame.evaluate("""(id) => {
-            const els = window.__agentCollect('__SEL__');
-            const el = els[id];
-            if (!el) throw new Error('element ' + id + ' not found in current page');
-            const r = el.getBoundingClientRect();
-            if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
-            return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-        }""".replace("__SEL__", _SEL), local_id)
-        self.page.mouse.click(box["x"], box["y"])
+        point = self._action_point(element_id)
+        self.page.mouse.click(point["x"], point["y"])
         self._settle()
 
     def click_at(self, x: float, y: float) -> None:
@@ -265,17 +321,18 @@ class BrowserAdapter:
         Returns:
             无返回值。
         """
+        self._require_element_in_viewport(element_id)
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(id) => {
-            const els = window.__agentCollect('__SEL__');
+            const els = window.__agentCurrentElements;
             const el = els[id];
-            if (!el) throw new Error('element ' + id + ' not found in current page');
+            if (!el || !el.isConnected) throw new Error('element ' + id + ' is stale or detached');
             el.focus();
             // 不可聚焦元素（label 等）focus 会静默失败，键盘输入会落到别处——必须抛错
             if (document.activeElement !== el) {
                 throw new Error('element ' + id + ' is not focusable (input 需要 input/textarea)');
             }
-        }""".replace("__SEL__", _SEL), local_id)
+        }""", local_id)
         self.page.keyboard.press("Control+a")
         self.page.keyboard.insert_text(text)
 
@@ -293,16 +350,17 @@ class BrowserAdapter:
             无返回值。
         """
         if element_id is not None:
+            self._require_element_in_viewport(element_id)
             frame, local_id = self._frame_for(element_id)
             frame.evaluate("""(id) => {
-                const els = window.__agentCollect('__SEL__');
+                const els = window.__agentCurrentElements;
                 const el = els[id];
-                if (!el) throw new Error('element ' + id + ' not found in current page');
+                if (!el || !el.isConnected) throw new Error('element ' + id + ' is stale or detached');
                 el.focus();
                 if (document.activeElement !== el) {
                     throw new Error('element ' + id + ' is not focusable');
                 }
-            }""".replace("__SEL__", _SEL), local_id)
+            }""", local_id)
         for k in key.split(" "):
             if k:
                 self.page.keyboard.press(k)
@@ -318,16 +376,8 @@ class BrowserAdapter:
         Returns:
             无返回值。
         """
-        frame, local_id = self._frame_for(element_id)
-        box = frame.evaluate("""(id) => {
-            const els = window.__agentCollect('__SEL__');
-            const el = els[id];
-            if (!el) throw new Error('element ' + id + ' not found in current page');
-            const r = el.getBoundingClientRect();
-            if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
-            return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-        }""".replace("__SEL__", _SEL), local_id)
-        self.page.mouse.move(box["x"], box["y"])
+        point = self._action_point(element_id)
+        self.page.mouse.move(point["x"], point["y"])
 
     def dblclick(self, element_id: int) -> None:
         """双击元素（真实鼠标双击，触发 dblclick 事件：进入编辑模式等）。
@@ -338,16 +388,8 @@ class BrowserAdapter:
         Returns:
             无返回值。
         """
-        frame, local_id = self._frame_for(element_id)
-        box = frame.evaluate("""(id) => {
-            const els = window.__agentCollect('__SEL__');
-            const el = els[id];
-            if (!el) throw new Error('element ' + id + ' not found in current page');
-            const r = el.getBoundingClientRect();
-            if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
-            return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-        }""".replace("__SEL__", _SEL), local_id)
-        self.page.mouse.dblclick(box["x"], box["y"])
+        point = self._action_point(element_id)
+        self.page.mouse.dblclick(point["x"], point["y"])
 
     def upload(self, element_id: int, content: str = "") -> None:
         """文件上传：以 buffer 方式 set_input_files 到 <input type=file>
@@ -360,18 +402,19 @@ class BrowserAdapter:
         Returns:
             无返回值。
         """
+        self._require_element_in_viewport(element_id)
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(id) => {
-            const els = window.__agentCollect('__SEL__');
+            const els = window.__agentCurrentElements;
             const el = els[id];
-            if (!el) throw new Error('element ' + id + ' not found in current page');
+            if (!el || !el.isConnected) throw new Error('element ' + id + ' is stale or detached');
             if ((el.type || '').toLowerCase() !== 'file') {
                 throw new Error('element ' + id + ' is not a file input (type=file)');
             }
             document.querySelectorAll('[data-agent-upload]').forEach(
                 (e) => e.removeAttribute('data-agent-upload'));
             el.setAttribute('data-agent-upload', 'true');
-        }""".replace("__SEL__", _SEL), local_id)
+        }""", local_id)
         frame.locator('input[data-agent-upload="true"]').set_input_files(
             files=[{
                 "name": "agent_upload.txt",
@@ -392,11 +435,12 @@ class BrowserAdapter:
         Returns:
             无返回值。
         """
+        self._require_element_in_viewport(element_id)
         frame, local_id = self._frame_for(element_id)
         frame.evaluate("""(args) => {
-            const els = window.__agentCollect('__SEL__');
+            const els = window.__agentCurrentElements;
             const el = els[args.id];
-            if (!el) throw new Error('element ' + args.id + ' not found in current page');
+            if (!el || !el.isConnected) throw new Error('element ' + args.id + ' is stale or detached');
             if (el.tagName.toLowerCase() !== 'select') {
                 throw new Error('element ' + args.id + ' is not a <select>');
             }
@@ -406,7 +450,7 @@ class BrowserAdapter:
             }
             el.value = matched.value;
             el.dispatchEvent(new Event('change', { bubbles: true }));
-        }""".replace("__SEL__", _SEL), {"id": local_id, "value": value})
+        }""", {"id": local_id, "value": value})
 
     def right_click(self, element_id: int) -> None:
         """右键点击：真实右键（触发 contextmenu 事件，右键菜单/自定义右键热区）。
@@ -417,16 +461,8 @@ class BrowserAdapter:
         Returns:
             无返回值。
         """
-        frame, local_id = self._frame_for(element_id)
-        box = frame.evaluate("""(id) => {
-            const els = window.__agentCollect('__SEL__');
-            const el = els[id];
-            if (!el) throw new Error('element ' + id + ' not found in current page');
-            const r = el.getBoundingClientRect();
-            if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
-            return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-        }""".replace("__SEL__", _SEL), local_id)
-        self.page.mouse.click(box["x"], box["y"], button="right")
+        point = self._action_point(element_id)
+        self.page.mouse.click(point["x"], point["y"], button="right")
         self._settle()
 
     def drag(self, source_id: int, target_id: int) -> None:
@@ -440,26 +476,8 @@ class BrowserAdapter:
         Returns:
             无返回值。
         """
-        def center(element_id):
-            """取元素中心坐标（供拖拽起止点使用）。
-
-            Args:
-                element_id: 页面快照中的元素编号。
-
-            Returns:
-                元素中心点的页面坐标。
-            """
-            frame, local_id = self._frame_for(element_id)
-            return frame.evaluate("""(id) => {
-                const els = window.__agentCollect('__SEL__');
-                const el = els[id];
-                if (!el) throw new Error('element ' + id + ' not found in current page');
-                const r = el.getBoundingClientRect();
-                if (!r.width && !r.height) throw new Error('element ' + id + ' is not visible (0x0)');
-                return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-            }""".replace("__SEL__", _SEL), local_id)
-        src = center(source_id)
-        tgt = center(target_id)
+        src = self._action_point(source_id)
+        tgt = self._action_point(target_id)
         self.page.mouse.move(src["x"], src["y"])
         self.page.mouse.down()
         steps = 12
@@ -562,14 +580,17 @@ class BrowserAdapter:
             处理得到的文本。
         """
         import base64
-        self.page.evaluate("""(sel) => {
+        self.page.evaluate("""() => {
             document.querySelectorAll('[data-agent-overlay]').forEach(x => x.remove());
             const root = document.createElement('div');
             root.dataset.agentOverlay = 'root';
             root.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none';
-            window.__agentCollect(sel).forEach((el, index) => {
+            const els = Array.isArray(window.__agentCurrentElements)
+              ? window.__agentCurrentElements : [];
+            els.forEach((el, index) => {
                 const r = el.getBoundingClientRect();
-                if (!r.width && !r.height) return;
+                if ((!r.width && !r.height) || r.right <= 0 || r.bottom <= 0 ||
+                    r.left >= window.innerWidth || r.top >= window.innerHeight) return;
                 const box = document.createElement('div');
                 box.dataset.agentOverlay = 'box';
                 box.style.cssText = `position:absolute;left:${r.x}px;top:${r.y}px;width:${r.width}px;height:${r.height}px;border:2px solid #ff3b30;box-sizing:border-box`;
@@ -580,7 +601,7 @@ class BrowserAdapter:
                 root.appendChild(box);
             });
             document.documentElement.appendChild(root);
-        }""", _SEL)
+        }""")
         try:
             return base64.b64encode(self.page.screenshot(type="png")).decode()
         finally:

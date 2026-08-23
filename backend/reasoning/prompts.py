@@ -35,7 +35,7 @@ CORE_AGENT_PROTOCOL = """你是 Web 测试 Agent。根据测试目标、当前�
 
 DOM_ACTION_GUIDE = """DOM 动作规则：
 1. 动作只能是 navigate / click / input / press / hover / dblclick / select / upload / drag / right_click / scroll / wait / finish。
-2. navigate 的 text 是目标 URL。click / input / hover / dblclick / select / upload / right_click 必须使用当前快照中的 element_id；input / select / upload 必须提供 text。element_id 每次观察都会重新编号，不能跨观察复用。
+2. navigate 的 text 是目标 URL。click / input / hover / dblclick / select / upload / right_click 必须使用当前快照中的 element_id；input / select / upload 必须提供 text。element_id 每次观察都会重新编号，不能跨观察复用。视口外元素不会提供可操作 element_id；需要先 scroll，再根据新观察选择元素。
 3. drag 必须同时提供源 element_id 和目标 target_element_id。缺少可定位 DOM 目标的空间任务交给视觉决策，不要猜坐标。
 4. press 的 text 是按键名或空格分隔序列，例如 "ArrowRight ArrowRight"；组合键写作 "Control+a"。input 只替换文本，不负责提交，需要提交时单独 press "Enter"。按键作用于当前焦点；按键测试若未要求输入文本，不要无故聚焦输入框。
 5. select 只用于原生 <select>，text 使用 option 的 value 或可见文字。自定义 combobox/listbox 使用“点击展开→重新观察→点击选项”。upload 用于 file input，text 是临时文件内容而不是文件路径。

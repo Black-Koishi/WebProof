@@ -70,11 +70,17 @@ _ENUM_JS = """
     } catch (e) {}
     return '';
   };
-  window.__agentCollect(sel).forEach((el, i) => {
+  // 冻结本次观察对应的元素对象。动作执行必须使用这份数组，不能重新
+  // 枚举 DOM 后继续沿用旧 index，否则页面重排时可能操作到另一个元素。
+  const currentElements = window.__agentCollect(sel);
+  window.__agentCurrentElements = currentElements;
+  currentElements.forEach((el, i) => {
     const r = el.getBoundingClientRect();
-    const visible = !!(r.width || r.height || el.getClientRects().length);
     const parent = el.closest('li, tr') || el.parentElement;
     const cs = getComputedStyle(el);
+    const visible = !!(r.width || r.height || el.getClientRects().length) &&
+      cs.display !== 'none' && cs.visibility !== 'hidden' &&
+      cs.visibility !== 'collapse' && Number.parseFloat(cs.opacity || '1') > 0;
     const labelText = el.labels ? [...el.labels].map(x => (x.innerText || '').trim()).join(' ') : '';
     const accessibleName = (el.getAttribute('aria-label') || labelText ||
       el.getAttribute('alt') || el.getAttribute('title') || (el.innerText || '').trim() ||
