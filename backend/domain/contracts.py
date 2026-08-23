@@ -1,4 +1,4 @@
-"""项目二接口契约（见 docs/project2-final.md §3）：PageSnapshot / Action / Assertion。
+"""WebProof 领域接口契约：PageSnapshot / Action / Assertion。
 
 契约是接口协议，改动需经过明确决策，防止实现漂移。
 """

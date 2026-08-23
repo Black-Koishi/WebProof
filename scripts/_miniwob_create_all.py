@@ -1,11 +1,11 @@
 """MiniWoB 批量创建 Test Case：所有官方任务统一用动态 goal（跟随页面顶部指令）。"""
+import argparse
 import json
 import re
 import urllib.request
 from pathlib import Path
 
 API = "http://localhost:8010"
-HTML_DIR = Path(r"D:\projects\miniwob-plusplus\miniwob\html\miniwob")
 
 # 注意：MiniWoB 任务每次加载随机生成，静态 query 抄写会与实际目标不符，
 # 因此统一用动态 goal——agent 以页面顶部 #query 指令为准，以 reward 结算为完成信号。
@@ -35,7 +35,23 @@ def extract_query(content: str):
     return text or None
 
 
+def parse_args():
+    """解析 MiniWoB HTML 目录等命令行参数。"""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "html_dir",
+        type=Path,
+        help="MiniWoB++ 的 miniwob/html/miniwob 目录",
+    )
+    return parser.parse_args()
+
+
 def main():
+    args = parse_args()
+    html_dir = args.html_dir.expanduser().resolve()
+    if not html_dir.is_dir():
+        raise FileNotFoundError(f"MiniWoB HTML 目录不存在：{html_dir}")
+
     # MiniWoB 项目
     projects = call("GET", "/projects")
     proj = next((p for p in projects if p["name"] == "MiniWoB++"), None)
@@ -45,7 +61,7 @@ def main():
 
     existing = {tc["start_url"] for tc in call("GET", "/test-cases")}
 
-    files = sorted(HTML_DIR.glob("*.html"))
+    files = sorted(html_dir.glob("*.html"))
     created = 0
     skipped = 0
     for f in files:

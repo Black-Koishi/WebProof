@@ -1,4 +1,4 @@
-# AI 自主 Web 测试平台（PRD）
+# WebProof 产品需求文档（PRD）
 
 > **一句话**：一个会自己操作网页的 AI 测试工程师。
 > 用户只需给出「网站地址 + 测试目标 + 成功条件」，AI 自主操作浏览器完成测试，
@@ -193,7 +193,7 @@ Agent stopped after: 3 retries
 
 | 对象 | 含义 | 示例 |
 |---|---|---|
-| **Project** | 一个被测试的网站 | 逐浪 / 电商 Demo / 公司后台 |
+| **Project** | 一个被测试的网站 | SauceDemo / 内部管理后台 / 本地演示站 |
 | **Test Case** | 某个具体测试目标（名字 + Start URL + 自然语言目标 + Assertions） | 登录测试 / 注册测试 / 创建订单测试 |
 | **Test Run** | 某一次真正执行 | 登录测试在 2026-08-19 18:30 跑了一次 |
 | **Result** | 这次 Run 的 PASS/FAIL + 步骤/截图/错误/耗时/恢复过程 | — |
@@ -207,10 +207,10 @@ Agent stopped after: 3 retries
 **首页**（测试管理平台，不是聊天软件）：
 
 ```
-AI Web QA
+WebProof
 Projects
   ────────────────
-  逐浪        12 Test Cases  Latest: 11/12 Passed
+  SauceDemo    3 Test Cases  Latest: 3/3 Passed
   Demo Shop    8 Test Cases  Latest: 8/8 Passed
   [ New Project ]
 ```
@@ -218,9 +218,9 @@ Projects
 点进 Project → Test Cases 列表（✓/✗ 最近状态）→ 点进单个 Test：
 
 ```
-BTC 回放测试
-  Goal: 打开 BTC 回放并切换到 4x，验证行情仍然正常播放。
-  Assertions: - URL contains /replay  - text "4x" visible
+购物车流程测试
+  Goal: 登录后将指定商品加入购物车，并确认商品名称和数量正确。
+  Assertions: - URL contains /cart  - text "Sauce Labs Backpack" visible
   [ Run Test ]
   History: #1032 PASS  #1024 PASS  #1018 FAIL
 ```
@@ -242,11 +242,11 @@ BTC 回放测试
 
 ---
 
-## 10. 为什么不是 Browser Use 换皮
+## 10. 与通用 Browser Agent 的边界
 
-- 不用 Browser Use，底层只用 Playwright 这类「机械手」
+- WebProof 不依赖 Browser Use，底层只使用 Playwright 这类确定性浏览器控制工具
 - Playwright 不告诉你「下一步点 Shop」，它只会执行「点这个元素」
-- 以下能力全部自研：
+- WebProof 自行实现并维护以下 QA 领域能力：
   - 怎么观察页面 / 给大模型看什么
   - 怎么选择动作 / 怎么处理失败
   - 什么时候停止 / 怎么限制 Agent
@@ -254,7 +254,7 @@ BTC 回放测试
 
 ---
 
-## 11. 一句话介绍（面试 20 秒）
+## 11. 产品摘要
 
 > 这是一个 AI 自主 Web 测试平台。用户通过自然语言描述测试目标和确定性成功条件，
 > Agent 自主观察网页并通过浏览器执行点击、输入、导航等操作，遇到失败后根据最新
