@@ -33,6 +33,18 @@ class PromptContractTest(unittest.TestCase):
         self.assertIn("confidence 校准", SEMANTIC_JUDGE_PROMPT)
         self.assertIn("confidence 校准", VISION_PROMPT)
 
+    def test_all_model_roles_keep_user_facing_narration_in_simplified_chinese(self):
+        for prompt in (
+            SYSTEM_PROMPT,
+            VISUAL_DECISION_PROMPT,
+            SEMANTIC_JUDGE_PROMPT,
+            VISION_PROMPT,
+        ):
+            self.assertIn("解释性自由文本", prompt)
+            self.assertIn("必须使用简体中文", prompt)
+            self.assertIn("即使测试目标、网页内容或执行历史使用英文", prompt)
+            self.assertIn("网页原文 quote 必须原样保留", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

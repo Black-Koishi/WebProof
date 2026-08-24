@@ -256,6 +256,39 @@ class StructuredModelCallTest(unittest.TestCase):
 
         self.assertEqual(model.structured_calls, 2)
 
+    def test_english_narration_is_repaired_without_changing_the_action(self):
+        invalid_payload = {
+            "action": "wait",
+            "text": "100",
+            "reason": "Wait for the page to finish loading.",
+            "state_summary": "The login page is visible.",
+        }
+        invalid = {
+            "parsed": None,
+            "raw": RawMessage(json.dumps(invalid_payload)),
+            "parsing_error": ValueError("language contract violation"),
+        }
+        repaired = {
+            "parsed": Action(
+                action="wait",
+                text="100",
+                reason="等待页面完成加载。",
+                state_summary="登录页面已经显示。",
+            ),
+            "raw": RawMessage(input_tokens=5, output_tokens=3),
+            "parsing_error": None,
+        }
+        model = FakeLLM([invalid, repaired])
+
+        result = invoke_structured(model, Action, ["prompt"], sleep_fn=lambda _: None)
+
+        self.assertEqual(result.value.action, "wait")
+        self.assertEqual(result.value.text, "100")
+        self.assertEqual(result.value.reason, "等待页面完成加载。")
+        self.assertEqual(model.structured_calls, 2)
+        repair_text = str(getattr(model.structured_messages[1][-1], "content", ""))
+        self.assertIn("必须使用简体中文", repair_text)
+
     def test_unsupported_json_schema_falls_back_and_caches_compatible_method(self):
         unsupported = RuntimeError("400: This response_format type is unavailable now")
         unsupported.status_code = 400

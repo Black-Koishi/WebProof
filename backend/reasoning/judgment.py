@@ -3,6 +3,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from backend.domain.output_language import ChineseNarrative
+
 
 FailureCode = Literal[
     "GOAL_NOT_MET",
@@ -18,15 +20,15 @@ FailureCode = Literal[
 class SemanticJudgment(BaseModel):
     verdict: Literal["PASS", "FAIL"]
     confidence: float = Field(ge=0, le=1)
-    reason: str
+    reason: ChineseNarrative
     fact_ids: list[str] = Field(default_factory=list)
 
 
 class VisualJudgment(BaseModel):
     verdict: Literal["PASS", "FAIL"]
     confidence: float = Field(ge=0, le=1)
-    reason: str
-    evidence: list[str] = Field(default_factory=list)
+    reason: ChineseNarrative
+    evidence: list[ChineseNarrative] = Field(default_factory=list)
 
 
 class VerdictOutcome(BaseModel):

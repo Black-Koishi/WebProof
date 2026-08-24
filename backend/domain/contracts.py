@@ -6,6 +6,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from backend.domain.output_language import ChineseNarrative
+
 
 class NormalizedPoint(BaseModel):
     """与当前像素尺寸无关的视口归一化坐标。"""
@@ -141,7 +143,7 @@ class EvidenceRef(BaseModel):
     observation_id: int
     source_type: Literal["element", "url", "title", "body"]
     source_id: Optional[int] = None  # element 时 = 该观察内的元素 index
-    claim: str = ""
+    claim: ChineseNarrative = ""
     quote: str = ""  # body 引用必须给出可在原始正文中逐字找到的短片段
 
     @field_validator("claim", "quote", mode="before")
@@ -162,9 +164,9 @@ class EvidenceRef(BaseModel):
 
 class PlanStep(BaseModel):
     """plan_progress 条目：子目标 + 状态 + 证据。"""
-    step: str
+    step: ChineseNarrative
     status: Literal["pending", "in_progress", "completed", "failed"]
-    evidence: Optional[str] = None
+    evidence: Optional[ChineseNarrative] = None
     evidence_refs: list[EvidenceRef] = Field(default_factory=list)
 
     @field_validator("evidence_refs", mode="before")
@@ -183,8 +185,8 @@ class PlanStep(BaseModel):
 
 class Replan(BaseModel):
     """仅在明确新证据下出现的计划调整（防止每轮漂移）。"""
-    reason: str = ""
-    added_steps: list[str] = []
+    reason: ChineseNarrative = ""
+    added_steps: list[ChineseNarrative] = []
 
 
 class Action(BaseModel):
@@ -207,15 +209,15 @@ class Action(BaseModel):
     x: Optional[float] = Field(default=None, ge=0, le=1)
     y: Optional[float] = Field(default=None, ge=0, le=1)
     path: list[NormalizedPoint] = Field(default_factory=list)
-    reason: str = ""
+    reason: ChineseNarrative = ""
 
     # ── 贯穿流程的语义状态（每轮显式输出）──
-    state_summary: str = ""                          # 当前页面状态理解
+    state_summary: ChineseNarrative = ""             # 当前页面状态理解
     plan_progress: list[PlanStep] = []               # 子目标进展（completed/in_progress/...）
     replan: Optional[Replan] = None                  # 仅明确新证据时非空
     verdict: Optional[Literal["PASS", "FAIL", "REVIEW"]] = None  # 仅 finish 时非空
     completion_claim: Optional[Literal["achieved", "blocked", "uncertain"]] = None
-    evidence: list[str] = []                         # 自由文本证据（仅展示，不核验）
+    evidence: list[ChineseNarrative] = []             # 自由文本证据（仅展示，不核验）
     evidence_refs: list[EvidenceRef] = []            # 结构化证据引用（系统核验真实性）
     needs_more_evidence: bool = False                # 是否缺乏证据
     evidence_obtainable: bool = True                 # 证据能否通过继续操作获得

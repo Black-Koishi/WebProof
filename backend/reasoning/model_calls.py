@@ -380,7 +380,9 @@ def invoke_structured(
     except Exception as first_error:
         invalid_output = _raw_output(raw)
         repair_prompt = HumanMessage(content=(
-            "上一条输出未通过结构校验。只修复列出的字段，保持原动作意图不变；"
+            "上一条输出未通过结构或内容契约校验。只修复列出的字段，"
+            "包括按要求把解释性字段改写为简体中文；保持原动作意图、"
+            "协议枚举、页面原文和操作参数不变；"
             "返回一个符合当前完整 JSON Schema 的 JSON 对象，不要解释。\n"
             f"具体校验错误：\n{str(first_error)[:6000]}\n"
             f"原输出：\n{str(invalid_output)[:12000]}"
