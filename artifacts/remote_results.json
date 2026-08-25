@@ -1,0 +1,44 @@
+{
+ "搜索人工智能词条": {
+  "project": "百度百科",
+  "run_id": 1,
+  "status": "passed",
+  "fail_reason": "系统解析事实显示：初始页面标题为百度百科首页；搜索框 value 为“人工智能”，证明关键词已输入；点击后 URL 跳转为 /item/人工智能/9180，页面标题为“人工智能（智能科学与技术专业术语）_百度百科”，正文包含“人工智能（Artificial Intelligence）”定义，均证明已成功进入人工智能词条页面。执行过程中的输入、点击与跳转步骤与事实相互印证，目标达成。"
+ },
+ "相关词条跳转": {
+  "project": "百度百科",
+  "run_id": 2,
+  "status": "passed",
+  "fail_reason": "执行过程先滚动定位，随后点击“机器人”词条；系统解析事实显示“机器人”链接在相关词条区域可见，点击后 URL 变为机器人词条地址，页面标题变为“机器人（自动执行工作的机器装置）_百度百科”，且新页面正文出现机器人定义，证实已成功跳转到机器人词条页面。"
+ },
+ "寻找不存在的用户论坛": {
+  "project": "百度百科",
+  "run_id": 3,
+  "status": "review",
+  "fail_reason": "timeout（240s），Agent 未得出明确结论"
+ },
+ "搜索 LangGraph": {
+  "project": "必应中国",
+  "run_id": 4,
+  "status": "passed",
+  "fail_reason": "系统解析事实显示搜索框已输入LangGraph，回车后URL变为https://cn.bing.com/search?q=LangGraph，满足search?q=校验；页面标题为'LangGraph - 搜索'，且搜索结果中存在可见的相关结果标题。执行过程也印证了先输入、点击失败后改用Enter成功提交搜索。目标达成。"
+ },
+ "搜索后断言必败路径": {
+  "project": "必应中国",
+  "run_id": 5,
+  "status": "failed",
+  "fail_reason": "确定性校验失败：1/1 未通过 (['url_contains:/search-result'])"
+ },
+ "排行榜加载": {
+  "project": "B站",
+  "run_id": 6,
+  "status": "passed",
+  "fail_reason": "页面URL为B站排行榜页面，标题为「哔哩哔哩排行榜」，且榜单第1名条目（含播放量与弹幕数据）及视频标题链接均可见，证明榜单内容正常加载。"
+ },
+ "搜索AI编程": {
+  "project": "B站",
+  "run_id": 7,
+  "status": "passed",
+  "fail_reason": "系统解析事实显示：首页搜索框已填入\"AI编程\"，回车后跳转到keyword=AI编程的B站搜索结果页，且搜索结果页出现多条AI编程相关视频（如\"一口气学会AI编程\"和\"锐评32个AI编程工具\"）。执行过程与事实相互印证（输入→回车→到达搜索结果页），目标已达成。"
+ }
+}

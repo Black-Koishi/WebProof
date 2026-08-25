@@ -1,0 +1,42 @@
+[
+ {
+  "check": "百科-目录锚点",
+  "detail": "TOC links count=0"
+ },
+ {
+  "check": "百科-目录锚点",
+  "detail": "no toc links found"
+ },
+ {
+  "check": "百科-相关词条",
+  "detail": "word links total=325; first=秒懂本尊答"
+ },
+ {
+  "check": "B站-排行分类tab",
+  "detail": "tab count=121; labels=['全部', '番剧', '国创', '纪录片', '电影', '电视剧']"
+ },
+ {
+  "check": "B站-排行分类tab点击后",
+  "detail": "url=https://www.bilibili.com/v/popular/rank/guochuang; hash="
+ },
+ {
+  "check": "豆瓣-想看按钮",
+  "detail": "wish btn count=0; text=none"
+ },
+ {
+  "check": "豆瓣-Top250",
+  "detail": "movie items=50"
+ },
+ {
+  "check": "豆瓣-Top250分页",
+  "detail": "url=movie.douban.com/top250?start=25&filter="
+ },
+ {
+  "check": "必应-搜索tab",
+  "detail": "tabs=11; labels=['网页', '图片', '视频', '学术', '词典', '地图']"
+ },
+ {
+  "check": "必应-图片tab点击后",
+  "detail": "url=%99%BA%E8%83%BD&rdr=1&rdrig=6E08FE2FE1D446129C1C8D8CAB3CC179"
+ }
+]

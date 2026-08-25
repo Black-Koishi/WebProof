@@ -1,0 +1,10 @@
+﻿[百科-目录锚点] TOC links count=0
+[百科-目录锚点] no toc links found
+[百科-相关词条] word links total=325; first=秒懂本尊答
+[B站-排行分类tab] tab count=121; labels=['全部', '番剧', '国创', '纪录片', '电影', '电视剧']
+[B站-排行分类tab点击后] url=https://www.bilibili.com/v/popular/rank/guochuang; hash=
+[豆瓣-想看按钮] wish btn count=0; text=none
+[豆瓣-Top250] movie items=50
+[豆瓣-Top250分页] url=movie.douban.com/top250?start=25&filter=
+[必应-搜索tab] tabs=11; labels=['网页', '图片', '视频', '学术', '词典', '地图']
+[必应-图片tab点击后] url=%99%BA%E8%83%BD&rdr=1&rdrig=6E08FE2FE1D446129C1C8D8CAB3CC179

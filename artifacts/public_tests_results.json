@@ -1,0 +1,51 @@
+{
+ "184": {
+  "project": "百度百科",
+  "name": "搜索人工智能词条",
+  "run_id": 1144,
+  "status": "passed",
+  "fail_reason": "系统解析事实显示：已打开百度百科首页（obs-1-url），搜索框已输入关键词“人工智能”（obs-3-element-17），点击“进入词条”后URL跳转到人工智能词条页（obs-4-url），页面标题为“人工智能（智能科学与技术专业术语）_百度百科”（obs-4-title），且正文包含完整词条定义内容（obs-4-element-78）。执行过程与这些事实相互印证（输入→点击“进入词条”→跳转），确认已成功进入“人工智能”词条页面，测试目标达成。"
+ },
+ "187": {
+  "project": "必应中国",
+  "name": "搜索 LangGraph",
+  "run_id": 1145,
+  "status": "passed",
+  "fail_reason": "搜索词已输入（obs-3-element-0），回车后 URL 跳转为 https://cn.bing.com/search?q=LangGraph 满足确定性校验（obs-4-url），且快照中出现多个相关结果标题（obs-5-element-203/210/215），目标达成。"
+ },
+ "185": {
+  "project": "百度百科",
+  "name": "相关词条跳转",
+  "run_id": 1146,
+  "status": "review",
+  "fail_reason": "timeout（240s），Agent 未得出明确结论"
+ },
+ "189": {
+  "project": "B站",
+  "name": "排行榜加载",
+  "run_id": 1147,
+  "status": "passed",
+  "fail_reason": "系统解析事实显示页面URL为哔哩哔哩排行榜页面，标题正确，榜单说明文字已加载，且视频排行列表第1名和第100名均可见，说明榜单内容完整加载，目标达成。"
+ },
+ "186": {
+  "project": "百度百科",
+  "name": "寻找不存在的用户论坛",
+  "run_id": 1148,
+  "status": "running",
+  "fail_reason": ""
+ },
+ "188": {
+  "project": "必应中国",
+  "name": "搜索后断言必败路径",
+  "run_id": 1149,
+  "status": "failed",
+  "fail_reason": "确定性校验失败：1/1 未通过 (['url_contains:/search-result'])"
+ },
+ "190": {
+  "project": "B站",
+  "name": "搜索AI编程",
+  "run_id": 1150,
+  "status": "passed",
+  "fail_reason": "系统解析事实显示 URL 跳转至 search.bilibili.com/all 且 keyword=AI编程（obs-4-url），页面标题为「AI编程-哔哩哔哩_bilibili」（obs-4-title），结果列表中可见 AI 编程相关视频卡片（obs-4-element-40）。执行过程中的输入与跳转与事实互相印证，因此测试目标达成。"
+ }
+}

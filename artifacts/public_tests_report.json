@@ -1,0 +1,97 @@
+{
+ "projects": [
+  {
+   "name": "百度百科",
+   "id": 14
+  },
+  {
+   "name": "必应中国",
+   "id": 15
+  },
+  {
+   "name": "B站",
+   "id": 16
+  }
+ ],
+ "cases": [
+  {
+   "project": "百度百科",
+   "case": "搜索人工智能词条",
+   "id": 184
+  },
+  {
+   "project": "百度百科",
+   "case": "相关词条跳转",
+   "id": 185
+  },
+  {
+   "project": "百度百科",
+   "case": "寻找不存在的用户论坛",
+   "id": 186
+  },
+  {
+   "project": "必应中国",
+   "case": "搜索 LangGraph",
+   "id": 187
+  },
+  {
+   "project": "必应中国",
+   "case": "搜索后断言必败路径",
+   "id": 188
+  },
+  {
+   "project": "B站",
+   "case": "排行榜加载",
+   "id": 189
+  },
+  {
+   "project": "B站",
+   "case": "搜索AI编程",
+   "id": 190
+  }
+ ],
+ "runs": [
+  {
+   "project": "百度百科",
+   "case": "搜索人工智能词条",
+   "run_id": 1137,
+   "started": true
+  },
+  {
+   "project": "百度百科",
+   "case": "相关词条跳转",
+   "run_id": 1138,
+   "started": true
+  },
+  {
+   "project": "百度百科",
+   "case": "寻找不存在的用户论坛",
+   "run_id": 1139,
+   "started": true
+  },
+  {
+   "project": "必应中国",
+   "case": "搜索 LangGraph",
+   "run_id": 1140,
+   "started": true
+  },
+  {
+   "project": "必应中国",
+   "case": "搜索后断言必败路径",
+   "run_id": 1141,
+   "started": true
+  },
+  {
+   "project": "B站",
+   "case": "排行榜加载",
+   "run_id": 1142,
+   "started": true
+  },
+  {
+   "project": "B站",
+   "case": "搜索AI编程",
+   "run_id": 1143,
+   "started": true
+  }
+ ]
+}
