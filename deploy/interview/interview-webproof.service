@@ -1,0 +1,24 @@
+[Unit]
+Description=WebProof interview demo
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+[Service]
+Slice=interview.slice
+WorkingDirectory=/opt/interview/releases/20261001/webproof
+ExecStart=/opt/interview/releases/20261001/webproof/.venv311/bin/python -m uvicorn backend.api:app --host 127.0.0.1 --port 8010
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=WEBPROOF_NAVIGATION_TIMEOUT_MS=60000
+UMask=0077
+MemoryHigh=450M
+MemoryMax=500M
+MemorySwapMax=128M
+CPUQuota=120%
+TasksMax=256
+OOMScoreAdjust=500
+TimeoutStopSec=15
+[Install]
+WantedBy=multi-user.target

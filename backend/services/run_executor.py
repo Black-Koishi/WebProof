@@ -101,6 +101,7 @@ def execute_run(run_id: int, tc: dict, cancel_event: "threading.Event | None" = 
                 "decision_mode": state.decision_mode,
                 "decision_model_failures": state.decision_model_failures,
                 "retries": state.retry_count,
+                "navigation_errors": state.navigation_errors,
             }
         # 证据引用解析：把引用的真实内容（元素文本/URL/标题）附带落库，供前端展示
         refs = []

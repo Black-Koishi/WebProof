@@ -1025,3 +1025,13 @@ body { font-size: 14px; }
 .model-section-head h2 { font-size: 15px; }
 .model-status { font-size: 11px; }
 .test-ok { font-size: 12px; }
+
+/* 工作台请求状态：首次加载不显示伪空数据。 */
+.dashboard-pending { min-height: 220px; padding: 36px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--text-secondary, #94a3b8); }
+.dashboard-pending strong { color: var(--text, #e2e8f0); font-size: 14px; }
+.dashboard-pending .ant-skeleton { width: 100%; max-width: 480px; opacity: .55; }
+.dashboard-pending .ant-skeleton-paragraph > li { background: #27344a !important; }
+.dashboard-load-error { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }
+.dashboard-load-error .error-banner { flex: 1; margin-bottom: 0; }
+.dashboard-load-error button { flex-shrink: 0; }
+.dashboard-refresh { display: flex; align-items: center; gap: 10px; color: #94a3b8; margin-bottom: 12px; }

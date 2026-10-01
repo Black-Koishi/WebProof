@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Select } from 'antd'
+import { Select, Skeleton, Spin } from 'antd'
 import { ArrowRight, CheckCircle2, Layers3 } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, DashboardData } from '../api'
@@ -28,21 +28,64 @@ export default function Dashboard() {
   }
   const [data, setData] = useState<DashboardData | null>(null)
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [slow, setSlow] = useState(false)
+  const [reload, setReload] = useState(0)
 
   useEffect(() => {
     let stopped = false
+    let pollTimer: number | undefined
+    let slowTimer: number | undefined
+    let timeoutTimer: number | undefined
+    let controller: AbortController
+    setData(null)
+    setError('')
     const load = async () => {
+      controller = new AbortController()
+      let timedOut = false
+      setLoading(true)
+      setSlow(false)
+      slowTimer = window.setTimeout(() => { if (!stopped) setSlow(true) }, 4000)
+      timeoutTimer = window.setTimeout(() => {
+        timedOut = true
+        controller.abort()
+      }, 15000)
       try {
-        const result = await api.getDashboard(period)
+        const result = await api.getDashboard(period, controller.signal)
         if (!stopped) { setData(result); setError('') }
       } catch (e) {
-        if (!stopped) setError(e instanceof Error ? e.message : String(e))
+        if (!stopped) setError(timedOut ? '服务器响应超时，请重试。' : `工作台数据加载失败：${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        window.clearTimeout(slowTimer)
+        window.clearTimeout(timeoutTimer)
+        if (!stopped) {
+          setLoading(false)
+          setSlow(false)
+          // 上一次请求结束后再轮询，避免慢请求重叠。
+          pollTimer = window.setTimeout(load, 15000)
+        }
       }
     }
-    load()
-    const timer = window.setInterval(load, 15000)
-    return () => { stopped = true; window.clearInterval(timer) }
-  }, [period])
+    void load()
+    return () => {
+      stopped = true
+      controller?.abort()
+      window.clearTimeout(pollTimer)
+      window.clearTimeout(slowTimer)
+      window.clearTimeout(timeoutTimer)
+    }
+  }, [period, reload])
+
+  const pending = !data && (
+    <div className="dashboard-pending" role="status" aria-live="polite">
+      {loading ? <>
+        <Spin size="small" />
+        <strong>{slow ? '连接较慢，仍在等待服务器响应' : '正在加载工作台数据'}</strong>
+        <span>正在获取运行任务和测试结果，请稍候…</span>
+        <Skeleton active title={false} paragraph={{ rows: 3 }} />
+      </> : <><strong>数据暂时无法加载</strong><span>请点击上方“重新加载”再试一次</span></>}
+    </div>
+  )
 
   const openAttention = (run: DashboardData['attention'][number]) => {
     const ref = run.batch_id ? `task-${run.batch_id}` : `run-${run.id}`
@@ -71,15 +114,15 @@ export default function Dashboard() {
               ]}
             />
             <span aria-hidden="true">·</span>
-            <span>{data?.task_count ?? 0} 次运行任务 · {data?.completed_test_count ?? 0} 个已完成测试</span>
+            <span>{data ? `${data.task_count} 次运行任务 · ${data.completed_test_count} 个已完成测试` : loading ? '正在获取统计…' : '统计暂不可用'}</span>
           </div>
         </div>
-        <div className="dashboard-result-card" aria-label={`通过 ${data?.results.passed ?? 0}，失败 ${data?.results.failed ?? 0}，待复核 ${data?.results.review ?? 0}，错误 ${data?.results.error ?? 0}`}>
+        <div className="dashboard-result-card" aria-label={data ? `通过 ${data.results.passed}，失败 ${data.results.failed}，待复核 ${data.results.review}，错误 ${data.results.error}` : '统计数据尚未加载'}>
           <div className="dashboard-stat-row">
-            <div className="result-stat is-passed"><i className="result-stat-dot" aria-hidden="true" /><span>通过</span><strong>{data?.results.passed ?? 0}</strong><small>{data?.results.pass_rate == null ? '—' : `${data.results.pass_rate}%`}</small></div>
-            <div className="result-stat is-failed"><i className="result-stat-dot" aria-hidden="true" /><span>失败</span><strong>{data?.results.failed ?? 0}</strong></div>
-            <div className="result-stat is-review"><i className="result-stat-dot" aria-hidden="true" /><span>待复核</span><strong>{data?.results.review ?? 0}</strong></div>
-            <div className="result-stat is-error"><i className="result-stat-dot" aria-hidden="true" /><span>错误</span><strong>{data?.results.error ?? 0}</strong></div>
+            <div className="result-stat is-passed"><i className="result-stat-dot" aria-hidden="true" /><span>通过</span><strong>{data?.results.passed ?? '—'}</strong><small>{data?.results.pass_rate == null ? '—' : `${data.results.pass_rate}%`}</small></div>
+            <div className="result-stat is-failed"><i className="result-stat-dot" aria-hidden="true" /><span>失败</span><strong>{data?.results.failed ?? '—'}</strong></div>
+            <div className="result-stat is-review"><i className="result-stat-dot" aria-hidden="true" /><span>待复核</span><strong>{data?.results.review ?? '—'}</strong></div>
+            <div className="result-stat is-error"><i className="result-stat-dot" aria-hidden="true" /><span>错误</span><strong>{data?.results.error ?? '—'}</strong></div>
           </div>
           <div className="result-stack" aria-hidden="true">
             <i className="passed" style={{ width: `${resultTotal ? (data?.results.passed ?? 0) / resultTotal * 100 : 0}%` }} />
@@ -89,13 +132,14 @@ export default function Dashboard() {
           </div>
         </div>
       </header>
-      {error && <ErrorBanner message={error} />}
+      {error && <div className="dashboard-load-error"><ErrorBanner message={data ? `更新失败，当前显示上次加载的数据。${error}` : error} /><button type="button" className="text-button" onClick={() => setReload(value => value + 1)}>重新加载</button></div>}
+      {data && loading && <div className="dashboard-refresh" role="status"><Spin size="small" />{slow ? '连接较慢，正在更新数据…' : '正在更新…'}</div>}
 
       <div className="dashboard-grid">
         <section className="panel dashboard-panel">
-          <div className="panel-heading"><div><span className="panel-title">正在运行</span><small>{data?.active_tasks.length ?? 0}</small></div><button type="button" className="text-button" onClick={() => navigate('/run-center')}>运行中心 <ArrowRight size={13} /></button></div>
+          <div className="panel-heading"><div><span className="panel-title">正在运行</span><small>{data?.active_tasks.length ?? '—'}</small></div><button type="button" className="text-button" onClick={() => navigate('/run-center')}>运行中心 <ArrowRight size={13} /></button></div>
           <div className="panel-list">
-            {data?.active_tasks.length ? data.active_tasks.map((task) => (
+            {!data ? pending : data.active_tasks.length ? data.active_tasks.map((task) => (
               <button type="button" className="activity-row" key={task.ref} onClick={() => navigate(`/run-center/${task.ref}`)}>
                 <span className="activity-main"><strong>{task.name}</strong><small>{task.project_name} · {task.kind === 'single' ? '单次' : `${task.test_count} 个测试`}</small></span>
                 <span className="activity-progress"><i><b style={{ width: `${task.test_count ? task.done_count / task.test_count * 100 : 0}%` }} /></i><small>{task.done_count}/{task.test_count}</small></span>
@@ -107,9 +151,9 @@ export default function Dashboard() {
         </section>
 
         <section className="panel dashboard-panel attention-panel">
-          <div className="panel-heading"><div><span className="panel-title">需要关注</span><small>{data?.attention.length ?? 0}</small></div></div>
+          <div className="panel-heading"><div><span className="panel-title">需要关注</span><small>{data?.attention.length ?? '—'}</small></div></div>
           <div className="panel-list">
-            {data?.attention.length ? data.attention.map((run) => (
+            {!data ? pending : data.attention.length ? data.attention.map((run) => (
               <button type="button" className="activity-row" key={run.id} onClick={() => openAttention(run)}>
                 <span className={`attention-dot is-${run.status}`} aria-hidden="true" />
                 <span className="activity-main"><strong>{run.test_case_name}</strong><small>{run.project_name} · {relativeTime(run.finished_at)}</small></span>
@@ -126,7 +170,7 @@ export default function Dashboard() {
           <div><span className="panel-title">最近活动</span></div>
           <button type="button" className="text-button" onClick={() => navigate('/run-center')}>查看全部 <ArrowRight size={13} /></button>
         </div>
-        {data?.recent_tasks.length ? (
+        {!data ? pending : data.recent_tasks.length ? (
           <div className="data-table-wrap">
             <table className="data-table">
               <thead><tr><th>运行任务</th><th>项目</th><th>进度</th><th>结果</th><th>时间</th></tr></thead>

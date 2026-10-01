@@ -1,0 +1,10 @@
+[Unit]
+Description=Interview demo mail sandbox
+After=network.target
+[Service]
+ExecStart=/opt/interview/mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025 --database /opt/interview/mailpit.db
+Restart=on-failure
+RestartSec=5
+UMask=0077
+[Install]
+WantedBy=multi-user.target

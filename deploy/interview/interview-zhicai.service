@@ -1,0 +1,24 @@
+[Unit]
+Description=ZhiCai interview demo
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+[Service]
+Slice=interview.slice
+WorkingDirectory=/opt/interview/releases/20261001/zhicai
+ExecStart=/opt/interview/releases/20261001/zhicai/.venv/bin/python -m uvicorn backend.api:app --host 127.0.0.1 --port 8011
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+UMask=0027
+MemoryHigh=400M
+MemoryMax=450M
+MemorySwapMax=128M
+CPUQuota=80%
+TasksMax=128
+OOMScoreAdjust=500
+TimeoutStopSec=15
+[Install]
+WantedBy=multi-user.target

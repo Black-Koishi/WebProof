@@ -431,7 +431,7 @@ export const api = {
   reviewRun: (id: number, verdict: 'passed' | 'failed', note: string) =>
     request<Run>(`/runs/${id}/review`, json('POST', { verdict, note })),
 
-  getDashboard: (period: '24h' | '7d' | '30d') => request<DashboardData>(`/dashboard?period=${period}`),
+  getDashboard: (period: '24h' | '7d' | '30d', signal?: AbortSignal) => request<DashboardData>(`/dashboard?period=${period}`, { signal }),
   getSystemCapacity: () => request<SystemCapacity>('/system/capacity'),
   getModelSettings: () => request<{ agent: ModelSetting; vision: ModelSetting }>('/settings/models'),
   testModelSetting: (kind: 'agent' | 'vision', body: {

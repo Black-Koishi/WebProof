@@ -3,6 +3,8 @@
 契约约束：PageSnapshot 的 index 是瞬态引用，observe→决策→执行→重观察
 必须原子化，索引绝不跨观察复用。
 """
+import os
+
 from playwright.sync_api import sync_playwright
 
 from backend.infra.adapter_js import _ENUM_JS, _INIT_JS, _SEL
@@ -276,7 +278,10 @@ class BrowserAdapter:
         Returns:
             无返回值。
         """
-        self.page.goto(self._join_url(self.base_url, url), wait_until="load", timeout=15000)
+        timeout_ms = int(os.getenv("WEBPROOF_NAVIGATION_TIMEOUT_MS", "60000"))
+        if timeout_ms <= 0:
+            raise ValueError("WEBPROOF_NAVIGATION_TIMEOUT_MS 必须为正整数")
+        self.page.goto(self._join_url(self.base_url, url), wait_until="load", timeout=timeout_ms)
 
     def click(self, element_id: int) -> None:
         """点击元素中心（真实鼠标点击）。

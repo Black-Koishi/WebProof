@@ -16,6 +16,8 @@ completion_claim。最终 PASS/FAIL/REVIEW 由新上下文中的独立语义裁�
 
 final gate 判定表由 backend.reasoning.judgment.VerdictEngine 集中维护。
 """
+import logging
+import time
 from typing import Optional
 
 from langgraph.graph import END, START, StateGraph
@@ -36,6 +38,12 @@ TIMEOUT_SECONDS = 120
 
 # 单次 run 的节点调用上限（循环步数 × 每步节点数，留裕量）
 RECURSION_LIMIT = 300
+_logger = logging.getLogger(__name__)
+_TRANSIENT_NAVIGATION_ERRORS = (
+    "net::ERR_TIMED_OUT", "net::ERR_CONNECTION_TIMED_OUT",
+    "net::ERR_CONNECTION_RESET", "net::ERR_CONNECTION_CLOSED",
+    "net::ERR_NETWORK_CHANGED",
+)
 
 
 def _dedupe_evidence_refs(refs: list[EvidenceRef]) -> list[EvidenceRef]:
@@ -195,6 +203,42 @@ class QARuntime:
         g.add_edge("evaluate", END)
         return g.compile()
 
+    def _navigate_initial(self, state: AgentState, start_url: str) -> bool:
+        """只重试初始导航的暂时网络错误，最多三次，并保留每次错误。"""
+        for attempt in range(1, 4):
+            if self.cancel_check is not None and self.cancel_check():
+                self._stop(state, "cancelled", "初始导航已取消")
+                state.failure_code = "GUARD_EXHAUSTED"
+                return False
+            if state.elapsed >= self.timeout_seconds:
+                self._stop(state, "review", "初始导航已达到用例时间上限")
+                state.failure_code = "GUARD_EXHAUSTED"
+                return False
+            if attempt > 1:
+                state.retry_count += 1
+            try:
+                self.adapter.navigate(start_url)
+                return True
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+                retryable = any(code in str(exc) for code in _TRANSIENT_NAVIGATION_ERRORS)
+                state.navigation_errors.append({"attempt": attempt, "error": error, "retryable": retryable})
+                _logger.warning("Initial navigation failed run=%s attempt=%s retryable=%s: %s",
+                                self.trace_metadata.get("local_run_id"), attempt, retryable, error)
+                if not retryable or attempt == 3:
+                    self._stop(state, "error", f"初始导航失败（尝试 {attempt} 次）：{error}")
+                    state.failure_code = "GOAL_NOT_MET"
+                    state.judgment = {"status": "error", "failure_code": state.failure_code,
+                                      "reason": state.fail_reason}
+                    return False
+                # 分段退避，允许取消或用例总时限及时阻止下一次尝试。
+                for _ in range(attempt * 10):
+                    if ((self.cancel_check is not None and self.cancel_check())
+                            or state.elapsed >= self.timeout_seconds):
+                        break
+                    time.sleep(0.1)
+        return False
+
     # ── 入口 ──────────────────────────────────────────
     def run(
         self,
@@ -214,16 +258,7 @@ class QARuntime:
         """
         state = AgentState(goal=goal, assertions=assertions or [])
         self._set_phase("opening")
-        try:
-            self.adapter.navigate(start_url)
-        except Exception as e:
-            self._stop(state, "error", f"初始导航失败：{type(e).__name__}: {e}")
-            state.failure_code = "GOAL_NOT_MET"
-            state.judgment = {
-                "status": "error",
-                "failure_code": state.failure_code,
-                "reason": state.fail_reason,
-            }
+        if not self._navigate_initial(state, start_url):
             return state
         trace_metadata = {
             "component": "qa-runtime",

@@ -79,6 +79,7 @@ class AgentState:
     assertion_results: list[tuple] = field(default_factory=list)  # (Assertion, bool) 硬断言
     completion_claim: str = ""
     failure_code: str = ""
+    navigation_errors: list[dict] = field(default_factory=list)
     judgment: dict = field(default_factory=dict)
 
     @property

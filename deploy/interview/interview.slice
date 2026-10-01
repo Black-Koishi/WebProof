@@ -1,0 +1,11 @@
+[Unit]
+Description=Resource budget for interview applications
+[Slice]
+MemoryAccounting=yes
+MemoryHigh=800M
+MemoryMax=850M
+MemorySwapMax=128M
+CPUAccounting=yes
+CPUQuota=140%
+TasksAccounting=yes
+TasksMax=320
